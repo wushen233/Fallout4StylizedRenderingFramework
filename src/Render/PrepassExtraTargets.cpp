@@ -33,6 +33,7 @@ namespace cs::engine
 			{
 				Feature* owner = nullptr;
 				std::function<bool()> active;
+				std::function<bool()> requestRGBA8;
 				PrepassExtraTargetPublicationCallback telemetry;
 				face_transport::ContributorRegistration registration;
 			};
@@ -106,6 +107,7 @@ namespace cs::engine
 					D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, name);
 				a_entry.device = currentDevice;
 				a_entry.target.format = requestedFormat;
+				a_entry.rgbaFallback = false;
 				++a_entry.resourceGeneration;
 				a_entry.published = false;
 				a_entry.consumerEligible = false;
@@ -192,7 +194,10 @@ namespace cs::engine
 						bool contributorActive = false;
 						if (!cs::render::RunRenderCallback(contributor.owner, "ParallaxFaceTransportTarget", [&] { contributorActive = contributor.active(); }))
 							continue;
-						const auto activity = face_transport::EvaluateContributorActivity(contributor.registration, contributorActive);
+						bool contributorRequestsRGBA8 = false;
+						if (contributorActive && contributor.requestRGBA8)
+							cs::render::RunRenderCallback(contributor.owner, "ParallaxFaceTransportFormat", [&] { contributorRequestsRGBA8 = contributor.requestRGBA8(); });
+						const auto activity = face_transport::EvaluateContributorActivity(contributor.registration, contributorActive, contributorRequestsRGBA8);
 						contributorActivity = face_transport::MergeContributorActivity(contributorActivity, activity);
 					}
 				} else {
@@ -202,6 +207,8 @@ namespace cs::engine
 				}
 				entry.producerActive = contributorActivity.producerActive;
 				entry.telemetryRegistered = contributorActivity.telemetryRegistered;
+				if (entry.sharedParallax)
+					entry.requestRGBA8 = contributorActivity.requestRGBA8;
 				if (!contributorActivity.producerActive || !EnsureTexture(entry, *graphics) ||
 					!face_transport::CanWriteSharedTarget(entry.texture != nullptr, contributorActivity.producerActive))
 					continue;
@@ -418,11 +425,11 @@ namespace cs::engine
 				}
 				entry.srvBindingConfirmed = srvBound;
 				entry.publicationState.srvBindingConfirmed = srvBound;
-				if (!face_transport::CanPublish(entry.writing, entry.bindingAttempted,
-						actual.Width == entry.texture->desc.Width && actual.Height == entry.texture->desc.Height && actual.Format == entry.target.format && actual.Format != DXGI_FORMAT_UNKNOWN,
-						srvBound, rtvUnbound, entry.contextMatches, entry.bindingAttempted, entry.bindingConfirmed) ||
-					!srvBound || !rtvUnbound || entry.resourceGeneration != entry.beginResourceGeneration ||
-					entry.publicationId == (std::numeric_limits<std::uint64_t>::max)()) {
+				const bool resourceMatches = actual.Width == entry.texture->desc.Width && actual.Height == entry.texture->desc.Height &&
+				                             actual.Format == entry.target.format && actual.Format != DXGI_FORMAT_UNKNOWN &&
+				                             entry.resourceGeneration == entry.beginResourceGeneration;
+				if (!srvBound || !rtvUnbound || entry.publicationId == (std::numeric_limits<std::uint64_t>::max)() ||
+					!entry.publicationState.TryPublish(entry.writing, resourceMatches, srvBound, rtvUnbound)) {
 					setVeto(PrepassExtraTargetPublication::Veto::kPublicationFailed);
 					continue;
 				}
@@ -430,7 +437,6 @@ namespace cs::engine
 				entry.writing = false;
 				++entry.publicationId;
 				entry.publicationState.publicationId = entry.publicationId;
-				entry.publicationState.MarkPublished();
 				// Consumer view/light association is checked at the DFLight bind; no publication alone enables sampling.
 				entry.consumerEligible = false;
 				entry.veto = entry.requestRGBA8 && actual.Format != DXGI_FORMAT_R8G8B8A8_UNORM ?
@@ -460,7 +466,7 @@ namespace cs::engine
 	}
 
 	std::optional<PrepassExtraTargetId> RegisterParallaxFaceTransportTarget(
-		Feature& a_owner, std::function<bool()> a_active, bool a_requestRGBA8,
+		Feature& a_owner, std::function<bool()> a_active, std::function<bool()> a_requestRGBA8,
 		PrepassExtraTargetPublicationCallback a_publication)
 	{
 		const auto contributorRegistration = face_transport::RegisterContributorContract(
@@ -481,9 +487,9 @@ namespace cs::engine
 				.sharedParallax = true });
 			found = std::prev(g_entries.end());
 		}
-		found->requestRGBA8 |= a_requestRGBA8;
 		found->contributors.push_back({ .owner = &a_owner,
 			.active = std::move(a_active),
+			.requestRGBA8 = std::move(a_requestRGBA8),
 			.telemetry = std::move(a_publication),
 			.registration = contributorRegistration });
 		return static_cast<PrepassExtraTargetId>(std::distance(g_entries.begin(), found));

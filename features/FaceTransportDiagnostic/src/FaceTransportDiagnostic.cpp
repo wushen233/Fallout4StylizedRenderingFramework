@@ -54,7 +54,7 @@ namespace cs::features
 			_target = cs::engine::RegisterParallaxFaceTransportTarget(
 				*this,
 				[this] { return _current.EnableRGBA8Payload; },
-				true,
+				[this] { return _current.EnableRGBA8Payload; },
 				[this](const auto& a_snapshot) { PublishTelemetrySnapshot(a_snapshot); });
 			if (!_target) {
 				FailLoad("Shared RT6 target registration failed.");

@@ -27,25 +27,37 @@ int main()
 	assert(faceRegistration.producerCallbackRegistered && !faceRegistration.telemetryCallbackRegistered);
 	const auto invalidRegistration = RegisterContributorContract(false, false);
 	assert(!invalidRegistration.producerCallbackRegistered);  // Production registration rejects this entry.
-	const auto faceOnly = cs::engine::face_transport::EvaluateContributorActivity(faceRegistration, true);
-	assert(faceOnly.producerActive && !faceOnly.telemetryRegistered);
+	const auto faceOnly = cs::engine::face_transport::EvaluateContributorActivity(faceRegistration, true, true);
+	assert(faceOnly.producerActive && !faceOnly.telemetryRegistered && faceOnly.requestRGBA8);
 	assert(CanWriteSharedTarget(true, faceOnly.producerActive));
 	assert(!CanWriteSharedTarget(true, false));
 	assert(!CanWriteSharedTarget(false, faceOnly.producerActive));
 	const auto diagnosticRegistration = RegisterContributorContract(true, true);
-	const auto diagnosticOnly = cs::engine::face_transport::EvaluateContributorActivity(diagnosticRegistration, false);
+	const auto diagnosticOnly = cs::engine::face_transport::EvaluateContributorActivity(diagnosticRegistration, false, true);
+	assert(!diagnosticOnly.producerActive && diagnosticOnly.telemetryRegistered && !diagnosticOnly.requestRGBA8);
 	auto contributors = MergeContributorActivity(faceOnly, diagnosticOnly);
-	assert(contributors.producerActive && contributors.telemetryRegistered);
+	assert(contributors.producerActive && contributors.telemetryRegistered && contributors.requestRGBA8);
+	// FaceSDF can work with Diagnostic and Extended Materials both disabled.
+	const auto faceDisabled = cs::engine::face_transport::EvaluateContributorActivity(faceRegistration, false, true);
+	const auto diagnosticDisabled = cs::engine::face_transport::EvaluateContributorActivity(diagnosticRegistration, false, true);
+	const auto noActivePayload = MergeContributorActivity(faceDisabled, diagnosticDisabled);
+	assert(!noActivePayload.producerActive && !noActivePayload.requestRGBA8);
+	assert(!CanWriteSharedTarget(true, noActivePayload.producerActive));
+	// Extended Materials alone preserves Parallax-only R8; FaceSDF independently requests RGBA8.
+	const auto extendedMaterialsRegistration = RegisterContributorContract(true, false);
+	const auto extendedMaterialsOnly = cs::engine::face_transport::EvaluateContributorActivity(extendedMaterialsRegistration, true);
+	assert(extendedMaterialsOnly.producerActive && !extendedMaterialsOnly.requestRGBA8 && !extendedMaterialsOnly.telemetryRegistered);
+	const auto extendedMaterialsAndFace = MergeContributorActivity(extendedMaterialsOnly, faceOnly);
+	assert(extendedMaterialsAndFace.producerActive && extendedMaterialsAndFace.requestRGBA8);
 	// Publication state advances for the producer even when it has no telemetry
 	// callback; telemetry subscribers remain observational only.
 	PublicationState independentProducer;
 	independentProducer.BeginFrame(7, 11, true, false, true);
 	independentProducer.MarkBindingAttempted(true);
 	independentProducer.MarkBindingConfirmed(true);
-	assert(CanPublish(true, true, true, true, true, independentProducer.contextMatches,
-		independentProducer.bindingAttempted, independentProducer.bindingConfirmed));
-	independentProducer.MarkPublished();
-	assert(independentProducer.published && independentProducer.GenerationMatches());
+	assert(!independentProducer.TryPublish(true, false, true, true));  // A mismatched RT6 description cannot advance publication.
+	assert(independentProducer.TryPublish(true, true, true, true));
+	assert(independentProducer.published && independentProducer.srvBindingConfirmed && independentProducer.GenerationMatches());
 	assert(CanPublish(true, true, true, true, true));
 	for (std::size_t failed = 0; failed < 5; ++failed) {
 		std::array<bool, 5> facts{ true, true, true, true, true };
@@ -70,7 +82,7 @@ int main()
 	assert(state.rgba8Fallback);
 	assert(state.bindingAttempted && state.bindingConfirmed);
 	assert(state.published && !state.consumerEligible);
-	state.BeginFrame(101, 8, false, false, false);
+	state.BeginFrame(101, 0, false, false, true);
 	assert(!state.resourceReady && !state.bindingAttempted && !state.bindingConfirmed);
 	assert(!state.srvBindingConfirmed && !state.published && !state.consumerEligible);
 	assert(!state.GenerationMatches());
@@ -81,7 +93,9 @@ int main()
 	state.resourceReady = true;
 	state.MarkBindingAttempted(true);
 	assert(state.bindingAttempted && !state.bindingConfirmed);
-	assert(!CanPublish(true, true, true, true, true, state.contextMatches, state.bindingAttempted, state.bindingConfirmed));
+	assert(!state.TryPublish(true, true, true, true));
+	state.MarkBindingConfirmed(true);
+	assert(!state.TryPublish(true, true, true, true));  // No resource generation may publish.
 	state.BeginFrame(102, 9, true, false, false);
 	state.MarkBindingAttempted(false);
 	assert(!CanPublish(true, true, true, true, true, state.contextMatches, state.bindingAttempted, state.bindingConfirmed));

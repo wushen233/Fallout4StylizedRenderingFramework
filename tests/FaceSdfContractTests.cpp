@@ -40,7 +40,48 @@ int main()
 	assert(!IsValidBasis(forward, Float3{ -1.0f, 0.0f, 0.0f }, up));
 	assert(IsValidSdfTextureFormat(49));
 	assert(IsValidSdfTextureFormat(34));
+	assert(IsValidSdfTextureFormat(11));
+	assert(IsTextureFormatCompatible(TextureEncoding::kAngleThresholdCoverage, 11));
+	assert(!IsTextureFormatCompatible(TextureEncoding::kAngleThresholdCoverage, 49));
+	assert(IsTextureFormatCompatible(TextureEncoding::kDirectionalDistancePair, 49));
 	assert(!IsValidSdfTextureFormat(28));
+	assert(IsCoverageThresholdValid(0.5f));
+	assert(!IsCoverageThresholdValid(-0.01f));
+	assert(!IsCoverageThresholdValid(std::numeric_limits<float>::quiet_NaN()));
+
+	const auto thresholdFront = EvaluateAngleThresholdCoverage({ 0.40f, 0.40f, 1.0f, 1.0f }, 1.0f, 0.0f, 0.01f);
+	const auto thresholdSide = EvaluateAngleThresholdCoverage({ 0.40f, 0.40f, 1.0f, 1.0f }, 0.0f, 1.0f, 0.01f);
+	const auto thresholdBack = EvaluateAngleThresholdCoverage({ 0.40f, 0.40f, 1.0f, 1.0f }, -1.0f, 0.0f, 0.01f);
+	const auto thresholdOutside = EvaluateAngleThresholdCoverage({ 0.40f, 0.40f, 0.0f, 1.0f }, 1.0f, 0.0f, 0.01f);
+	assert(thresholdFront.valid && thresholdFront.factor > 0.99f);
+	assert(thresholdSide.valid && thresholdSide.factor < 0.01f);
+	assert(thresholdBack.valid && thresholdBack.factor < 0.01f);
+	assert(!thresholdOutside.valid);
+	const auto customCoverageAccepted = EvaluateAngleThresholdCoverage({ 0.40f, 0.40f, 0.35f, 1.0f }, 1.0f, 0.0f, 0.01f, 0.3f);
+	const auto customCoverageRejected = EvaluateAngleThresholdCoverage({ 0.40f, 0.40f, 0.35f, 1.0f }, 1.0f, 0.0f, 0.01f, 0.4f);
+	assert(customCoverageAccepted.valid && !customCoverageRejected.valid);
+	assert(!EvaluateAngleThresholdCoverage({ 0.4f, 0.4f, 0.35f, 1.0f }, 1.0f, 0.0f, 0.01f,
+		std::numeric_limits<float>::quiet_NaN())
+			.valid);
+	const auto thresholdLeft = EvaluateAngleThresholdCoverage({ 0.8f, 0.2f, 1.0f, 1.0f }, 0.70710678f, -0.70710678f, 0.001f);
+	const auto thresholdRight = EvaluateAngleThresholdCoverage({ 0.8f, 0.2f, 1.0f, 1.0f }, 0.70710678f, 0.70710678f, 0.001f);
+	assert(thresholdLeft.valid && thresholdRight.valid && thresholdLeft.factor > 0.99f && thresholdRight.factor < 0.01f);
+	const auto legacyFrontLit = EvaluateAngleThresholdCoverage({ 0.30f, 0.30f, 1.0f, 1.0f }, 1.0f, 0.0f, 0.005f);
+	const auto legacyBackDark = EvaluateAngleThresholdCoverage({ 0.99f, 0.99f, 1.0f, 1.0f }, -1.0f, 0.0f, 0.005f);
+	const auto legacyCoverageVeto = EvaluateAngleThresholdCoverage({ 0.99f, 0.99f, 0.49f, 1.0f }, 1.0f, 0.0f, 0.005f);
+	assert(legacyFrontLit.valid && legacyFrontLit.factor > 0.99f);
+	assert(legacyBackDark.valid && legacyBackDark.factor < 0.01f);
+	assert(!legacyCoverageVeto.valid);
+	float previousLegacyFactor = 1.0f;
+	for (const auto angle : { 0.0f, 20.0f, 40.0f, 50.0f, 60.0f, 80.0f }) {
+		const auto radians = angle * 0.017453292519943295f;
+		const auto result = EvaluateAngleThresholdCoverage(
+			{ 0.35f, 0.35f, 1.0f, 1.0f }, std::cos(radians), std::sin(radians), 0.02f);
+		assert(result.valid);
+		assert(result.factor <= previousLegacyFactor + 0.001f);
+		previousLegacyFactor = result.factor;
+	}
+	assert(!EvaluateAngleThresholdCoverage({ 0.4f, 0.4f, 1.0f, 1.0f }, 0.0f, 0.0f, 0.01f).valid);
 
 	const auto front = EvaluateDirectionalSdf({ 0.65f, 0.65f }, 1.0f, 0.0f, 0.03f);
 	const auto quarter = EvaluateDirectionalSdf({ 0.65f, 0.65f }, 1.0f, 1.0f, 0.03f);

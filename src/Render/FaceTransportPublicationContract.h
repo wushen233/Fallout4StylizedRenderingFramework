@@ -14,6 +14,7 @@ namespace cs::engine::face_transport
 	{
 		bool producerActive = false;
 		bool telemetryRegistered = false;
+		bool requestRGBA8 = false;
 	};
 
 	struct ContributorRegistration
@@ -27,16 +28,20 @@ namespace cs::engine::face_transport
 		return { .producerCallbackRegistered = a_hasProducerCallback, .telemetryCallbackRegistered = a_hasTelemetryCallback };
 	}
 
-	constexpr ContributorActivity EvaluateContributorActivity(const ContributorRegistration& a_registration, bool a_active) noexcept
+	constexpr ContributorActivity EvaluateContributorActivity(
+		const ContributorRegistration& a_registration, bool a_active, bool a_requestRGBA8 = false) noexcept
 	{
-		return { .producerActive = a_registration.producerCallbackRegistered && a_active,
-			.telemetryRegistered = a_registration.telemetryCallbackRegistered };
+		const bool producerActive = a_registration.producerCallbackRegistered && a_active;
+		return { .producerActive = producerActive,
+			.telemetryRegistered = a_registration.telemetryCallbackRegistered,
+			.requestRGBA8 = producerActive && a_requestRGBA8 };
 	}
 
 	constexpr ContributorActivity MergeContributorActivity(ContributorActivity a_current, ContributorActivity a_next) noexcept
 	{
 		return { .producerActive = a_current.producerActive || a_next.producerActive,
-			.telemetryRegistered = a_current.telemetryRegistered || a_next.telemetryRegistered };
+			.telemetryRegistered = a_current.telemetryRegistered || a_next.telemetryRegistered,
+			.requestRGBA8 = a_current.requestRGBA8 || a_next.requestRGBA8 };
 	}
 
 	constexpr bool CanWriteSharedTarget(bool a_targetReady, bool a_anyProducerActive) noexcept
@@ -58,6 +63,16 @@ namespace cs::engine::face_transport
 	{
 		return a_resourceGeneration != 0 && a_resourceGeneration == a_publishedGeneration;
 	}
+
+	constexpr bool CanPublish(
+		bool a_inProgress,
+		bool a_targetObserved,
+		bool a_resourceMatches,
+		bool a_srvBound,
+		bool a_rtvUnbound,
+		bool a_contextMatches,
+		bool a_bindingAttempted,
+		bool a_bindingConfirmed) noexcept;
 
 	struct PublicationState
 	{
@@ -109,6 +124,15 @@ namespace cs::engine::face_transport
 		{
 			publishedGeneration = resourceGeneration;
 			published = true;
+		}
+
+		bool TryPublish(bool a_inProgress, bool a_resourceMatches, bool a_srvBound, bool a_rtvUnbound) noexcept
+		{
+			if (!resourceReady || resourceGeneration == 0 || published || !CanPublish(a_inProgress, bindingConfirmed, a_resourceMatches, a_srvBound, a_rtvUnbound, contextMatches, bindingAttempted, bindingConfirmed))
+				return false;
+			srvBindingConfirmed = a_srvBound;
+			MarkPublished();
+			return true;
 		}
 
 		bool GenerationMatches() const noexcept

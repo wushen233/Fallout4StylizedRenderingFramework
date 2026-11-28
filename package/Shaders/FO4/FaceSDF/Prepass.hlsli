@@ -8,7 +8,8 @@ cbuffer FaceSdfProfile : register(b8)
 	float4 FaceSdfRight;
 	float4 FaceSdfUp;
 	float4 FaceSdfUvScaleBias;
-	float4 FaceSdfParameters;  // x enabled, y softness, z strength
+	float4 FaceSdfParameters;         // x enabled, y softness, z strength, w encoding
+	float4 FaceSdfTextureParameters;  // x coverage threshold, y normalized angle bias
 };
 #endif
 
@@ -22,9 +23,10 @@ cbuffer FaceSdfProfile : register(b8)
 	float4 FaceSdfUp;
 	float4 FaceSdfUvScaleBias;
 	float4 FaceSdfParameters;
+	float4 FaceSdfTextureParameters;
 };
 
-Texture2D<float2> FaceSdfTexture : register(t67);
+Texture2D<float4> FaceSdfTexture : register(t67);
 
 bool EvaluateFaceSdf(float2 uv, float3 forwardView, float3 rightView, float3 upView, float3 sunDirectionView, out float factor)
 {
@@ -73,21 +75,34 @@ bool EvaluateFaceSdf(float2 uv, float3 forwardView, float3 rightView, float3 upV
 	const float lightForward = dot(sunDirectionView, forwardView);
 	const float lightRight = dot(sunDirectionView, rightView);
 	const float projectedLength = length(float2(lightForward, lightRight));
-	if (lightForward <= 0.05 || !isfinite(projectedLength) || projectedLength < 0.05)
-		return false;  // Back-light and near-vertical light use native diffuse.
+	if (!isfinite(projectedLength) || projectedLength < 0.05 ||
+		(FaceSdfParameters.w < 0.5 && lightForward <= 0.05))
+		return false;  // Direction-pair maps veto backlight; angle maps retain their full 0..180-degree range.
 
-	const float2 sdf = FaceSdfTexture.Sample(FaceSdfSampler, uv * FaceSdfUvScaleBias.zw + FaceSdfUvScaleBias.xy);
+	const float4 sdf = FaceSdfTexture.Sample(FaceSdfSampler, uv * FaceSdfUvScaleBias.zw + FaceSdfUvScaleBias.xy);
 	if (any(!isfinite(sdf)))
 		return false;
-	// R is the right-lit field, G the left-lit field; blend at the frontal axis.
-	const float side = lightRight / projectedLength;
-	const float signedDistance = lerp(sdf.y, sdf.x, saturate(0.5 + 0.5 * side));
-	const float angle = atan2(abs(lightRight), lightForward);
-	const float threshold = 0.5 + 0.25 * saturate(angle / 1.57079632679);
 	const float softness = FaceSdfParameters.y;
 	if (!isfinite(softness) || softness <= 0.001 || softness > 0.25)
 		return false;
-	const float visibility = smoothstep(threshold - softness, threshold + softness, signedDistance);
+	float visibility;
+	if (FaceSdfParameters.w >= 0.5) {
+		if (sdf.b < FaceSdfTextureParameters.x || FaceSdfTextureParameters.x < 0.0 || FaceSdfTextureParameters.x > 1.0 ||
+			!isfinite(FaceSdfTextureParameters.y) || abs(FaceSdfTextureParameters.y) > 0.25)
+			return false;
+		// Legacy Endfield map: R=left threshold, G=right threshold, B=UV coverage.
+		// Its normalized threshold and the light azimuth both cover 0..180 degrees.
+		const float threshold = saturate((lightRight < 0.0 ? sdf.r : sdf.g) + FaceSdfTextureParameters.y);
+		const float azimuth = atan2(abs(lightRight), lightForward) / 3.14159265359;
+		visibility = smoothstep(-softness, softness, threshold - azimuth);
+	} else {
+		// R is the right-lit field, G the left-lit field; blend at the frontal axis.
+		const float side = lightRight / projectedLength;
+		const float signedDistance = lerp(sdf.y, sdf.x, saturate(0.5 + 0.5 * side));
+		const float angle = atan2(abs(lightRight), lightForward);
+		const float threshold = 0.5 + 0.25 * saturate(angle / 1.57079632679);
+		visibility = smoothstep(threshold - softness, threshold + softness, signedDistance);
+	}
 	factor = lerp(1.0, visibility, saturate(FaceSdfParameters.z));
 	return isfinite(factor);
 }

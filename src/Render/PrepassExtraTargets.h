@@ -72,7 +72,7 @@ namespace cs::engine
 
 	using PrepassExtraTargetPublicationCallback = std::function<void(const PrepassExtraTargetPublication&)>;
 	[[nodiscard]] std::optional<PrepassExtraTargetId> RegisterParallaxFaceTransportTarget(
-		Feature& a_owner, std::function<bool()> a_active, bool a_requestRGBA8,
+		Feature& a_owner, std::function<bool()> a_active, std::function<bool()> a_requestRGBA8,
 		PrepassExtraTargetPublicationCallback a_publication = {});
 	void AttachParallaxFaceTransportTarget(ShaderReplacementRegistration& a_registration);
 	void AttachParallaxFaceTransportTargetWithCallback(ShaderReplacementRegistration& a_registration, std::function<void(ID3D11DeviceContext*)> a_afterBind);

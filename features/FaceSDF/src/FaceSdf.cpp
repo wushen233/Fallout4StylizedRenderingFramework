@@ -48,6 +48,9 @@ namespace cs::features
 		std::array<float, 3> right{};
 		std::array<float, 3> up{};
 		std::array<float, 4> uvScaleBias{ 0.0f, 0.0f, 1.0f, 1.0f };
+		face_sdf::TextureEncoding encoding = face_sdf::TextureEncoding::kDirectionalDistancePair;
+		float coverageThreshold = 0.5f;
+		float angleBias = 0.0f;
 		float softness = 0.03f;
 		float strength = 1.0f;
 		winrt::com_ptr<ID3D11ShaderResourceView> srv;
@@ -65,8 +68,9 @@ namespace cs::features
 		DirectX::XMFLOAT4 up{};
 		DirectX::XMFLOAT4 uvScaleBias{};
 		DirectX::XMFLOAT4 parameters{};
+		DirectX::XMFLOAT4 textureParameters{};
 	};
-	static_assert(sizeof(DirectX::XMFLOAT4) * 5 == 80);
+	static_assert(sizeof(DirectX::XMFLOAT4) * 6 == 96);
 
 	namespace
 	{
@@ -77,7 +81,7 @@ namespace cs::features
 		{
 			FaceSDF* owner = nullptr;
 			RE::BSRenderPass* pass = nullptr;
-			std::array<float, 20> constants{};
+			std::array<float, 24> constants{};
 			winrt::com_ptr<ID3D11ShaderResourceView> texture;
 			bool eligible = false;
 		};
@@ -165,10 +169,6 @@ namespace cs::features
 			return a_actor && a_actor->race && a_actor->race->GetFormID() == a_profile.raceFormId;
 		}
 
-		bool SupportsSdfFormat(DXGI_FORMAT a_format) noexcept
-		{
-			return face_sdf::IsValidSdfTextureFormat(static_cast<unsigned int>(a_format));
-		}
 	}
 
 	FaceSDF* FaceSDF::GetSingleton()
@@ -210,6 +210,7 @@ namespace cs::features
 			const auto localIdValue = (*table)["race_local_form_id"].value<std::string>();
 			const auto shapeValue = (*table)["shape"].value<std::string>();
 			const auto textureValue = (*table)["sdf_texture"].value<std::string>();
+			const auto encodingValue = (*table)["texture_encoding"].value<std::string>().value_or("directional_distance_pair");
 			if (!idValue || !pluginValue || !localIdValue || !shapeValue || !textureValue) {
 				a_error = "a profile needs id, race_plugin, race_local_form_id, shape and sdf_texture";
 				return false;
@@ -219,6 +220,14 @@ namespace cs::features
 			formId = *localIdValue;
 			profile.shape = *shapeValue;
 			path = *textureValue;
+			if (encodingValue == "directional_distance_pair") {
+				profile.encoding = face_sdf::TextureEncoding::kDirectionalDistancePair;
+			} else if (encodingValue == "angle_threshold_coverage") {
+				profile.encoding = face_sdf::TextureEncoding::kAngleThresholdCoverage;
+			} else {
+				a_error = "texture_encoding must be directional_distance_pair or angle_threshold_coverage";
+				return false;
+			}
 			if (!IsValidProfileId(profile.id) || profile.racePlugin.empty() || profile.racePlugin.size() > 128 ||
 				profile.shape.empty() || profile.shape.size() > 128 ||
 				!std::ranges::all_of(profile.shape, [](unsigned char c) { return c >= 0x20 && c < 0x7F; }) ||
@@ -234,11 +243,17 @@ namespace cs::features
 			}
 			if (const auto softness = (*table)["softness"].value<double>(); softness)
 				profile.softness = static_cast<float>(*softness);
+			if (const auto coverage = (*table)["coverage_threshold"].value<double>(); coverage)
+				profile.coverageThreshold = static_cast<float>(*coverage);
+			if (const auto angleBias = (*table)["angle_bias"].value<double>(); angleBias)
+				profile.angleBias = static_cast<float>(*angleBias);
 			if (const auto strength = (*table)["strength"].value<double>(); strength)
 				profile.strength = static_cast<float>(*strength);
 			if (!std::isfinite(profile.softness) || profile.softness <= 0.001f || profile.softness > 0.25f ||
+				!face_sdf::IsCoverageThresholdValid(profile.coverageThreshold) || !std::isfinite(profile.angleBias) ||
+				profile.angleBias < -0.25f || profile.angleBias > 0.25f ||
 				!std::isfinite(profile.strength) || profile.strength < 0.0f || profile.strength > 1.0f) {
-				a_error = "softness or strength is outside its supported range";
+				a_error = "softness, coverage threshold, angle bias or strength is outside its supported range";
 				return false;
 			}
 			profile.texturePath.assign(path.begin(), path.end());
@@ -281,12 +296,14 @@ namespace cs::features
 			FailLoad("Face SDF could not join the existing immediate prepass SetupGeometry hook.");
 			return;
 		}
-		if (!engine::RegisterParallaxFaceTransportTarget(*this, [this] {
-				const auto profiles = _profiles.load(std::memory_order_acquire);
-				return IsEnabled() && _resourcesReady.load(std::memory_order_acquire) && profiles && !profiles->values.empty(); }, true)) {
-			FailLoad("Face SDF could not register as an RGBA8 shared RT6 contributor.");
+		auto target = engine::RegisterParallaxFaceTransportTarget(
+			*this, [this] { return HasActiveProfile(); }, [this] { return HasActiveProfile(); });
+		if (!target) {
+			FailLoad("Face SDF could not register as a shared RT6 contributor.");
 			return;
 		}
+		_transportTarget = *target;
+		_hasTransportTarget = true;
 		_registrationsReady.store(true, std::memory_order_release);
 	}
 
@@ -354,8 +371,9 @@ namespace cs::features
 				DirectX::ScratchImage image;
 				DirectX::TexMetadata metadata{};
 				if (FAILED(DirectX::LoadFromDDSFile(profile.texturePath.c_str(), DirectX::DDS_FLAGS_NONE, &metadata, image)) ||
-					metadata.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || metadata.arraySize != 1 || !SupportsSdfFormat(metadata.format)) {
-					L->warn("Ignoring Face SDF profile {}: expected a two-channel R8G8_UNORM or R16G16_FLOAT DDS", profile.id);
+					metadata.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || metadata.arraySize != 1 ||
+					!face_sdf::IsTextureFormatCompatible(profile.encoding, static_cast<unsigned int>(metadata.format))) {
+					L->warn("Ignoring Face SDF profile {}: DDS format does not match its encoding", profile.id);
 					continue;
 				}
 				winrt::com_ptr<ID3D11ShaderResourceView> srv;
@@ -425,9 +443,12 @@ namespace cs::features
 			constants[16] = 1.0f;
 			constants[17] = profile.softness;
 			constants[18] = profile.strength;
+			constants[19] = profile.encoding == face_sdf::TextureEncoding::kAngleThresholdCoverage ? 1.0f : 0.0f;
+			constants[20] = profile.coverageThreshold;
+			constants[21] = profile.angleBias;
 			t_selection.texture = profile.srv;
 			t_selection.eligible = true;
-			self->_eligibleDraws.fetch_add(1, std::memory_order_relaxed);
+			self->_profileMatchedDraws.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
 		self->_fallbackDraws.fetch_add(1, std::memory_order_relaxed);
@@ -438,7 +459,8 @@ namespace cs::features
 		if (!a_context || !_drawConstants)
 			return;
 		const bool eligible = t_selection.owner == this && t_selection.pass == engine::GetCurrentImmediatePrepassPass() &&
-		                      t_selection.eligible && IsEnabled() && _resourcesReady.load(std::memory_order_acquire);
+		                      t_selection.eligible && IsEnabled() && _resourcesReady.load(std::memory_order_acquire) &&
+		                      HasRGBA8TransportTarget();
 		auto* constants = _drawConstantsOff.get();
 		if (eligible) {
 			D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -457,7 +479,31 @@ namespace cs::features
 			engine::BindInjectionShaderResources(a_context, render::kFaceSdfProfileTextureSlot.first, 1, &texture);
 			auto* sampler = render::GetLinearClampSampler();
 			engine::BindInjectionSamplers(a_context, render::kFaceSdfSamplerSlot.first, 1, &sampler);
+			if (eligible && constants == _drawConstants.get())
+				_payloadBoundDraws.fetch_add(1, std::memory_order_relaxed);
 		}
+	}
+
+	bool FaceSDF::HasActiveProfile() const noexcept
+	{
+		if (!IsEnabled() || !_resourcesReady.load(std::memory_order_acquire))
+			return false;
+		const auto profiles = _profiles.load(std::memory_order_acquire);
+		return profiles && std::ranges::any_of(profiles->values, [](const Profile& a_profile) {
+			return a_profile.raceFormId != 0 && static_cast<bool>(a_profile.srv);
+		});
+	}
+
+	bool FaceSDF::HasRGBA8TransportTarget() const noexcept
+	{
+		if (!_hasTransportTarget)
+			return false;
+		auto* view = engine::GetPrepassExtraTargetSRV(_transportTarget);
+		if (!view)
+			return false;
+		D3D11_SHADER_RESOURCE_VIEW_DESC descriptor{};
+		view->GetDesc(&descriptor);
+		return descriptor.Format == DXGI_FORMAT_R8G8B8A8_UNORM;
 	}
 
 	void FaceSDF::BindLighting(ID3D11DeviceContext* a_context) noexcept
@@ -492,9 +538,54 @@ namespace cs::features
 		a_sink.Field("profiles", profiles ? profiles->values.size() : 0)
 			.Field("resources_ready", _resourcesReady.load(std::memory_order_relaxed))
 			.Field("consumer_ready", _consumerReady.load(std::memory_order_relaxed))
-			.Field("eligible_draws", _eligibleDraws.load(std::memory_order_relaxed))
-			.Field("fallback_draws", _fallbackDraws.load(std::memory_order_relaxed))
+			.Field("immediate_profile_matched_draws", _profileMatchedDraws.load(std::memory_order_relaxed))
+			.Field("immediate_payload_bound_pixel_stages", _payloadBoundDraws.load(std::memory_order_relaxed))
+			.Field("immediate_fallback_draws", _fallbackDraws.load(std::memory_order_relaxed))
+			.Field("lighting_consumer_veto", std::string_view("view_identity_and_writer_coverage_unverified"))
 			.Field("configuration", configuration);
+	}
+
+	std::span<const FeatureDebugView> FaceSDF::GetDebugViews() const noexcept
+	{
+		static constexpr std::array views{ FeatureDebugView{
+			.id = "producer_payload",
+			.label = "Producer Payload Debug: RT6 R=Parallax, G=FaceSDF factor, B=valid marker; not final lighting",
+			.kind = FeatureDebugViewKind::kTexturePreview,
+			.textureProvider = [](const Feature& a_feature) {
+				return static_cast<const FaceSDF&>(a_feature).GetProducerPayloadDebugTexture();
+			} } };
+		return views;
+	}
+
+	void FaceSDF::SetDebugView(std::string_view a_view) noexcept
+	{
+		_producerDebugSelected.store(a_view == "producer_payload", std::memory_order_release);
+	}
+
+	FeatureDebugTexture FaceSDF::GetProducerPayloadDebugTexture() const
+	{
+		FeatureDebugTexture result{ .unavailableText = "RT6 payload is unavailable until an enabled producer publishes this frame." };
+		if (!_producerDebugSelected.load(std::memory_order_acquire) || !_hasTransportTarget)
+			return result;
+		auto* srv = engine::GetPrepassExtraTargetSRV(_transportTarget);
+		if (!srv)
+			return result;
+		winrt::com_ptr<ID3D11Resource> resource;
+		srv->GetResource(resource.put());
+		if (!resource)
+			return result;
+		auto texture = resource.try_as<ID3D11Texture2D>();
+		if (!texture)
+			return result;
+		D3D11_TEXTURE2D_DESC desc{};
+		texture->GetDesc(&desc);
+		if (desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM)
+			return { .unavailableText = "Face SDF payload preview requires the shared RGBA8 target; only Parallax R8 is available." };
+		result.texture = srv;
+		result.width = desc.Width;
+		result.height = desc.Height;
+		result.unavailableText = "RT6 payload texture is unavailable.";
+		return result;
 	}
 
 	namespace

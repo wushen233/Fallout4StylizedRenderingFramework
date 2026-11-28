@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DebugView.h"
 #include "Feature.h"
 #include "Render/PrepassExtraTargets.h"
 #include "ShaderDefines.h"
@@ -38,6 +39,8 @@ namespace cs::features
 		void Load() override;
 		void OnDataLoaded() override;
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;
+		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
+		void SetDebugView(std::string_view) noexcept override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(telemetry::Sink&) const override;
 
@@ -47,12 +50,16 @@ namespace cs::features
 		struct DrawConstants;
 		static void PrepareImmediateDraw(RE::BSRenderPass*, void*, bool) noexcept;
 		static bool IsCandidatePass(RE::BSRenderPass*, const Profile&, RE::Actor*&) noexcept;
+		bool HasActiveProfile() const noexcept;
+		bool HasRGBA8TransportTarget() const noexcept;
+		FeatureDebugTexture GetProducerPayloadDebugTexture() const;
 		void BindDraw(ID3D11DeviceContext*) noexcept;
 		void BindLighting(ID3D11DeviceContext*) noexcept;
 		bool ValidateInjectionPrerequisites(std::string&) override;
 
 		std::atomic<std::shared_ptr<const ProfileSet>> _profiles;
-		std::atomic<std::uint64_t> _eligibleDraws{ 0 };
+		std::atomic<std::uint64_t> _profileMatchedDraws{ 0 };
+		std::atomic<std::uint64_t> _payloadBoundDraws{ 0 };
 		std::atomic<std::uint64_t> _fallbackDraws{ 0 };
 		std::atomic_bool _resourcesReady{ false };
 		std::atomic_bool _registrationsReady{ false };
@@ -61,6 +68,9 @@ namespace cs::features
 		winrt::com_ptr<ID3D11Buffer> _consumerConstants;
 		winrt::com_ptr<ID3D11Buffer> _consumerConstantsOff;
 		std::atomic_bool _consumerReady{ false };
+		std::atomic_bool _producerDebugSelected{ false };
+		engine::PrepassExtraTargetId _transportTarget{};
+		bool _hasTransportTarget = false;
 		mutable std::mutex _telemetryMutex;
 		std::string _configurationState{ "no_explicit_profiles" };
 	};
