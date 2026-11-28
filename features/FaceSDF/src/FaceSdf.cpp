@@ -314,7 +314,7 @@ namespace cs::features
 		}
 		_transportTarget = *target;
 		_hasTransportTarget = true;
-		_registrationsReady.store(true, std::memory_order_release);
+		ShaderInjectionFeature::_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void FaceSDF::OnDataLoaded()
@@ -344,7 +344,7 @@ namespace cs::features
 
 	void FaceSDF::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		if (!_registrationsReady.load(std::memory_order_acquire) || !a_device)
+		if (!ShaderInjectionFeature::_registrationsReady.load(std::memory_order_acquire) || !a_device)
 			return;
 		try {
 			auto drawDesc = buffer::ConstantBufferDesc<DrawConstants>();
@@ -395,6 +395,25 @@ namespace cs::features
 			_profiles.store(std::shared_ptr<const ProfileSet>(std::move(prepared)), std::memory_order_release);
 			_resourcesReady.store(loaded != 0, std::memory_order_release);
 			_consumerReady.store(true, std::memory_order_release);
+			const auto readyProfiles = _profiles.load(std::memory_order_acquire);
+			std::string resolvedRaceFormIDs;
+			if (readyProfiles) {
+				for (const auto& profile : readyProfiles->values) {
+					if (!profile.raceFormId)
+						continue;
+					if (!resolvedRaceFormIDs.empty())
+						resolvedRaceFormIDs += ',';
+					resolvedRaceFormIDs += std::format("{:08X}", profile.raceFormId);
+				}
+			}
+			Log()->info(
+				"Face SDF initialization: shader_registration=succeeded feature_enabled={} profiles={} "
+				"resolved_race_form_ids={} dds_resource_ready={} dds_resources={}",
+				IsEnabled(),
+				readyProfiles ? readyProfiles->values.size() : 0,
+				resolvedRaceFormIDs.empty() ? std::string_view("none") : std::string_view(resolvedRaceFormIDs),
+				_resourcesReady.load(std::memory_order_acquire),
+				loaded);
 			{
 				std::scoped_lock lock(_telemetryMutex);
 				_configurationState = loaded == 0 ? "profiles_without_valid_sdf_resource" : "profiles_ready";
@@ -563,7 +582,7 @@ namespace cs::features
 
 	bool FaceSDF::ValidateInjectionPrerequisites(std::string& a_error)
 	{
-		if (!_registrationsReady.load(std::memory_order_acquire)) {
+		if (!ShaderInjectionFeature::_registrationsReady.load(std::memory_order_acquire)) {
 			a_error = "Face SDF routes and RT6 contributor are unavailable";
 			return false;
 		}

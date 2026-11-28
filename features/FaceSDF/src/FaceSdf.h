@@ -64,7 +64,6 @@ namespace cs::features
 		std::atomic<std::uint64_t> _payloadBoundDraws{ 0 };
 		std::atomic<std::uint64_t> _fallbackDraws{ 0 };
 		std::atomic_bool _resourcesReady{ false };
-		std::atomic_bool _registrationsReady{ false };
 		winrt::com_ptr<ID3D11Buffer> _drawConstants;
 		winrt::com_ptr<ID3D11Buffer> _drawConstantsOff;
 		winrt::com_ptr<ID3D11Buffer> _consumerConstants;
