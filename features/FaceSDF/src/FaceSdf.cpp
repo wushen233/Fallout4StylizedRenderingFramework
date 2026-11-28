@@ -150,20 +150,15 @@ namespace cs::features
 		bool MatchesExplicitProfile(RE::BSRenderPass* a_pass, const Profile& a_profile, RE::Actor*& a_actor) noexcept
 		{
 			a_actor = nullptr;
-			using namespace cs::engine::prepass_technique;
-			constexpr std::uint32_t kRequired = kFace | kSkinned | kTexture | kNormals | kBinormalTangent;
-			constexpr std::uint32_t kForbidden = kSkinTint | kEye | kBlend | kAlphaTest | kLandscape | kGrass |
-			                                     kLodLandscape | kLodObjectInstanced | kInstanced | kCombined | kTessellateDispHeight |
-			                                     kTessellateDispNormals | kDismemberment | kDismembermentMeatCuff | kPipboyScreen | kMenuScreen;
-			if (!a_pass || !a_pass->geometry || (a_pass->passEnum & kRequired) != kRequired ||
-				(a_pass->passEnum & kForbidden) != 0)
+			if (!a_pass || !a_pass->geometry)
 				return false;
 			const auto* shapeName = a_pass->geometry->name.c_str();
 			if (!shapeName || std::string_view(shapeName) != a_profile.shape)
 				return false;
 			auto* property = netimmerse_cast<RE::BSLightingShaderProperty*>(a_pass->GetShaderProperty());
 			auto* material = property ? static_cast<RE::BSLightingShaderMaterialBase*>(property->material) : nullptr;
-			if (!material || material->GetFeature() != RE::BSShaderMaterial::Feature::kFace)
+			if (!material || !face_sdf::IsFacePassDescriptorCompatible(
+								 a_pass->passEnum, material->GetFeature() == RE::BSShaderMaterial::Feature::kFace))
 				return false;
 			auto* reference = RE::TESObjectREFR::FindReferenceFor3D(a_pass->geometry);
 			a_actor = reference ? reference->As<RE::Actor>() : nullptr;

@@ -7,9 +7,12 @@ int main()
 {
 	using cs::engine::face_transport::CanConsume;
 	using cs::engine::face_transport::CanPublish;
+	using cs::engine::face_transport::CanWriteSharedTarget;
 	using cs::engine::face_transport::GetRegistrationPlan;
+	using cs::engine::face_transport::MergeContributorActivity;
 	using cs::engine::face_transport::PublicationGenerationMatches;
 	using cs::engine::face_transport::PublicationState;
+	using cs::engine::face_transport::RegisterContributorContract;
 	using cs::engine::face_transport::RequiresRegistration;
 
 	const auto disabled = GetRegistrationPlan(false);
@@ -18,6 +21,31 @@ int main()
 	const auto enabled = GetRegistrationPlan(true);
 	assert(enabled.shaderBindings && enabled.sharedTargetContributor);
 	assert(RequiresRegistration(enabled));
+	// Exercise the same contributor aggregation used by the RT6 registry: FaceSDF
+	// can produce and publish with no Diagnostic contributor or telemetry callback.
+	const auto faceRegistration = RegisterContributorContract(true, false);
+	assert(faceRegistration.producerCallbackRegistered && !faceRegistration.telemetryCallbackRegistered);
+	const auto invalidRegistration = RegisterContributorContract(false, false);
+	assert(!invalidRegistration.producerCallbackRegistered);  // Production registration rejects this entry.
+	const auto faceOnly = cs::engine::face_transport::EvaluateContributorActivity(faceRegistration, true);
+	assert(faceOnly.producerActive && !faceOnly.telemetryRegistered);
+	assert(CanWriteSharedTarget(true, faceOnly.producerActive));
+	assert(!CanWriteSharedTarget(true, false));
+	assert(!CanWriteSharedTarget(false, faceOnly.producerActive));
+	const auto diagnosticRegistration = RegisterContributorContract(true, true);
+	const auto diagnosticOnly = cs::engine::face_transport::EvaluateContributorActivity(diagnosticRegistration, false);
+	auto contributors = MergeContributorActivity(faceOnly, diagnosticOnly);
+	assert(contributors.producerActive && contributors.telemetryRegistered);
+	// Publication state advances for the producer even when it has no telemetry
+	// callback; telemetry subscribers remain observational only.
+	PublicationState independentProducer;
+	independentProducer.BeginFrame(7, 11, true, false, true);
+	independentProducer.MarkBindingAttempted(true);
+	independentProducer.MarkBindingConfirmed(true);
+	assert(CanPublish(true, true, true, true, true, independentProducer.contextMatches,
+		independentProducer.bindingAttempted, independentProducer.bindingConfirmed));
+	independentProducer.MarkPublished();
+	assert(independentProducer.published && independentProducer.GenerationMatches());
 	assert(CanPublish(true, true, true, true, true));
 	for (std::size_t failed = 0; failed < 5; ++failed) {
 		std::array<bool, 5> facts{ true, true, true, true, true };
@@ -67,5 +95,6 @@ int main()
 	assert(!CanConsume(true, true, true, false, true, true));  // View identity absent.
 	assert(!CanConsume(true, true, true, true, false, true));  // Unsupported writer.
 	assert(!CanConsume(true, true, true, true, true, false));  // Candidate disabled.
+	assert(!CanConsume(true, true, false, true, true, true));  // SharedData pointer is not a view token.
 	assert(CanConsume(true, true, true, true, true, true));
 }

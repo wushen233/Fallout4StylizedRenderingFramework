@@ -4,10 +4,17 @@
 #include <array>
 #include <cmath>
 
+#include "Render/PrepassTechnique.h"
+
 namespace cs::features::face_sdf
 {
 	using Float2 = std::array<float, 2>;
 	using Float3 = std::array<float, 3>;
+	struct SdfEvaluation
+	{
+		float factor = 1.0f;
+		bool valid = false;
+	};
 
 	struct EligibilityFacts
 	{
@@ -28,6 +35,17 @@ namespace cs::features::face_sdf
 		       a_facts.faceDescriptor && !a_facts.skinTintDescriptor && a_facts.opaquePass &&
 		       a_facts.immediateDraw && a_facts.actorOwnershipResolved &&
 		       a_facts.sdfResourceReady && a_facts.sharedTargetReady;
+	}
+
+	constexpr bool IsFacePassDescriptorCompatible(std::uint32_t a_descriptor, bool a_faceMaterial) noexcept
+	{
+		using namespace cs::engine::prepass_technique;
+		constexpr std::uint32_t required = kFace | kSkinned | kTexture | kNormals | kBinormalTangent;
+		constexpr std::uint32_t forbidden = kSkinTint | kBlend | kAlphaTest | kLandscape | kGrass | kLodLandscape |
+		                                    kLodObjectInstanced | kInstanced | kCombined | kTessellateDispHeight |
+		                                    kTessellateDispNormals | kDismemberment | kDismembermentMeatCuff |
+		                                    kPipboyScreen | kMenuScreen;
+		return a_faceMaterial && (a_descriptor & required) == required && (a_descriptor & forbidden) == 0;
 	}
 
 	inline bool IsFinite(const Float3& a_value) noexcept
@@ -67,8 +85,27 @@ namespace cs::features::face_sdf
 			std::abs(Dot(a_forward, a_up)) > a_tolerance ||
 			std::abs(Dot(a_right, a_up)) > a_tolerance)
 			return false;
-		const auto handedness = Dot(Cross(a_right, a_up), a_forward);
+		const auto handedness = Dot(Cross(a_right, a_forward), a_up);
 		return std::isfinite(handedness) && handedness >= 1.0f - a_tolerance;
+	}
+
+	inline bool IsAcceptableDrawBasis(const Float3& a_forward, const Float3& a_right, const Float3& a_up) noexcept
+	{
+		if (!IsFinite(a_forward) || !IsFinite(a_right) || !IsFinite(a_up))
+			return false;
+		const auto f = std::sqrt(Dot(a_forward, a_forward));
+		const auto r = std::sqrt(Dot(a_right, a_right));
+		const auto u = std::sqrt(Dot(a_up, a_up));
+		const auto minimum = std::min({ f, r, u });
+		const auto maximum = std::max({ f, r, u });
+		if (!std::isfinite(minimum) || minimum < 1.0e-4f || maximum / minimum > 1.05f)
+			return false;
+		if (std::abs(Dot(a_forward, a_right) / (f * r)) > 0.1f ||
+			std::abs(Dot(a_forward, a_up) / (f * u)) > 0.1f ||
+			std::abs(Dot(a_right, a_up) / (r * u)) > 0.1f)
+			return false;
+		const auto handedness = Dot(Cross(a_right, a_forward), a_up) / (r * f * u);
+		return std::isfinite(handedness) && handedness >= 0.75f;
 	}
 
 	inline bool IsValidSdfTextureFormat(unsigned int a_dxgiFormat) noexcept
@@ -83,13 +120,23 @@ namespace cs::features::face_sdf
 		return t * t * (3.0f - 2.0f * t);
 	}
 
-	inline float EvaluateDirectionalSdf(Float2 a_rg, float a_lightRight, float a_softness) noexcept
+	inline SdfEvaluation EvaluateDirectionalSdf(Float2 a_rg, float a_lightForward, float a_lightRight, float a_softness) noexcept
 	{
 		if (!std::isfinite(a_rg[0]) || !std::isfinite(a_rg[1]) ||
-			!std::isfinite(a_lightRight) || !std::isfinite(a_softness) || a_softness <= 0.0f || a_softness > 0.5f)
-			return 1.0f;
-		const auto distance = a_lightRight >= 0.0f ? a_rg[0] : a_rg[1];
-		return Smoothstep(0.5f - a_softness, 0.5f + a_softness, distance);
+			!std::isfinite(a_lightForward) || !std::isfinite(a_lightRight) ||
+			!std::isfinite(a_softness) || a_softness <= 0.0f || a_softness > 0.25f || a_lightForward <= 0.05f)
+			return {};
+		const auto projectedLengthSq = a_lightForward * a_lightForward + a_lightRight * a_lightRight;
+		if (!std::isfinite(projectedLengthSq) || projectedLengthSq < 0.0025f)
+			return {};
+		const auto projectedLength = std::sqrt(projectedLengthSq);
+		const auto side = a_lightRight / projectedLength;
+		const auto rightWeight = std::clamp(0.5f + 0.5f * side, 0.0f, 1.0f);
+		const auto distance = a_rg[1] + (a_rg[0] - a_rg[1]) * rightWeight;
+		constexpr float kHalfPi = 1.5707963267948966f;
+		const auto angle = std::atan2(std::abs(a_lightRight), a_lightForward);
+		const auto threshold = 0.5f + 0.25f * std::clamp(angle / kHalfPi, 0.0f, 1.0f);
+		return { .factor = Smoothstep(threshold - a_softness, threshold + a_softness, distance), .valid = true };
 	}
 
 	inline bool MatchesDirectionalLight(

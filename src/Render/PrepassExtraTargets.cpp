@@ -33,7 +33,8 @@ namespace cs::engine
 			{
 				Feature* owner = nullptr;
 				std::function<bool()> active;
-				PrepassExtraTargetPublicationCallback publication;
+				PrepassExtraTargetPublicationCallback telemetry;
+				face_transport::ContributorRegistration registration;
 			};
 
 			Feature* owner = nullptr;
@@ -49,13 +50,18 @@ namespace cs::engine
 			bool rgbaFallback = false;
 			bool writing = false;
 			bool ready = false;
-			bool diagnosticActive = false;
+			bool producerActive = false;
+			bool telemetryRegistered = false;
 			bool bindingAttempted = false;
 			bool bindingConfirmed = false;
 			bool srvBindingConfirmed = false;
 			bool contextMatches = false;
 			bool published = false;
 			bool consumerEligible = false;
+			// Existing callbacks expose SharedData and light data, but no stable view token
+			// or proof that every RT6 writer invalidates the per-pixel marker.
+			bool viewIdentityVerified = false;
+			bool writerCoverageVerified = false;
 			std::uint64_t beginResourceGeneration = 0;
 			std::uintptr_t prepassContextIdentity = 0;
 			winrt::com_ptr<ID3D11Buffer> producerSharedData;
@@ -138,8 +144,11 @@ namespace cs::engine
 				entry.ready = false;
 				entry.published = false;
 				entry.consumerEligible = false;
+				entry.viewIdentityVerified = false;
+				entry.writerCoverageVerified = false;
 				entry.writing = false;
-				entry.diagnosticActive = false;
+				entry.producerActive = false;
+				entry.telemetryRegistered = false;
 				entry.bindingAttempted = false;
 				entry.bindingConfirmed = false;
 				entry.srvBindingConfirmed = false;
@@ -155,7 +164,7 @@ namespace cs::engine
 				entry.publicationState.BeginFrame(frameSerial, entry.resourceGeneration, false, entry.rgbaFallback, false);
 				entry.veto = entry.sharedParallax && entry.requestRGBA8 ?
 				                 PrepassExtraTargetPublication::Veto::kResourceUnavailable :
-				                 PrepassExtraTargetPublication::Veto::kDiagnosticDisabled;
+				                 PrepassExtraTargetPublication::Veto::kNoActiveProducer;
 			}
 			auto* context = GetImmediateContext();
 			if (!context) {
@@ -177,19 +186,24 @@ namespace cs::engine
 				return;
 			}
 			for (auto& entry : g_entries) {
-				bool active = false;
+				face_transport::ContributorActivity contributorActivity{};
 				if (entry.sharedParallax) {
 					for (const auto& contributor : entry.contributors) {
 						bool contributorActive = false;
 						if (!cs::render::RunRenderCallback(contributor.owner, "ParallaxFaceTransportTarget", [&] { contributorActive = contributor.active(); }))
 							continue;
-						active |= contributorActive;
-						entry.diagnosticActive |= contributorActive && static_cast<bool>(contributor.publication);
+						const auto activity = face_transport::EvaluateContributorActivity(contributor.registration, contributorActive);
+						contributorActivity = face_transport::MergeContributorActivity(contributorActivity, activity);
 					}
 				} else {
+					bool active = false;
 					cs::render::RunRenderCallback(entry.owner, "PrepassExtraTarget", [&] { active = entry.target.active(); });
+					contributorActivity.producerActive = active;
 				}
-				if (!active || !EnsureTexture(entry, *graphics))
+				entry.producerActive = contributorActivity.producerActive;
+				entry.telemetryRegistered = contributorActivity.telemetryRegistered;
+				if (!contributorActivity.producerActive || !EnsureTexture(entry, *graphics) ||
+					!face_transport::CanWriteSharedTarget(entry.texture != nullptr, contributorActivity.producerActive))
 					continue;
 				context->ClearRenderTargetView(entry.texture->rtv.get(), entry.target.clear.data());
 				entry.ready = true;
@@ -200,8 +214,8 @@ namespace cs::engine
 					entry.publicationState.BeginFrame(entry.frameSerial, entry.resourceGeneration, true, entry.rgbaFallback, true);
 			}
 			for (auto& entry : g_entries) {
-				if (entry.sharedParallax && entry.requestRGBA8 && !entry.diagnosticActive)
-					entry.veto = PrepassExtraTargetPublication::Veto::kDiagnosticDisabled;
+				if (entry.sharedParallax && !entry.producerActive)
+					entry.veto = PrepassExtraTargetPublication::Veto::kNoActiveProducer;
 			}
 			PublishDiagnosticSnapshots();
 		}
@@ -209,7 +223,7 @@ namespace cs::engine
 		void PublishDiagnosticSnapshots()
 		{
 			for (auto& entry : g_entries) {
-				if (!entry.sharedParallax)
+				if (!entry.sharedParallax || !entry.telemetryRegistered)
 					continue;
 				PrepassExtraTargetPublication snapshot{
 					.resourceGeneration = entry.resourceGeneration,
@@ -224,15 +238,16 @@ namespace cs::engine
 					.srvBindingConfirmed = entry.publicationState.srvBindingConfirmed,
 					.published = entry.publicationState.published,
 					.consumerEligible = entry.consumerEligible,
-					.viewIdentityConfirmed = entry.producerSharedData && !entry.producerViewAmbiguous,
+					.viewIdentityConfirmed = entry.viewIdentityVerified,
+					.writerCoverageConfirmed = entry.writerCoverageVerified,
 					.rgba8Fallback = entry.publicationState.rgba8Fallback,
 					.veto = entry.veto
 				};
 				for (const auto& contributor : entry.contributors) {
-					if (!contributor.publication)
+					if (!contributor.telemetry)
 						continue;
 					cs::render::RunRenderCallback(contributor.owner, "FaceTransportPublicationTelemetry", [&] {
-						contributor.publication(snapshot);
+						contributor.telemetry(snapshot);
 					});
 				}
 			}
@@ -277,7 +292,7 @@ namespace cs::engine
 			if (count == 0)
 				return;
 			for (auto& entry : g_entries) {
-				if (!entry.sharedParallax || !entry.diagnosticActive || !entry.ready || entry.target.rtvSlot >= count)
+				if (!entry.sharedParallax || !entry.producerActive || !entry.ready || entry.target.rtvSlot >= count)
 					continue;
 				entry.bindingAttempted = true;
 				entry.contextMatches = a_context && reinterpret_cast<std::uintptr_t>(a_context) == entry.prepassContextIdentity;
@@ -318,7 +333,7 @@ namespace cs::engine
 			const auto count = ReadyRenderTargetCount();
 			if (!context || count == 0) {
 				for (auto& entry : g_entries) {
-					if (entry.sharedParallax && entry.diagnosticActive)
+					if (entry.sharedParallax && entry.producerActive)
 						entry.veto = context ? PrepassExtraTargetPublication::Veto::kResourceUnavailable : PrepassExtraTargetPublication::Veto::kContextMismatch;
 				}
 				PublishDiagnosticSnapshots();
@@ -326,7 +341,7 @@ namespace cs::engine
 			}
 			// Confirm the shared diagnostic RTV on this immediate context before unbinding it.
 			for (auto& entry : g_entries) {
-				if (!entry.sharedParallax || !entry.diagnosticActive || !entry.ready || entry.target.rtvSlot >= count)
+				if (!entry.sharedParallax || !entry.producerActive || !entry.ready || entry.target.rtvSlot >= count)
 					continue;
 				entry.contextMatches = reinterpret_cast<std::uintptr_t>(context) == entry.prepassContextIdentity;
 				entry.publicationState.contextMatches = entry.contextMatches;
@@ -355,7 +370,7 @@ namespace cs::engine
 				BindFrameShaderResources(context, ShaderStage::kPixel, *entry.target.publishSlot, 1, &srv);
 			}
 			for (auto& entry : g_entries) {
-				if (!entry.sharedParallax || !entry.diagnosticActive)
+				if (!entry.sharedParallax || !entry.producerActive)
 					continue;
 				const auto setVeto = [&entry](PrepassExtraTargetPublication::Veto a_veto) { entry.veto = a_veto; };
 				if (!entry.ready || !entry.writing || !entry.texture || entry.device != GetDevice()) {
@@ -448,7 +463,9 @@ namespace cs::engine
 		Feature& a_owner, std::function<bool()> a_active, bool a_requestRGBA8,
 		PrepassExtraTargetPublicationCallback a_publication)
 	{
-		if (!RenderHookRegistrationAllowed("RegisterParallaxFaceTransportTarget") || !a_active)
+		const auto contributorRegistration = face_transport::RegisterContributorContract(
+			static_cast<bool>(a_active), static_cast<bool>(a_publication));
+		if (!RenderHookRegistrationAllowed("RegisterParallaxFaceTransportTarget") || !contributorRegistration.producerCallbackRegistered)
 			return std::nullopt;
 		auto found = std::ranges::find_if(g_entries, [](const Entry& a_entry) { return a_entry.sharedParallax; });
 		if (found == g_entries.end()) {
@@ -465,7 +482,10 @@ namespace cs::engine
 			found = std::prev(g_entries.end());
 		}
 		found->requestRGBA8 |= a_requestRGBA8;
-		found->contributors.push_back({ .owner = &a_owner, .active = std::move(a_active), .publication = std::move(a_publication) });
+		found->contributors.push_back({ .owner = &a_owner,
+			.active = std::move(a_active),
+			.telemetry = std::move(a_publication),
+			.registration = contributorRegistration });
 		return static_cast<PrepassExtraTargetId>(std::distance(g_entries.begin(), found));
 	}
 
@@ -534,13 +554,13 @@ namespace cs::engine
 		const bool viewMatches = consumerSharedData && consumerSharedData == found->producerSharedData.get();
 		if (consumerSharedData)
 			consumerSharedData->Release();
-		if (!viewMatches)
-			return false;
 		render::DirectionalLightSnapshot consumerLight{};
-		if (!render::GetDirectionalLightSnapshot(found->producerSharedData.get(), consumerLight) ||
-			consumerLight.frameSerial != found->producerLight.frameSerial ||
-			consumerLight.frameSerial != found->frameSerial ||
-			consumerLight.directionWS != found->producerLight.directionWS)
+		const bool lightMatches = render::GetDirectionalLightSnapshot(found->producerSharedData.get(), consumerLight) &&
+		                          consumerLight.frameSerial == found->producerLight.frameSerial &&
+		                          consumerLight.frameSerial == found->frameSerial &&
+		                          consumerLight.directionWS == found->producerLight.directionWS;
+		if (!face_transport::CanConsume(found->published, found->publicationState.GenerationMatches(),
+				found->viewIdentityVerified && viewMatches, lightMatches, found->writerCoverageVerified, true))
 			return false;
 
 		ID3D11ShaderResourceView* target = nullptr;

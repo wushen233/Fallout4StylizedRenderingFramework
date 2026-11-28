@@ -36,12 +36,12 @@ namespace cs::engine
 
 	// Load/OnPostPostLoad only; nullopt if the slot is taken or hooks failed.
 	[[nodiscard]] std::optional<PrepassExtraTargetId> RegisterPrepassExtraTarget(Feature& a_owner, PrepassExtraTarget a_target);
-	// RT6 is shared only by the existing Parallax producer and the bounded Face transport diagnostic.
+	// RT6 is shared by Parallax, Face SDF, and the bounded transport diagnostic.
 	struct PrepassExtraTargetPublication
 	{
 		enum class Veto : std::uint8_t
 		{
-			kDiagnosticDisabled,
+			kNoActiveProducer,
 			kResourceUnavailable,
 			kBindingNotAttempted,
 			kBindingNotConfirmed,
@@ -65,8 +65,9 @@ namespace cs::engine
 		bool published = false;
 		bool consumerEligible = false;
 		bool viewIdentityConfirmed = false;
+		bool writerCoverageConfirmed = false;
 		bool rgba8Fallback = false;
-		Veto veto = Veto::kDiagnosticDisabled;
+		Veto veto = Veto::kNoActiveProducer;
 	};
 
 	using PrepassExtraTargetPublicationCallback = std::function<void(const PrepassExtraTargetPublication&)>;

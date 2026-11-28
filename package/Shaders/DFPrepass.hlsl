@@ -1711,13 +1711,15 @@ struct PS_OUTPUT
 #		endif
 #		if defined(FACE_SDF) && FACE && SKINNED && !BLEND && !LANDSCAPE && !TESSELLATE_DISP_HEIGHT && !defined(FO4_TERRAIN_BLENDING)
 		const float3 sunDirectionView = mul((float3x3)WorldToView, SharedData::DirLightDirection.xyz);
-		const float sdfFactor = EvaluateFaceSdf(
+		float sdfFactor = 1.0;
+		const bool sdfValid = EvaluateFaceSdf(
 			float2(input.curr_pos_u.w, input.prev_pos_v.w),
 			input.faceSdfForwardView,
 			input.faceSdfRightView,
 			input.faceSdfUpView,
-			sunDirectionView);
-		if (FaceSdfParameters.x >= 0.5 && isfinite(sdfFactor)) {
+			sunDirectionView,
+			sdfFactor);
+		if (sdfValid && FaceSdfParameters.x >= 0.5 && isfinite(sdfFactor)) {
 			transportPayload.g = saturate(sdfFactor);
 			transportPayload.b = 1.0;
 		}

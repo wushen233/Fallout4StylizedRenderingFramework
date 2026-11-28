@@ -10,6 +10,40 @@ namespace cs::engine::face_transport
 		bool sharedTargetContributor = false;
 	};
 
+	struct ContributorActivity
+	{
+		bool producerActive = false;
+		bool telemetryRegistered = false;
+	};
+
+	struct ContributorRegistration
+	{
+		bool producerCallbackRegistered = false;
+		bool telemetryCallbackRegistered = false;
+	};
+
+	constexpr ContributorRegistration RegisterContributorContract(bool a_hasProducerCallback, bool a_hasTelemetryCallback) noexcept
+	{
+		return { .producerCallbackRegistered = a_hasProducerCallback, .telemetryCallbackRegistered = a_hasTelemetryCallback };
+	}
+
+	constexpr ContributorActivity EvaluateContributorActivity(const ContributorRegistration& a_registration, bool a_active) noexcept
+	{
+		return { .producerActive = a_registration.producerCallbackRegistered && a_active,
+			.telemetryRegistered = a_registration.telemetryCallbackRegistered };
+	}
+
+	constexpr ContributorActivity MergeContributorActivity(ContributorActivity a_current, ContributorActivity a_next) noexcept
+	{
+		return { .producerActive = a_current.producerActive || a_next.producerActive,
+			.telemetryRegistered = a_current.telemetryRegistered || a_next.telemetryRegistered };
+	}
+
+	constexpr bool CanWriteSharedTarget(bool a_targetReady, bool a_anyProducerActive) noexcept
+	{
+		return a_targetReady && a_anyProducerActive;
+	}
+
 	constexpr RegistrationPlan GetRegistrationPlan(bool a_configured) noexcept
 	{
 		return { .shaderBindings = a_configured, .sharedTargetContributor = a_configured };
