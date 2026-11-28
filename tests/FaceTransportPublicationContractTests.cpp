@@ -6,6 +6,7 @@
 int main()
 {
 	using cs::engine::face_transport::CanConsume;
+	using cs::engine::face_transport::CanExposeProducerPayloadDebug;
 	using cs::engine::face_transport::CanPublish;
 	using cs::engine::face_transport::CanWriteSharedTarget;
 	using cs::engine::face_transport::GetRegistrationPlan;
@@ -58,6 +59,16 @@ int main()
 	assert(!independentProducer.TryPublish(true, false, true, true));  // A mismatched RT6 description cannot advance publication.
 	assert(independentProducer.TryPublish(true, true, true, true));
 	assert(independentProducer.published && independentProducer.srvBindingConfirmed && independentProducer.GenerationMatches());
+	assert(CanExposeProducerPayloadDebug(true, true, true, false, true, independentProducer.resourceGeneration,
+		independentProducer.publishedGeneration, 1, independentProducer.frameSerial, independentProducer.frameSerial));
+	assert(!CanExposeProducerPayloadDebug(false, true, true, false, true, 11, 11, 1, 7, 7));
+	assert(!CanExposeProducerPayloadDebug(true, false, true, false, true, 11, 11, 1, 7, 7));
+	assert(!CanExposeProducerPayloadDebug(true, true, false, false, true, 11, 11, 1, 7, 7));
+	assert(!CanExposeProducerPayloadDebug(true, true, true, true, true, 11, 11, 1, 7, 7));
+	assert(!CanExposeProducerPayloadDebug(true, true, true, false, false, 11, 11, 1, 7, 7));
+	assert(!CanExposeProducerPayloadDebug(true, true, true, false, true, 11, 10, 1, 7, 7));
+	assert(!CanExposeProducerPayloadDebug(true, true, true, false, true, 11, 11, 0, 7, 7));
+	assert(!CanExposeProducerPayloadDebug(true, true, true, false, true, 11, 11, 1, 6, 7));
 	assert(CanPublish(true, true, true, true, true));
 	for (std::size_t failed = 0; failed < 5; ++failed) {
 		std::array<bool, 5> facts{ true, true, true, true, true };

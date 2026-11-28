@@ -4,6 +4,7 @@
 #include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
+#include "Render/FaceTransportPublicationContract.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/PrepassTechnique.h"
 #include "Render/ShaderInjection.h"
@@ -71,6 +72,14 @@ namespace cs::features
 		DirectX::XMFLOAT4 textureParameters{};
 	};
 	static_assert(sizeof(DirectX::XMFLOAT4) * 6 == 96);
+
+	struct FaceSDF::PublishedDebugPayload
+	{
+		winrt::com_ptr<ID3D11ShaderResourceView> texture;
+		std::uint64_t resourceGeneration = 0;
+		std::uint64_t publicationId = 0;
+		std::uint32_t frameSerial = 0;
+	};
 
 	namespace
 	{
@@ -297,7 +306,8 @@ namespace cs::features
 			return;
 		}
 		auto target = engine::RegisterParallaxFaceTransportTarget(
-			*this, [this] { return HasActiveProfile(); }, [this] { return HasActiveProfile(); });
+			*this, [this] { return HasActiveProfile(); }, [this] { return HasActiveProfile(); },
+			[this](const engine::PrepassExtraTargetPublication& a_publication) { OnTransportPublication(a_publication); });
 		if (!target) {
 			FailLoad("Face SDF could not register as a shared RT6 contributor.");
 			return;
@@ -479,9 +489,42 @@ namespace cs::features
 			engine::BindInjectionShaderResources(a_context, render::kFaceSdfProfileTextureSlot.first, 1, &texture);
 			auto* sampler = render::GetLinearClampSampler();
 			engine::BindInjectionSamplers(a_context, render::kFaceSdfSamplerSlot.first, 1, &sampler);
-			if (eligible && constants == _drawConstants.get())
+			if (eligible && constants == _drawConstants.get()) {
 				_payloadBoundDraws.fetch_add(1, std::memory_order_relaxed);
+				if (const auto* graphics = engine::GetGraphicsState())
+					_payloadFrameStamp.store((static_cast<std::uint64_t>(graphics->frameCount) << 1) | 1u, std::memory_order_release);
+			}
 		}
+	}
+
+	void FaceSDF::OnTransportPublication(const engine::PrepassExtraTargetPublication& a_publication) noexcept
+	{
+		_publishedDebugPayload.store(nullptr, std::memory_order_release);
+		if (!_producerDebugSelected.load(std::memory_order_acquire))
+			return;
+		const auto payloadStamp = (static_cast<std::uint64_t>(a_publication.frameSerial) << 1) | 1u;
+		if (!face_transport::CanExposeProducerPayloadDebug(
+				a_publication.published, a_publication.resourceReady,
+				a_publication.actualFormat == DXGI_FORMAT_R8G8B8A8_UNORM, a_publication.rgba8Fallback,
+				_payloadFrameStamp.load(std::memory_order_acquire) == payloadStamp,
+				a_publication.resourceGeneration, a_publication.publishedGeneration, a_publication.publicationId,
+				a_publication.frameSerial, a_publication.frameSerial))
+			return;
+
+		auto* const srv = engine::GetPrepassExtraTargetSRV(_transportTarget);
+		if (!srv)
+			return;
+		D3D11_SHADER_RESOURCE_VIEW_DESC descriptor{};
+		srv->GetDesc(&descriptor);
+		if (descriptor.Format != DXGI_FORMAT_R8G8B8A8_UNORM)
+			return;
+
+		auto snapshot = std::make_shared<PublishedDebugPayload>();
+		snapshot->texture.copy_from(srv);
+		snapshot->resourceGeneration = a_publication.resourceGeneration;
+		snapshot->publicationId = a_publication.publicationId;
+		snapshot->frameSerial = a_publication.frameSerial;
+		_publishedDebugPayload.store(std::move(snapshot), std::memory_order_release);
 	}
 
 	bool FaceSDF::HasActiveProfile() const noexcept
@@ -538,9 +581,13 @@ namespace cs::features
 		a_sink.Field("profiles", profiles ? profiles->values.size() : 0)
 			.Field("resources_ready", _resourcesReady.load(std::memory_order_relaxed))
 			.Field("consumer_ready", _consumerReady.load(std::memory_order_relaxed))
+			.Field("profile_match_route", std::string_view("immediate_setup_geometry_only"))
 			.Field("immediate_profile_matched_draws", _profileMatchedDraws.load(std::memory_order_relaxed))
 			.Field("immediate_payload_bound_pixel_stages", _payloadBoundDraws.load(std::memory_order_relaxed))
 			.Field("immediate_fallback_draws", _fallbackDraws.load(std::memory_order_relaxed))
+			.Field("command_buffer_profile_matched_draws", 0)
+			.Field("command_buffer_payload_bound_pixel_stages", 0)
+			.Field("command_buffer_policy", std::string_view("unassociated_replay_native_fallback"))
 			.Field("lighting_consumer_veto", std::string_view("view_identity_and_writer_coverage_unverified"))
 			.Field("configuration", configuration);
 	}
@@ -559,19 +606,24 @@ namespace cs::features
 
 	void FaceSDF::SetDebugView(std::string_view a_view) noexcept
 	{
-		_producerDebugSelected.store(a_view == "producer_payload", std::memory_order_release);
+		const bool selected = a_view == "producer_payload";
+		_producerDebugSelected.store(selected, std::memory_order_release);
+		if (!selected)
+			_publishedDebugPayload.store(nullptr, std::memory_order_release);
 	}
 
 	FeatureDebugTexture FaceSDF::GetProducerPayloadDebugTexture() const
 	{
-		FeatureDebugTexture result{ .unavailableText = "RT6 payload is unavailable until an enabled producer publishes this frame." };
+		FeatureDebugTexture result{ .unavailableText = "No current-frame Face SDF payload publication is available." };
 		if (!_producerDebugSelected.load(std::memory_order_acquire) || !_hasTransportTarget)
 			return result;
-		auto* srv = engine::GetPrepassExtraTargetSRV(_transportTarget);
-		if (!srv)
+		const auto snapshot = _publishedDebugPayload.load(std::memory_order_acquire);
+		const auto* graphics = engine::GetGraphicsState();
+		if (!snapshot || !graphics || snapshot->frameSerial != graphics->frameCount ||
+			snapshot->resourceGeneration == 0 || snapshot->publicationId == 0 || !snapshot->texture)
 			return result;
 		winrt::com_ptr<ID3D11Resource> resource;
-		srv->GetResource(resource.put());
+		snapshot->texture->GetResource(resource.put());
 		if (!resource)
 			return result;
 		auto texture = resource.try_as<ID3D11Texture2D>();
@@ -580,8 +632,8 @@ namespace cs::features
 		D3D11_TEXTURE2D_DESC desc{};
 		texture->GetDesc(&desc);
 		if (desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM)
-			return { .unavailableText = "Face SDF payload preview requires the shared RGBA8 target; only Parallax R8 is available." };
-		result.texture = srv;
+			return { .unavailableText = "Face SDF payload preview requires the published RGBA8 target; R8 fallback is unavailable." };
+		result.texture = snapshot->texture.get();
 		result.width = desc.Width;
 		result.height = desc.Height;
 		result.unavailableText = "RT6 payload texture is unavailable.";

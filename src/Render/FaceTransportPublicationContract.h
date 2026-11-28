@@ -64,6 +64,23 @@ namespace cs::engine::face_transport
 		return a_resourceGeneration != 0 && a_resourceGeneration == a_publishedGeneration;
 	}
 
+	constexpr bool CanExposeProducerPayloadDebug(
+		bool a_published,
+		bool a_resourceReady,
+		bool a_rgba8Format,
+		bool a_rgba8Fallback,
+		bool a_payloadDrawObserved,
+		std::uint64_t a_resourceGeneration,
+		std::uint64_t a_publishedGeneration,
+		std::uint64_t a_publicationId,
+		std::uint32_t a_publicationFrame,
+		std::uint32_t a_currentFrame) noexcept
+	{
+		return a_published && a_resourceReady && a_rgba8Format && !a_rgba8Fallback && a_payloadDrawObserved &&
+		       PublicationGenerationMatches(a_resourceGeneration, a_publishedGeneration) && a_publicationId != 0 &&
+		       a_publicationFrame == a_currentFrame;
+	}
+
 	constexpr bool CanPublish(
 		bool a_inProgress,
 		bool a_targetObserved,

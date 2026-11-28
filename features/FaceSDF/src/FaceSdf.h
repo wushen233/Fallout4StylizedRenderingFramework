@@ -48,6 +48,7 @@ namespace cs::features
 		struct Profile;
 		struct ProfileSet;
 		struct DrawConstants;
+		struct PublishedDebugPayload;
 		static void PrepareImmediateDraw(RE::BSRenderPass*, void*, bool) noexcept;
 		static bool IsCandidatePass(RE::BSRenderPass*, const Profile&, RE::Actor*&) noexcept;
 		bool HasActiveProfile() const noexcept;
@@ -55,6 +56,7 @@ namespace cs::features
 		FeatureDebugTexture GetProducerPayloadDebugTexture() const;
 		void BindDraw(ID3D11DeviceContext*) noexcept;
 		void BindLighting(ID3D11DeviceContext*) noexcept;
+		void OnTransportPublication(const engine::PrepassExtraTargetPublication&) noexcept;
 		bool ValidateInjectionPrerequisites(std::string&) override;
 
 		std::atomic<std::shared_ptr<const ProfileSet>> _profiles;
@@ -69,6 +71,8 @@ namespace cs::features
 		winrt::com_ptr<ID3D11Buffer> _consumerConstantsOff;
 		std::atomic_bool _consumerReady{ false };
 		std::atomic_bool _producerDebugSelected{ false };
+		std::atomic<std::uint64_t> _payloadFrameStamp{ 0 };
+		std::atomic<std::shared_ptr<const PublishedDebugPayload>> _publishedDebugPayload;
 		engine::PrepassExtraTargetId _transportTarget{};
 		bool _hasTransportTarget = false;
 		mutable std::mutex _telemetryMutex;
