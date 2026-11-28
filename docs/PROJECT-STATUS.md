@@ -33,7 +33,7 @@ Status labels distinguish research and diagnostics from integrated product funct
 
 ## Local branch and worktree inventory
 
-All local branches were inspected on 2026-11-28. `ahead` is the number of commits beyond the branch's merge base with `origin/main`; all listed branches have that merge base at `a0aaceaa64a63854c2d7637ff0cc4888d40e9e48`, except `main`, whose local HEAD itself is the merge base. Remote divergence is stated separately.
+All local branches were inspected on 2026-11-29. `ahead` is the number of commits beyond the branch's merge base with `origin/main`; all listed branches have that merge base at `a0aaceaa64a63854c2d7637ff0cc4888d40e9e48`, except `main`, whose local HEAD itself is the merge base. Remote divergence is stated separately.
 
 | Branch | Exact HEAD | Parent | Ahead | Worktree / remote state | Purpose and disposition |
 |---|---|---|---:|---|---|
@@ -42,7 +42,7 @@ All local branches were inspected on 2026-11-28. `ahead` is the number of commit
 | `feature/arch-01d-probe` | `a9985c383916841b522fec144b349cd05a4b376b` | `4db2d8e88e3c6a332b3162755b0f806e69c8282a` | 3 | Clean; remote PR #3 at `1282871993113fac93a8cebc53082913a4f6cd5d` is one commit ahead; merge base is production baseline | Bounded ownership/bake diagnostic; held separate from this sync |
 | `feature/face-transport-diagnostic` | `2d694c05a6626b7bc223125d5ad2b1d1c8d56f5a` | `b5ad648e3f5d7ec073e5cd77510260861b76210f` | 3 | Matches remote PR #4 head; one local untracked runtime acceptance report | Accepted producer candidate; no Face SDF consumer |
 | `feature/material-01a-native-03a-probe` | `1052ea0d5b59711201d0af9dc421e4c3717f0f2e` | `e74b1c6acf78b6dd4da111ddacdb06b8291deb29` | 9 | Clean; no remote branch | Frozen/blocked Native Biped probe and build evidence; do not publish as a production dependency |
-| `docs/project-checkpoint` | `b3726b612e02bc868ee3bdea0879615c6008f742` | `a0aaceaa64a63854c2d7637ff0cc4888d40e9e48` | 3 | PR #7 Draft; status update in progress | Canonical project status index |
+| `docs/project-checkpoint` | `df5805d1` | `a0aaceaa64a63854c2d7637ff0cc4888d40e9e48` | 3 | Local commit ready to push; PR #7 Draft | Canonical project status index |
 | `feature/face-sdf-directional` | `28238364db5b8e32b7fd8d2c2e25a2e3ba9e61a0` | `509354596437c6a00fe14e5c96f02c0608e5c027` | 14 | Clean; matches remote PR #8 head; Draft, stacked on PR #4; CI run `46186893665` Lint passed and Windows Release pending at snapshot | FACE-01A-R3 producer runtime test candidate; local reconstructed adapter; no deployment or visual acceptance |
 | `docs/material-01a-s0-architecture` | `1b7969cdf259cbb37d7d7fda5895b4d624244908` | `a0aaceaa64a63854c2d7637ff0cc4888d40e9e48` | 1 | Clean; no remote branch | S0 architecture reports; publish for review |
 | `docs/material-01a-s1a-validation` | `516a56f1a13d5d494faffe85abb390acc367c826` | `1b7969cdf259cbb37d7d7fda5895b4d624244908` | 2 | 9 modified files and 4 untracked reports | S1A-R1 carrier/identity correction; preserve locally, exclude from this push |
