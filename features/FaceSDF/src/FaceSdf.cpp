@@ -503,7 +503,7 @@ namespace cs::features
 		if (!_producerDebugSelected.load(std::memory_order_acquire))
 			return;
 		const auto payloadStamp = (static_cast<std::uint64_t>(a_publication.frameSerial) << 1) | 1u;
-		if (!face_transport::CanExposeProducerPayloadDebug(
+		if (!engine::face_transport::CanExposeProducerPayloadDebug(
 				a_publication.published, a_publication.resourceReady,
 				a_publication.actualFormat == DXGI_FORMAT_R8G8B8A8_UNORM, a_publication.rgba8Fallback,
 				_payloadFrameStamp.load(std::memory_order_acquire) == payloadStamp,
