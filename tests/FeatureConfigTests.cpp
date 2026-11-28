@@ -202,19 +202,23 @@ namespace
 		CHECK(std::ranges::none_of(faceConfigInit.warnings, [](const auto& a_warning) {
 			return a_warning.find("features.FaceSDF.profiles") != std::string::npos;
 		}));
-		auto faceSdf = LoadFile(a_path).table["features"]["FaceSDF"];
+		// Keep each root table alive while the toml::node_view references it.
+		const auto faceConfigRoot = LoadFile(a_path).table;
+		const auto faceSdf = faceConfigRoot["features"]["FaceSDF"];
 		CHECK(faceSdf["profiles"].as_array() && faceSdf["profiles"].as_array()->size() == 1);
 		CHECK(faceSdf["load"].value<bool>() == true);
 		CHECK(faceSdf["enabled"].value<bool>() == false);
 		CHECK(!faceSdf["unrelated"]);
 		CHECK(UpdateFeatureEnabled("FaceSDF", true));
 		CHECK(UpdateFeatureLoad("FaceSDF", false));
-		const auto faceSdfSaved = LoadFile(a_path).table["features"]["FaceSDF"];
+		const auto faceSdfSavedRoot = LoadFile(a_path).table;
+		const auto faceSdfSaved = faceSdfSavedRoot["features"]["FaceSDF"];
 		CHECK(faceSdfSaved["profiles"].as_array() && faceSdfSaved["profiles"].as_array()->size() == 1);
 		CHECK(faceSdfSaved["enabled"].value<bool>() == true);
 		CHECK(!faceSdfSaved["load"]);
 		CHECK(InitializeAt(a_path, a_registry).error.empty());
-		const auto faceSdfReloaded = LoadFile(a_path).table["features"]["FaceSDF"];
+		const auto faceSdfReloadedRoot = LoadFile(a_path).table;
+		const auto faceSdfReloaded = faceSdfReloadedRoot["features"]["FaceSDF"];
 		CHECK(faceSdfReloaded["profiles"].as_array() && faceSdfReloaded["profiles"].as_array()->size() == 1);
 		CHECK(faceSdfReloaded["enabled"].value<bool>() == true);
 
