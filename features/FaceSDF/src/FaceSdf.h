@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DebugView.h"
+#include "FaceSdfProfileCatalog.h"
 #include "Feature.h"
 #include "Render/PrepassExtraTargets.h"
 #include "ShaderDefines.h"
@@ -33,7 +34,7 @@ namespace cs::features
 		std::string_view GetName() const override { return "FaceSDF"; }
 		std::string_view GetDisplayName() const override { return "Directional Face SDF"; }
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
-		std::string GetFeatureSummary() const override { return "Opt-in directional face SDF shading for explicitly matched opaque Face materials."; }
+		std::string GetFeatureSummary() const override;
 		bool DefaultEnabled() const override { return false; }
 		bool Configure(const toml::table&, std::string&) override;
 		void Load() override;
@@ -52,6 +53,7 @@ namespace cs::features
 		static void PrepareImmediateDraw(RE::BSRenderPass*, void*, bool) noexcept;
 		static bool IsCandidatePass(RE::BSRenderPass*, const Profile&, RE::Actor*&) noexcept;
 		bool HasActiveProfile() const noexcept;
+		std::size_t CountActiveProfiles() const noexcept;
 		bool HasRGBA8TransportTarget() const noexcept;
 		FeatureDebugTexture GetProducerPayloadDebugTexture() const;
 		void BindDraw(ID3D11DeviceContext*) noexcept;
@@ -63,6 +65,11 @@ namespace cs::features
 		std::atomic<std::uint64_t> _profileMatchedDraws{ 0 };
 		std::atomic<std::uint64_t> _payloadBoundDraws{ 0 };
 		std::atomic<std::uint64_t> _fallbackDraws{ 0 };
+		std::atomic<std::uint64_t> _profilesDiscovered{ 0 };
+		std::atomic<std::uint64_t> _profileFilesDiscovered{ 0 };
+		std::atomic<std::uint64_t> _profilesParsed{ 0 };
+		std::atomic<std::uint64_t> _racesResolved{ 0 };
+		std::atomic<std::uint64_t> _texturesReadyProfiles{ 0 };
 		std::atomic_bool _resourcesReady{ false };
 		winrt::com_ptr<ID3D11Buffer> _drawConstants;
 		winrt::com_ptr<ID3D11Buffer> _drawConstantsOff;

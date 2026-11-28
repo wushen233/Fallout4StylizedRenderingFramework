@@ -31,6 +31,7 @@
 #include <iostream>
 #include <set>
 #include <sstream>
+#include <vector>
 
 namespace
 {
@@ -86,7 +87,7 @@ namespace
 			AddFeatureSections(
 				registry, key, schema,
 				std::string_view(key) == "ImageBasedLighting",
-				enabledDefault(key));
+				enabledDefault(key), key == std::string_view("FaceSDF") ? std::vector<std::string>{ "profiles" } : std::vector<std::string>{});
 		}
 		return registry;
 	}
@@ -159,6 +160,7 @@ namespace
 		CHECK(!root["features"]["ScreenSpaceShadows"]["settings"]["custom"]);
 		CHECK(!root["unknown"]);
 		CHECK(!root["features"]["RetiredFeature"]);
+		CHECK(!root["features"]["ScreenSpaceShadows"]["profiles"]);
 		const auto activeFeature = GetFeature("ScreenSpaceShadows");
 		CHECK(activeFeature && ParseActivation(*activeFeature).load);
 
@@ -186,6 +188,35 @@ namespace
 		activation = LoadFile(a_path).table;
 		CHECK(!activation["features"]["ScreenSpaceShadows"].as_table()->contains("enabled"));
 		CHECK(!activation["features"]["Upscaling"].as_table()->contains("enabled"));
+
+		// FaceSDF profiles are an explicit preserved extension value. The main configuration writer
+		// must retain them through initialization, feature toggles, save and a fresh read, while still
+		// removing unrelated unknown keys.
+		WriteFile(a_path,
+			"[features.FaceSDF]\nload = true\nenabled = false\nunrelated = 'discard me'\n"
+			"[[features.FaceSDF.profiles]]\nid = 'avatars.test:face.default'\nrace_plugin = 'Test.esp'\n"
+			"race_local_form_id = '000001'\nshape = 'head'\nsdf_texture = 'Data\\\\Textures\\\\face.dds'\n"
+			"forward = [0.0, 1.0, 0.0]\nright = [1.0, 0.0, 0.0]\nup = [0.0, 0.0, 1.0]\n");
+		const auto faceConfigInit = InitializeAt(a_path, a_registry);
+		CHECK(faceConfigInit.error.empty());
+		CHECK(std::ranges::none_of(faceConfigInit.warnings, [](const auto& a_warning) {
+			return a_warning.find("features.FaceSDF.profiles") != std::string::npos;
+		}));
+		auto faceSdf = LoadFile(a_path).table["features"]["FaceSDF"];
+		CHECK(faceSdf["profiles"].as_array() && faceSdf["profiles"].as_array()->size() == 1);
+		CHECK(faceSdf["load"].value<bool>() == true);
+		CHECK(faceSdf["enabled"].value<bool>() == false);
+		CHECK(!faceSdf["unrelated"]);
+		CHECK(UpdateFeatureEnabled("FaceSDF", true));
+		CHECK(UpdateFeatureLoad("FaceSDF", false));
+		const auto faceSdfSaved = LoadFile(a_path).table["features"]["FaceSDF"];
+		CHECK(faceSdfSaved["profiles"].as_array() && faceSdfSaved["profiles"].as_array()->size() == 1);
+		CHECK(faceSdfSaved["enabled"].value<bool>() == true);
+		CHECK(!faceSdfSaved["load"]);
+		CHECK(InitializeAt(a_path, a_registry).error.empty());
+		const auto faceSdfReloaded = LoadFile(a_path).table["features"]["FaceSDF"];
+		CHECK(faceSdfReloaded["profiles"].as_array() && faceSdfReloaded["profiles"].as_array()->size() == 1);
+		CHECK(faceSdfReloaded["enabled"].value<bool>() == true);
 
 		// Open-map weather tables are the one unowned section that must survive.
 		WriteFile(a_path, "[features.ImageBasedLighting.weather]\nClear = { SkyIBLScale = 2.0 }\nFoggy = { SkyIBLScale = 5.0 }\n");

@@ -1,6 +1,28 @@
 # Directional Face SDF (FACE-01A)
 
-This feature is experimental, disabled by default, and has no bundled profiles or textures. Enabling the feature alone does not opt any material into NPR.
+This feature is experimental and disabled by default. Enabling the feature alone does not opt any material into NPR. Explicit profiles can be embedded in the main configuration or installed independently by an adapter package.
+
+## Independent profile packages
+
+Place adapter TOML files under:
+
+```text
+Data/F4SE/Plugins/FO4CommunityShaders/FaceSDF/Profiles/*.toml
+```
+
+Each file uses one or more `[[profiles]]` entries with the same contract as inline profiles below. The loader sorts filenames deterministically (case-insensitive, then ordinal), permits at most 32 files, 256 KiB per file, 16 entries per file, and 128 accepted profiles in total. Files and individual entries that cannot be read or parsed are skipped with a warning; valid files continue loading. Duplicate profile IDs or duplicate race/plugin/local-form/shape selectors reject every conflicting definition, independent of file order. Profile TOML is read only during feature configuration and never rewritten by the main settings normalizer.
+
+The main `FO4CommunityShaders.toml` only needs to control feature activation:
+
+```toml
+[features.FaceSDF]
+load = true
+enabled = true
+```
+
+The main configuration still accepts inline `[[features.FaceSDF.profiles]]` entries. The `profiles` key is explicitly preserved through settings normalization and enabled/load saves; unrelated unknown keys remain subject to normal cleanup. Independent files take part in the same parser, selector conflict checks, Race resolution and texture loading as inline definitions.
+
+The menu summary reports profile discovery/parsing, resolved Races, ready textures, and active profiles. If no usable profile is available, the feature stays on native rendering and reports the current readiness state.
 
 ## Profile contract
 
