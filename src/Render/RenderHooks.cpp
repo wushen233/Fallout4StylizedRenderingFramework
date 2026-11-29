@@ -631,6 +631,8 @@ namespace cs::engine
 					if (!render::RunRenderCallback(hold.owner, "Prepass hold replay", [&] {
 							hold.replay(hold.held);
 						})) {
+						// A failed or skipped feature callback may bypass its writer veto.
+						NotifyParallaxFaceTransportUnsupportedWriter();
 						render::RunRenderCallback(nullptr, "Stock prepass replay", [&] {
 							for (const auto& bucket : hold.held)
 								ReplayHeldPrepassBucket(bucket);
