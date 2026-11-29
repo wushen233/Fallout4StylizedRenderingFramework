@@ -26,10 +26,13 @@ float FaceSdfDirectDiffuseFactor(float2 pixelPosition, float3 lightDirectionView
 	ExtendedMaterials::ParallaxShadowTexture.GetDimensions(width, height);
 	if (width == 0 || height == 0)
 		return 1.0;
-	const uint2 texel = min((uint2)pixelPosition, uint2(width - 1, height - 1));
+	// A different viewport/extent must not sample a valid marker at the edge.
+	if (any(!isfinite(pixelPosition)) || any(pixelPosition < 0.0) || any(pixelPosition >= float2(width, height)))
+		return 1.0;
+	const uint2 texel = (uint2)pixelPosition;
 	const float4 payload = ExtendedMaterials::ParallaxShadowTexture.Load(int3(texel, 0));
-	// B is cleared for every non-opted draw; R remains the ParallaxShadow channel.
-	if (!all(isfinite(payload)) || payload.b < 0.99)
+	// Exact UNORM marker only; this is not a substitute for writer coverage.
+	if (!all(isfinite(payload)) || payload.b != 1.0)
 		return 1.0;
 	return saturate(payload.g);
 }

@@ -1,6 +1,9 @@
 #include "Render/FaceTransportPublicationContract.h"
 
 #include <array>
+#ifdef NDEBUG
+#	undef NDEBUG
+#endif
 #include <cassert>
 
 int main()
@@ -122,4 +125,42 @@ int main()
 	assert(!CanConsume(true, true, true, true, true, false));  // Candidate disabled.
 	assert(!CanConsume(true, true, false, true, true, true));  // SharedData pointer is not a view token.
 	assert(CanConsume(true, true, true, true, true, true));
+
+	using cs::engine::face_transport::PassLifetime;
+	using cs::engine::face_transport::PassPhase;
+	PassLifetime pass;
+	assert(!pass.EnterLighting(10));
+	pass.Begin(10);
+	const auto firstEpoch = pass.epoch;
+	assert(firstEpoch != 0 && pass.phase == PassPhase::kWriting);
+	assert(pass.Publish(10, 7, 1));
+	assert(!pass.Matches(10, firstEpoch, 7, 1));  // Not inside lighting.
+	assert(pass.EnterLighting(10));
+	assert(pass.Matches(10, firstEpoch, 7, 1));
+	assert(!pass.Matches(11, firstEpoch, 7, 1));
+	assert(!pass.Matches(10, firstEpoch, 8, 1));
+	assert(!pass.Matches(10, firstEpoch, 7, 2));
+	assert(!pass.EnterLighting(10));  // Duplicate or nested lighting retires the lease.
+	assert(!pass.Matches(10, firstEpoch, 7, 1));
+	pass.Begin(10);  // A new prepass in the same graphics frame is distinct.
+	assert(pass.epoch == firstEpoch + 1);
+	pass.ObserveUnsupportedWriter();
+	assert(pass.Publish(10, 7, 2));
+	assert(pass.EnterLighting(10));
+	assert(pass.unsupportedWriter);
+	assert(!pass.Matches(10, firstEpoch, 7, 2));
+	assert(!CanConsume(true, true, true, true, !pass.unsupportedWriter, true));
+	pass.Retire();
+	assert(!pass.Matches(10, firstEpoch + 1, 7, 2));
+	pass.Begin(11);
+	assert(!pass.unsupportedWriter);
+	assert(!pass.Publish(10, 7, 3));
+	pass.Begin(11);
+	assert(!pass.Publish(11, 0, 3));
+	pass.Begin(11);
+	assert(pass.Publish(11, 7, 3));
+	assert(!pass.EnterLighting(12));  // Old publication cannot cross frames.
+	pass.epoch = (std::numeric_limits<std::uint64_t>::max)();
+	pass.Begin(12);
+	assert(pass.phase == PassPhase::kRetired);
 }

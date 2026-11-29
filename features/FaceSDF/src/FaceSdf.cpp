@@ -877,6 +877,7 @@ namespace cs::features
 		engine::BindInjectionShaderResources(a_context, render::kFaceSdfProfileTextureSlot.first, 1, &texture);
 		if (!eligible)
 			return;
+		engine::ObserveParallaxFaceTransportMatchedDraw(a_context);
 		_shaderBindingCallbackCalls.fetch_add(1, std::memory_order_relaxed);
 		auto* sampler = render::GetLinearClampSampler();
 		engine::BindInjectionSamplers(a_context, render::kFaceSdfSamplerSlot.first, 1, &sampler);
@@ -1032,7 +1033,9 @@ namespace cs::features
 		if (!a_context || !_consumerReady.load(std::memory_order_acquire) || !_consumerConstants)
 			return;
 		_shaderBindingCallbackCalls.fetch_add(1, std::memory_order_relaxed);
-		const bool valid = IsEnabled() && _resourcesReady.load(std::memory_order_acquire) &&
+		const bool directional = engine::ActiveShaderInjectionVariantHasDefine(engine::ShaderInjectionTarget::kBsdfLight, "DIRECTIONAL") &&
+		                         !engine::ActiveShaderInjectionVariantHasDefine(engine::ShaderInjectionTarget::kBsdfLight, "SHADOW_ONLY");
+		const bool valid = directional && IsEnabled() && _resourcesReady.load(std::memory_order_acquire) &&
 		                   engine::ValidateParallaxFaceTransportConsumerView(a_context, nullptr, nullptr);
 		auto* buffer = valid ? _consumerConstants.get() : _consumerConstantsOff.get();
 		if (!buffer)

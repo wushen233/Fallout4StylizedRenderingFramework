@@ -77,6 +77,10 @@ namespace cs::engine
 	void AttachParallaxFaceTransportTarget(ShaderReplacementRegistration& a_registration);
 	void AttachParallaxFaceTransportTargetWithCallback(ShaderReplacementRegistration& a_registration, std::function<void(ID3D11DeviceContext*)> a_afterBind);
 	void CaptureParallaxFaceTransportProducerView(ID3D11DeviceContext* a_context) noexcept;
+	// Callback-time resource/raster evidence for a matched Face SDF PS draw.
+	void ObserveParallaxFaceTransportMatchedDraw(ID3D11DeviceContext* a_context) noexcept;
+	// An unsupported writer vetoes its current pass without disabling the writer.
+	void NotifyParallaxFaceTransportUnsupportedWriter() noexcept;
 	[[nodiscard]] bool ValidateParallaxFaceTransportConsumerView(
 		ID3D11DeviceContext* a_context, std::uint64_t* a_resourceGeneration, std::uint64_t* a_publicationId) noexcept;
 	// Plugs the target bind into a feature's kDeferredPrepass registration.

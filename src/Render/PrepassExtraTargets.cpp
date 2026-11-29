@@ -4,6 +4,7 @@
 #include "LogThrottle.h"
 #include "Render/Engine.h"
 #include "Render/FaceTransportPublicationContract.h"
+#include "Render/FaceTransportViewWitness.h"
 #include "Render/FrameBindings.h"
 #include "Render/RenderHooks.h"
 #include "Render/RuntimeCallback.h"
@@ -71,6 +72,10 @@ namespace cs::engine
 			bool producerLightSnapshotValid = false;
 			bool producerLightSnapshotAmbiguous = false;
 			face_transport::PublicationState publicationState;
+			face_transport::PassLifetime passLifetime;
+			face_transport::ViewWitness producerWitness;
+			bool producerWitnessSeen = false;
+			bool producerWitnessAmbiguous = false;
 			PrepassExtraTargetPublication::Veto veto = PrepassExtraTargetPublication::Veto::kUnverifiedViewAndLightAssociation;
 		};
 
@@ -81,6 +86,34 @@ namespace cs::engine
 		// Entries are added only during Load, before rendering.
 		std::vector<Entry> g_entries;
 		bool g_hooked = false;
+		bool g_lightingLifecycleAttempted = false;
+		bool g_lightingLifecycleHooked = false;
+		std::uint32_t g_witnessLogSamples = 0;
+
+		void BeginFaceTransportLighting()
+		{
+			const auto* graphics = GetGraphicsState();
+			for (auto& entry : g_entries) {
+				if (!entry.sharedParallax)
+					continue;
+				if (!g_lightingLifecycleHooked || !graphics || !entry.passLifetime.EnterLighting(graphics->frameCount))
+					entry.passLifetime.Retire();
+			}
+		}
+
+		void RetireFaceTransportLighting()
+		{
+			for (auto& entry : g_entries) {
+				if (!entry.sharedParallax)
+					continue;
+				entry.passLifetime.Retire();
+				entry.producerWitness = {};
+				entry.producerWitnessSeen = false;
+				entry.producerWitnessAmbiguous = false;
+				entry.producerSharedData = nullptr;
+				entry.consumerEligible = false;
+			}
+		}
 
 		bool EnsureTexture(Entry& a_entry, const RE::BSGraphics::State& a_graphics)
 		{
@@ -143,6 +176,11 @@ namespace cs::engine
 			const auto* graphics = GetGraphicsState();
 			const auto frameSerial = graphics ? graphics->frameCount : 0;
 			for (auto& entry : g_entries) {
+				if (entry.sharedParallax)
+					entry.passLifetime.Begin(frameSerial);
+				entry.producerWitness = {};
+				entry.producerWitnessSeen = false;
+				entry.producerWitnessAmbiguous = false;
 				entry.ready = false;
 				entry.published = false;
 				entry.consumerEligible = false;
@@ -437,6 +475,8 @@ namespace cs::engine
 				entry.writing = false;
 				++entry.publicationId;
 				entry.publicationState.publicationId = entry.publicationId;
+				if (g_lightingLifecycleHooked)
+					entry.passLifetime.Publish(entry.frameSerial, entry.resourceGeneration, entry.publicationId);
 				// Consumer view/light association is checked at the DFLight bind; no publication alone enables sampling.
 				entry.consumerEligible = false;
 				entry.veto = entry.requestRGBA8 && actual.Format != DXGI_FORMAT_R8G8B8A8_UNORM ?
@@ -487,6 +527,14 @@ namespace cs::engine
 				.sharedParallax = true });
 			found = std::prev(g_entries.end());
 		}
+		if (!g_lightingLifecycleAttempted) {
+			g_lightingLifecycleAttempted = true;
+			const bool pre = RegisterPreDeferredLightsImpl(&BeginFaceTransportLighting, HookPriority::EnclosingPre);
+			const bool post = RegisterPostDeferredLightsImpl(&RetireFaceTransportLighting, HookPriority::EnclosingPost);
+			g_lightingLifecycleHooked = pre && post;
+			if (!g_lightingLifecycleHooked)
+				L->warn("Face transport lighting lifetime unavailable; Consumer remains Native.");
+		}
 		found->contributors.push_back({ .owner = &a_owner,
 			.active = std::move(a_active),
 			.requestRGBA8 = std::move(a_requestRGBA8),
@@ -535,6 +583,37 @@ namespace cs::engine
 			sharedData->Release();
 	}
 
+	void ObserveParallaxFaceTransportMatchedDraw(ID3D11DeviceContext* a_context) noexcept
+	{
+		if (!g_lightingLifecycleHooked || !a_context || a_context != GetImmediateContext())
+			return;
+		for (auto& entry : g_entries) {
+			if (!entry.sharedParallax || !entry.ready || !entry.writing || !entry.texture ||
+				entry.passLifetime.phase != face_transport::PassPhase::kWriting || entry.producerWitnessAmbiguous)
+				continue;
+			const auto& desc = entry.texture->desc;
+			auto witness = face_transport::ReadProducerWitness(a_context, desc.Width, desc.Height, entry.passLifetime.epoch);
+			const auto expected = face_transport::RenderTargetIdentity(entry.texture->rtv.get(), desc.Width, desc.Height);
+			if (!witness.Valid() || !expected || witness.resources[4].get() != expected.get()) {
+				entry.producerWitnessAmbiguous = true;
+				continue;
+			}
+			if (!entry.producerWitnessSeen) {
+				entry.producerWitness = std::move(witness);
+				entry.producerWitnessSeen = true;
+			} else if (!entry.producerWitness.Matches(witness)) {
+				entry.producerWitnessAmbiguous = true;
+			}
+		}
+	}
+
+	void NotifyParallaxFaceTransportUnsupportedWriter() noexcept
+	{
+		for (auto& entry : g_entries)
+			if (entry.sharedParallax)
+				entry.passLifetime.ObserveUnsupportedWriter();
+	}
+
 	bool ValidateParallaxFaceTransportConsumerView(
 		ID3D11DeviceContext* a_context,
 		std::uint64_t* a_resourceGeneration,
@@ -565,8 +644,25 @@ namespace cs::engine
 		                          consumerLight.frameSerial == found->producerLight.frameSerial &&
 		                          consumerLight.frameSerial == found->frameSerial &&
 		                          consumerLight.directionWS == found->producerLight.directionWS;
+		if (!g_lightingLifecycleHooked || !found->passLifetime.Matches(found->frameSerial, found->producerWitness.epoch,
+				found->resourceGeneration, found->publicationId) ||
+			!found->producerWitnessSeen || found->producerWitnessAmbiguous)
+			return false;
+
+		const auto& desc = found->texture->desc;
+		const auto consumerWitness = face_transport::ReadConsumerWitness(a_context, desc.Width, desc.Height, found->passLifetime.epoch);
+		const bool resourceAndRasterMatch = found->producerWitness.Matches(consumerWitness);
+		// The b12 COM identity is observational, not evidence that the mutable
+		// constant-buffer contents match. Do not promote this witness to a View proof.
+		if (g_witnessLogSamples < 4) {
+			++g_witnessLogSamples;
+			L->info("Face transport witness: epoch={} frame={} publication={} resource_raster_match={} shared_data_match={} light_match={} unsupported_writer={} matrix_values_verified=false",
+				found->passLifetime.epoch, found->frameSerial, found->publicationId, resourceAndRasterMatch,
+				viewMatches, lightMatches, found->passLifetime.unsupportedWriter);
+		}
 		if (!face_transport::CanConsume(found->published, found->publicationState.GenerationMatches(),
-				found->viewIdentityVerified && viewMatches, lightMatches, found->writerCoverageVerified, true))
+				found->viewIdentityVerified && resourceAndRasterMatch && viewMatches, lightMatches,
+				found->writerCoverageVerified && !found->passLifetime.unsupportedWriter, true))
 			return false;
 
 		ID3D11ShaderResourceView* target = nullptr;

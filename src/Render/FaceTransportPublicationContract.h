@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 
 namespace cs::engine::face_transport
 {
@@ -171,6 +172,78 @@ namespace cs::engine::face_transport
 		return a_inProgress && a_targetObserved && a_resourceMatches && a_srvBound && a_rtvUnbound &&
 		       a_contextMatches && a_bindingAttempted && a_bindingConfirmed;
 	}
+
+	// Independent of FrameSerial and thread-local binding epochs. A publication
+	// can be leased by one enclosing deferred-light invocation only.
+	enum class PassPhase : std::uint8_t
+	{
+		kRetired,
+		kWriting,
+		kPublished,
+		kLighting
+	};
+
+	struct PassLifetime
+	{
+		std::uint64_t epoch = 0;
+		std::uint64_t resourceGeneration = 0;
+		std::uint64_t publicationId = 0;
+		std::uint32_t frameSerial = 0;
+		PassPhase phase = PassPhase::kRetired;
+		bool unsupportedWriter = false;
+
+		void Retire() noexcept
+		{
+			phase = PassPhase::kRetired;
+			resourceGeneration = 0;
+			publicationId = 0;
+			unsupportedWriter = false;
+		}
+
+		void Begin(std::uint32_t a_frame) noexcept
+		{
+			Retire();
+			if (epoch == (std::numeric_limits<std::uint64_t>::max)())
+				return;
+			++epoch;
+			frameSerial = a_frame;
+			phase = PassPhase::kWriting;
+		}
+
+		void ObserveUnsupportedWriter() noexcept
+		{
+			if (phase != PassPhase::kRetired)
+				unsupportedWriter = true;
+		}
+
+		bool Publish(std::uint32_t a_frame, std::uint64_t a_generation, std::uint64_t a_publication) noexcept
+		{
+			if (phase != PassPhase::kWriting || epoch == 0 || frameSerial != a_frame || a_generation == 0 || a_publication == 0) {
+				Retire();
+				return false;
+			}
+			resourceGeneration = a_generation;
+			publicationId = a_publication;
+			phase = PassPhase::kPublished;
+			return true;
+		}
+
+		bool EnterLighting(std::uint32_t a_frame) noexcept
+		{
+			if (phase != PassPhase::kPublished || frameSerial != a_frame) {
+				Retire();
+				return false;
+			}
+			phase = PassPhase::kLighting;
+			return true;
+		}
+
+		[[nodiscard]] bool Matches(std::uint32_t a_frame, std::uint64_t a_epoch, std::uint64_t a_generation, std::uint64_t a_publication) const noexcept
+		{
+			return phase == PassPhase::kLighting && epoch != 0 && epoch == a_epoch && frameSerial == a_frame &&
+			       resourceGeneration != 0 && resourceGeneration == a_generation && publicationId != 0 && publicationId == a_publication;
+		}
+	};
 
 	constexpr bool CanConsume(
 		bool a_published,

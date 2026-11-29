@@ -89,3 +89,10 @@ The accepted RT6 captures predate FACE-01A and do not validate this SDF producer
 ### FACE-01B-R1 binding hotfix
 
 The draw-route scope now retains VS captures until the engine draw returns. Face profiles create immutable constant buffers at D3D11 initialization and explicitly bind neutral CB/SRV state for unmatched or disabled draws. Bounded runtime summaries (samples 120, 600, 1800) and one callback-time binding readback per route are emitted without a manual telemetry dump. Neither a binding readback nor a replay schedule proves GPU pixel output. The record-address/header/ordinal association remains experimental pending real OG replay evidence; the production directional lighting consumer stays fail-closed. The Shinano adapter is unchanged.
+
+
+### FACE-02B — pass lifetime and resource witness (partial Consumer integration)
+
+A dev.2042 runtime capture reported a matched 13,104-index Face Draw (EID 19024) and Directional DFLight (EID 41645) using the same RT6 subresource. Three reported pixel samples retained (1,1,1,1), (1,1,1,1), and (1,0,1,1) at the reader. This is single-capture evidence, not a general writer or view guarantee. No private capture or texture is included here.
+
+The shared transport now gives each prepass its own monotonic pass epoch, leases a successfully published payload to one deferred-light invocation, and retires the lease and witness references at the lighting boundary. Matched PS draws capture actual MRT0/1/2, depth, RT6, b12 identity and raster mapping. Directional DFLight compares its corresponding SRVs and raster mapping; only single-mip/slice non-MSAA textures are supported by this witness. A mutable b12 buffer identity does **not** establish equality of the matrix contents. Terrain replay explicitly vetoes the current pass until complete non-blended per-pixel G/B invalidation is established. The shader rejects out-of-bounds positions and requires the exact validity marker. The view-matrix and global writer proof flags intentionally remain false. No final lighting is enabled by this intermediate commit.

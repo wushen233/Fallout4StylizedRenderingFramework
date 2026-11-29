@@ -8,6 +8,7 @@
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameBuffer.h"
 #include "Render/FrameProfiler.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/PrepassTechnique.h"
 #include "Render/RenderHooks.h"
 #include "Render/RendererContext.h"
@@ -290,6 +291,12 @@ namespace cs::features
 		_bucketsHeld.fetch_add(a_buckets.size(), std::memory_order_relaxed);
 		_passesHeld.fetch_add(passes, std::memory_order_relaxed);
 		_replays.fetch_add(1, std::memory_order_relaxed);
+
+		// The current Color/Data/Opaque masks do not invalidate all stale SDF
+		// markers. Veto this pass, including the stock replay fallback, until
+		// complete per-pixel invalidation has been implemented and verified.
+		if (passes != 0)
+			cs::engine::NotifyParallaxFaceTransportUnsupportedWriter();
 
 		auto* context = cs::engine::GetImmediateContext();
 		if (!context || !CopyObjectDepth(context)) {
