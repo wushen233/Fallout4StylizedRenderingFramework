@@ -2506,9 +2506,10 @@ namespace cs::engine
 	}
 
 	void DispatchInjectionsForBoundPixelShader(
-		ID3D11DeviceContext* a_context, bool a_observeWriter) noexcept
+		ID3D11DeviceContext* a_context, bool a_observeWriter, bool a_recordDraw) noexcept
 	{
 		const auto* bound = FindBoundPixelBinding();
+		ID3D11PixelShader* expectedWriterPS = nullptr;
 		// Observe record draws and immediate graphics flushes even when replacement
 		// dispatch cannot run. Recognition is not positive writer proof.
 		if (a_observeWriter && GetParallaxFaceTransportWritingRTV(a_context)) {
@@ -2520,12 +2521,17 @@ namespace cs::engine
 			}
 			if (face_transport::RequiresObservedWriterVeto(true, recognizedPrepass, hasPayloadOutput))
 				NotifyParallaxFaceTransportUnsupportedWriter();
+			else if (bound->replaced.pixel)
+				expectedWriterPS = reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
 		}
 		if (bound) {
 			const auto* variant = bound->pixelVariant.get();
 			const ActiveVariantScope scope(variant);
 			DispatchTarget(*bound->published, a_context, variant->samplers.load(std::memory_order_relaxed));
 		}
+		// Terrain and other feature callbacks can change OM state. Observe last.
+		if (expectedWriterPS)
+			ObserveParallaxFaceTransportOutputState(a_context, expectedWriterPS, a_recordDraw);
 	}
 
 	bool ActiveShaderInjectionVariantHasDefine(

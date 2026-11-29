@@ -180,6 +180,31 @@ namespace cs::engine::face_transport
 		return !a_outputStateOnly && !a_compute && !a_recordRoute;
 	}
 
+	// Bounded diagnostic sampling only. Exhaustion is not coverage evidence.
+	struct OutputWitnessBudget
+	{
+		static constexpr std::uint32_t kTotalLimit = 16;
+		static constexpr std::uint32_t kEpochLimit = 2;
+		std::uint64_t epoch = 0;
+		std::uint32_t total = 0;
+		std::uint32_t inEpoch = 0;
+
+		bool TryAcquire(std::uint64_t a_epoch) noexcept
+		{
+			if (a_epoch == 0 || a_epoch < epoch || total >= kTotalLimit)
+				return false;
+			if (epoch != a_epoch) {
+				epoch = a_epoch;
+				inEpoch = 0;
+			}
+			if (inEpoch >= kEpochLimit)
+				return false;
+			++inEpoch;
+			++total;
+			return true;
+		}
+	};
+
 	// A recognized shader is only a candidate, not proof of OM or writer coverage.
 	constexpr bool RequiresObservedWriterVeto(bool a_transportWriting, bool a_recognizedPrepass, bool a_hasPayloadOutput) noexcept
 	{

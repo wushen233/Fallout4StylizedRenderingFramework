@@ -12,6 +12,7 @@
 struct ID3D11RenderTargetView;
 struct ID3D11ShaderResourceView;
 struct ID3D11DeviceContext;
+struct ID3D11PixelShader;
 
 namespace cs
 {
@@ -86,6 +87,8 @@ namespace cs::engine
 	// An unsupported writer vetoes its current pass without disabling the writer.
 	void NotifyParallaxFaceTransportUnsupportedWriter() noexcept;
 	[[nodiscard]] ID3D11RenderTargetView* GetParallaxFaceTransportWritingRTV(ID3D11DeviceContext* a_context) noexcept;
+	// Bounded, negative-only diagnostic after feature bindings are complete.
+	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw) noexcept;
 	[[nodiscard]] bool ValidateParallaxFaceTransportConsumerView(
 		ID3D11DeviceContext* a_context, std::uint64_t* a_resourceGeneration, std::uint64_t* a_publicationId) noexcept;
 	// Plugs the target bind into a feature's kDeferredPrepass registration.

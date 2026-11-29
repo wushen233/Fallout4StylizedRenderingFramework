@@ -54,6 +54,27 @@ for non-blended G/B writes, an R-only write mask and a destination-preserving
 blend. The latter two intentionally preserve stale validity. The fixture is
 synthetic; it does not assert engine draw ordering or complete coverage.
 
-The helper is not called on the production draw path. Integration must use
-final state after feature callbacks, establish observation scope and measure
-cost. The existing View and Writer proof gates stay false.
+R2 did not call the helper on the production draw path. The existing View and
+Writer proof gates stay false.
+
+## R3 — bounded post-callback output observations
+
+The existing dispatch checks candidate writer recognition before callbacks and
+samples actual output state after all feature callbacks. Exact record draws
+and immediate graphics flushes each have a separate process-lifetime budget
+of 16 samples, with at most two per pass epoch. Only recognized payload
+variants with a non-null expected PS are sampled. The immediate context and
+active RGBA8 writing pass are required. A failed sample latches the existing
+unsupported-writer veto; a candidate does not promote either proof flag.
+
+Logs report epoch, frame, route, sample number and OutputStateWitness enum
+value (0 invalid input, 1 PS mismatch, 2 RTV mismatch, 3 unsupported target,
+4 sample mask, 5 alpha-to-coverage, 6 write mask, 7 blend, 8 logic op,
+9 candidate). The budget is intentionally startup-biased, not a census or
+a performance benchmark. Exhausted budgets and unsampled draws provide no
+positive evidence. Exact record observations are made before the native
+draw; immediate flush observations are not exact draw witnesses. Non-draw
+writers and changes after the observation remain unproven.
+
+No new hooks, state mutations, extra draws, shader changes or consumer
+activation. Real-game overhead has not been measured.

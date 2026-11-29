@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "LogThrottle.h"
 #include "Render/Engine.h"
+#include "Render/FaceTransportOutputStateWitness.h"
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/FaceTransportViewWitness.h"
 #include "Render/FrameBindings.h"
@@ -91,6 +92,8 @@ namespace cs::engine
 		bool g_lightingLifecycleAttempted = false;
 		bool g_lightingLifecycleHooked = false;
 		std::uint32_t g_witnessLogSamples = 0;
+		// Separate process-lifetime budgets for exact records and immediate flushes.
+		std::array<face_transport::OutputWitnessBudget, 2> g_outputWitnessBudgets{};
 
 		void BeginFaceTransportLighting()
 		{
@@ -656,6 +659,28 @@ namespace cs::engine
 				return entry.texture->rtv.get();
 		}
 		return nullptr;
+	}
+
+	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw) noexcept
+	{
+		if (!a_context || a_context != GetImmediateContext())
+			return;
+		auto& budget = g_outputWitnessBudgets[a_recordDraw ? 1 : 0];
+		if (budget.total >= face_transport::OutputWitnessBudget::kTotalLimit)
+			return;
+		for (auto& entry : g_entries) {
+			if (!entry.sharedParallax || !entry.ready || !entry.writing || !entry.texture || entry.rgbaFallback ||
+				entry.target.format != DXGI_FORMAT_R8G8B8A8_UNORM || entry.passLifetime.phase != face_transport::PassPhase::kWriting)
+				continue;
+			if (!budget.TryAcquire(entry.passLifetime.epoch))
+				return;
+			const auto result = face_transport::ReadOutputStateWitness(a_context, a_expectedPS, entry.texture->rtv.get());
+			if (result != face_transport::OutputStateWitness::kCandidate)
+				entry.passLifetime.ObserveUnsupportedWriter();
+			L->info("Face output witness: epoch={} frame={} record={} sample={} result={} coverage_verified=false",
+				entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, budget.total, static_cast<unsigned>(result));
+			return;
+		}
 	}
 
 	void NotifyParallaxFaceTransportUnsupportedWriter() noexcept

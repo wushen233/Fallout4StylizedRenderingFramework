@@ -128,6 +128,24 @@ int main()
 	assert(!CanConsume(true, true, false, true, true, true));  // SharedData pointer is not a view token.
 	assert(CanConsume(true, true, true, true, true, true));
 
+	// Independent bounded observation budgets never grant a coverage proof.
+	cs::engine::face_transport::OutputWitnessBudget recordBudget;
+	cs::engine::face_transport::OutputWitnessBudget immediateBudget;
+	assert(!recordBudget.TryAcquire(0));
+	for (std::uint64_t epoch = 1; epoch <= 8; ++epoch) {
+		assert(recordBudget.TryAcquire(epoch));
+		assert(recordBudget.TryAcquire(epoch));
+		assert(!recordBudget.TryAcquire(epoch));
+	}
+	assert(recordBudget.total == 16);
+	assert(!recordBudget.TryAcquire(9));
+	assert(immediateBudget.TryAcquire(4));
+	assert(!immediateBudget.TryAcquire(3));
+	assert(immediateBudget.TryAcquire(4));
+	assert(!immediateBudget.TryAcquire(4));
+	assert(immediateBudget.TryAcquire(5));
+	assert(immediateBudget.total == 3);
+
 	// Only a normal immediate graphics flush contributes an observation.
 	assert(ShouldObserveImmediateWriter(false, false, false));
 	for (const bool outputOnly : { false, true }) {
