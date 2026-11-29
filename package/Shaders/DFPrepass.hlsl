@@ -155,7 +155,7 @@
 #	endif
 
 #	if defined(FO4_TERRAIN_BLENDING)
-#		include "FO4/Depth.hlsli"
+#		include "FO4/FaceSDF/TerrainColorCoverage.hlsli"
 #		include "TerrainBlending/TerrainBlending.hlsli"
 // FO4: b8 is bound only during landscape replay; unbound reads zero.
 cbuffer TerrainBlendingDraw : register(b8)
@@ -620,15 +620,12 @@ struct PS_OUTPUT
 		[branch] if (TerrainBlendingPass != 0)
 		{
 			const float depthSampled = TerrainBlending::TerrainBlendingMaskTexture[uint2(input.position.xy)].x;
-			const float depthSampledLinear = SharedData::GetScreenDepth(FO4Depth::ProjectionDepth(depthSampled));
-			const float depthPixelLinear = SharedData::GetScreenDepth(FO4Depth::ProjectionDepth(input.position.z));
-			terrainBlendFactor = saturate((depthSampledLinear - depthPixelLinear) / 10.0);
-			if (input.position.z == depthSampled)
-				terrainBlendFactor = 1;
+			terrainBlendFactor = TerrainReplayBlendFactor(depthSampled, input.position.z);
 			// Opaque owns fully-in terrain; colour and data own the ramp, data from half in.
-			const float lower = TerrainBlendingPass == 1 ? 1.0 / 255.0 : (TerrainBlendingPass == 2 ? 0.5 : 1.0);
+			const float lower = TerrainBlendingPass == 2 ? 0.5 : 1.0;
+			const bool accepted = TerrainBlendingPass == 1 ? TerrainColorRampAccepts(terrainBlendFactor) : !(terrainBlendFactor < lower || (TerrainBlendingPass != 3 && terrainBlendFactor >= 1.0));
 			// Returning after discard keeps rejected waves from shading the layers.
-			[branch] if (terrainBlendFactor < lower || (TerrainBlendingPass != 3 && terrainBlendFactor >= 1.0))
+			[branch] if (!accepted)
 			{
 				discard;
 				return output;
