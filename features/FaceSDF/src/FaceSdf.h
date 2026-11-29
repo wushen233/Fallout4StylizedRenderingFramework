@@ -98,7 +98,9 @@ namespace cs::features
 		std::atomic<std::uint64_t> _raceMismatchDraws{ 0 };
 		std::atomic<std::uint64_t> _noActiveProfileDraws{ 0 };
 		std::atomic<std::uint64_t> _rt6UnavailableDraws{ 0 };
-		std::atomic<std::uint64_t> _constantMapFailures{ 0 };
+		std::atomic<std::uint64_t> _profileConstantsFailures{ 0 };
+		std::atomic<std::uint64_t> _runtimeSummarySamples{ 0 };
+		std::atomic<unsigned> _bindingSamples{ 0 };
 		std::atomic<std::uint64_t> _shaderBindingCallbackCalls{ 0 };
 		std::atomic<std::uint64_t> _publicationCallbacks{ 0 };
 		std::atomic<std::uint64_t> _debugPublicationAccepted{ 0 };
@@ -109,7 +111,6 @@ namespace cs::features
 		std::atomic<std::uint64_t> _profileFilesDiscovered{ 0 };
 		std::atomic<std::uint64_t> _profilesParsed{ 0 };
 		std::atomic_bool _resourcesReady{ false };
-		winrt::com_ptr<ID3D11Buffer> _drawConstants;
 		winrt::com_ptr<ID3D11Buffer> _drawConstantsOff;
 		winrt::com_ptr<ID3D11Buffer> _consumerConstants;
 		winrt::com_ptr<ID3D11Buffer> _consumerConstantsOff;

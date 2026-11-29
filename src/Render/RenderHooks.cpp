@@ -364,6 +364,8 @@ namespace cs::engine
 
 		private:
 			DrawRoute _previous;
+			// The vertex capture scope must outlive the actual draw, just like the pixel scope.
+			ScopedShaderInjectionBindings _vertexBindings{ ShaderStage::kVertex };
 			ScopedPixelShaderInjectionBindings _bindings;
 		};
 

@@ -2015,7 +2015,11 @@ namespace cs::engine
 			ID3D11DeviceContext* a_context,
 			util::ShaderSamplerUse a_samplers) noexcept
 		{
-			{
+			if (auto* vertex = FindDrawBindingStage(t_bindings, ShaderStage::kVertex)) {
+				ScopedBindingStageSelection selection(t_bindings, vertex);
+				DispatchPublishedTarget(a_target, ShaderStage::kVertex, a_context);
+			} else {
+				// Dispatch outside a real draw retains the previous temporary binding behavior.
 				ScopedShaderInjectionBindings bindings{ ShaderStage::kVertex };
 				DispatchPublishedTarget(a_target, ShaderStage::kVertex, a_context);
 			}

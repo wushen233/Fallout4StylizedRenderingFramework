@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Render/DrawBindingStage.h"
 #include "Render/FrameBindings.h"
 #include "Render/GameRuntime.h"
 #include "Render/ShaderDefineProvider.h"
@@ -119,6 +120,7 @@ namespace cs::engine
 		ScopedShaderInjectionBindings(const ScopedShaderInjectionBindings&) = delete;
 		ScopedShaderInjectionBindings& operator=(const ScopedShaderInjectionBindings&) = delete;
 		ShaderStage GetStage() const noexcept { return _stage; }
+		ScopedShaderInjectionBindings* GetPrevious() const noexcept { return _previous; }
 		// a_frameOwned captures a per-frame host slot above the engine range.
 		void Capture(ID3D11DeviceContext* a_context, ShaderResourceType a_type, std::uint32_t a_slot, bool a_frameOwned = false) noexcept;
 		void BindSampler(ID3D11DeviceContext* a_context, std::uint32_t a_slot, ID3D11SamplerState* a_sampler) noexcept;

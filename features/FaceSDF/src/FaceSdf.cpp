@@ -44,6 +44,7 @@ namespace cs::features
 		std::uint32_t raceFormId = 0;
 		face_sdf::DdsLoadState ddsState = face_sdf::DdsLoadState::kNotAttempted;
 		winrt::com_ptr<ID3D11ShaderResourceView> srv;
+		winrt::com_ptr<ID3D11Buffer> constants;
 	};
 
 	struct FaceSDF::ProfileSet
@@ -84,7 +85,7 @@ namespace cs::features
 		{
 			FaceSDF* owner = nullptr;
 			RE::BSRenderPass* pass = nullptr;
-			std::array<float, 24> constants{};
+			winrt::com_ptr<ID3D11Buffer> constants;
 			winrt::com_ptr<ID3D11ShaderResourceView> texture;
 			bool eligible = false;
 		};
@@ -124,9 +125,10 @@ namespace cs::features
 			return hash == 0 ? 1 : hash;
 		}
 
-		template <class Profile>
-		void FillDrawConstants(const Profile& a_profile, std::array<float, 24>& a_constants) noexcept
+		template <class Profile, std::size_t N>
+		void FillDrawConstants(const Profile& a_profile, std::array<float, N>& a_constants) noexcept
 		{
+			static_assert(N >= 24);
 			std::copy(a_profile.forward.begin(), a_profile.forward.end(), a_constants.begin());
 			std::copy(a_profile.right.begin(), a_profile.right.end(), a_constants.begin() + 4);
 			std::copy(a_profile.up.begin(), a_profile.up.end(), a_constants.begin() + 8);
@@ -273,6 +275,7 @@ namespace cs::features
 				for (auto& profile : a_next.values) {
 					profile.ddsState = a_state;
 					profile.srv = nullptr;
+					profile.constants = nullptr;
 				}
 				a_next.ddsLoadComplete = true;
 				a_next.d3dResourcesReady = false;
@@ -289,11 +292,9 @@ namespace cs::features
 			return;
 		}
 		try {
-			auto drawDesc = buffer::ConstantBufferDesc<DrawConstants>();
-			DX::ThrowIfFailed(a_device->CreateBuffer(&drawDesc, nullptr, _drawConstants.put()));
-			cs::render::annotation::SetName(_drawConstants.get(), "FaceSDF/DrawConstants");
 			const std::array<std::byte, buffer::GetCBufferSize(sizeof(DrawConstants))> drawOff{};
 			auto drawOffDesc = buffer::ConstantBufferDesc<DrawConstants>(false);
+			drawOffDesc.Usage = D3D11_USAGE_IMMUTABLE;
 			D3D11_SUBRESOURCE_DATA drawOffData{ .pSysMem = drawOff.data() };
 			DX::ThrowIfFailed(a_device->CreateBuffer(&drawOffDesc, &drawOffData, _drawConstantsOff.put()));
 			cs::render::annotation::SetName(_drawConstantsOff.get(), "FaceSDF/DrawConstantsOff");
@@ -317,6 +318,7 @@ namespace cs::features
 			struct TextureUpdate : face_sdf::DdsLoadResult
 			{
 				winrt::com_ptr<ID3D11ShaderResourceView> srv;
+				winrt::com_ptr<ID3D11Buffer> constants;
 			};
 			const auto current = _profiles.Load();
 			std::vector<TextureUpdate> updates;
@@ -346,10 +348,25 @@ namespace cs::features
 					try {
 						DX::ThrowIfFailed(DirectX::CreateShaderResourceView(a_device, image.GetImages(), image.GetImageCount(), metadata, update.srv.put()));
 						cs::render::annotation::SetName(update.srv.get(), std::format("FaceSDF/{}", profile.id));
-						update.state = face_sdf::DdsLoadState::kReady;
 					} catch (const std::exception& error) {
 						update.state = face_sdf::DdsLoadState::kSrvCreationFailed;
 						L->warn("Face SDF SRV creation failed for {}: {}", profile.id, error.what());
+						updates.push_back(std::move(update));
+						continue;
+					}
+					// Profile values are static. Share a single immutable CB across VS and PS.
+					std::array<float, buffer::GetCBufferSize(sizeof(DrawConstants)) / sizeof(float)> data{};
+					FillDrawConstants(profile, data);
+					D3D11_SUBRESOURCE_DATA initialData{ .pSysMem = data.data() };
+					const auto constantsResult = a_device->CreateBuffer(&drawOffDesc, &initialData, update.constants.put());
+					if (FAILED(constantsResult)) {
+						update.srv = nullptr;
+						update.state = face_sdf::DdsLoadState::kDeviceUnavailable;
+						_profileConstantsFailures.fetch_add(1, std::memory_order_relaxed);
+						L->warn("Face SDF profile constant buffer creation failed for {}: HRESULT=0x{:08X}", profile.id, static_cast<std::uint32_t>(constantsResult));
+					} else {
+						cs::render::annotation::SetName(update.constants.get(), std::format("FaceSDF/{}/Constants", profile.id));
+						update.state = face_sdf::DdsLoadState::kReady;
 					}
 					updates.push_back(std::move(update));
 				}
@@ -357,6 +374,7 @@ namespace cs::features
 				face_sdf::PublishDdsResults(a_next, updates, true, false, [](Profile& a_profile, TextureUpdate& a_update) {
 					a_profile.ddsState = a_update.state;
 					a_profile.srv = std::move(a_update.srv);
+					a_profile.constants = std::move(a_update.constants);
 				});
 			});
 			_resourcesReady.store(true, std::memory_order_release);
@@ -439,17 +457,7 @@ namespace cs::features
 			raceMatched = true;
 			if (result != face_sdf::FaceSdfMatchResult::kMatch)
 				continue;
-			auto& constants = t_selection.constants;
-			std::copy(profile.forward.begin(), profile.forward.end(), constants.begin());
-			std::copy(profile.right.begin(), profile.right.end(), constants.begin() + 4);
-			std::copy(profile.up.begin(), profile.up.end(), constants.begin() + 8);
-			std::copy(profile.uvScaleBias.begin(), profile.uvScaleBias.end(), constants.begin() + 12);
-			constants[16] = 1.0f;
-			constants[17] = profile.softness;
-			constants[18] = profile.strength;
-			constants[19] = profile.encoding == face_sdf::TextureEncoding::kAngleThresholdCoverage ? 1.0f : 0.0f;
-			constants[20] = profile.coverageThreshold;
-			constants[21] = profile.angleBias;
+			t_selection.constants = profile.constants;
 			t_selection.texture = profile.srv;
 			t_selection.eligible = true;
 			self->_profileMatchedDraws.fetch_add(1, std::memory_order_relaxed);
@@ -545,6 +553,7 @@ namespace cs::features
 		}
 		if (t_bakeSelectionOverflow != 0) {
 			--t_bakeSelectionOverflow;
+			self->_commandBufferAssociations.Invalidate(a_record);
 			return;
 		}
 		if (t_bakeSelectionDepth == 0)
@@ -553,8 +562,10 @@ namespace cs::features
 		t_bakeSelections[t_bakeSelectionDepth] = {};
 		if (!a_record)
 			return;
-		if (!selection.prepassPass)
+		if (!selection.prepassPass) {
+			self->_commandBufferAssociations.Invalidate(a_record);
 			return;
+		}
 		self->_commandBufferBakeRecords.fetch_add(1, std::memory_order_relaxed);
 		if (selection.catalogGeneration == 0) {
 			self->_commandBufferAssociations.Invalidate(a_record);
@@ -619,77 +630,92 @@ namespace cs::features
 
 	void FaceSDF::BindDraw(ID3D11DeviceContext* a_context) noexcept
 	{
-		if (!a_context || !_drawConstants || !IsEnabled() || !_resourcesReady.load(std::memory_order_acquire))
-			return;
-		auto profiles = _profiles.Load();
-		std::array<float, 24> replayConstants{};
-		winrt::com_ptr<ID3D11ShaderResourceView> replayTexture;
-		const float* drawData = nullptr;
-		ID3D11ShaderResourceView* textureView = nullptr;
-		bool commandBufferRoute = false;
-		if (const auto ordinal = engine::GetCurrentCommandBufferReplayDrawOrdinal()) {
-			commandBufferRoute = true;
-			if (!profiles || !t_replayProfileSchedule.valid || t_replayProfileSchedule.owner != this ||
-				profiles->catalogGeneration != t_replayProfileSchedule.catalogGeneration ||
-				*ordinal >= t_replayProfileSchedule.drawCount)
-				return;
-			const auto profileIndex = t_replayProfileSchedule.profileByDraw[*ordinal];
-			if (profileIndex == face_sdf::kNoProfile || profileIndex >= profiles->values.size())
-				return;
-			const auto& profile = profiles->values[profileIndex];
-			if (!face_sdf::IsActiveProfile(profile))
-				return;
-			FillDrawConstants(profile, replayConstants);
-			replayTexture = profile.srv;
-			drawData = replayConstants.data();
-			textureView = replayTexture.get();
-		} else if (t_selection.owner == this && t_selection.pass == engine::GetCurrentImmediatePrepassPass() &&
-				   t_selection.eligible && t_selection.texture) {
-			drawData = t_selection.constants.data();
-			textureView = t_selection.texture.get();
-		} else {
-			return;
-		}
-		_shaderBindingCallbackCalls.fetch_add(1, std::memory_order_relaxed);
-		const bool selected = drawData != nullptr && textureView != nullptr;
-		const bool targetReady = selected && HasRGBA8TransportTarget();
-		if (selected && !targetReady)
-			_rt6UnavailableDraws.fetch_add(1, std::memory_order_relaxed);
-		const bool eligible = selected && targetReady;
-		auto* constants = _drawConstantsOff.get();
-		if (eligible) {
-			D3D11_MAPPED_SUBRESOURCE mapped{};
-			if (SUCCEEDED(a_context->Map(_drawConstants.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-				std::memcpy(mapped.pData, drawData, sizeof(replayConstants));
-				a_context->Unmap(_drawConstants.get(), 0);
-				constants = _drawConstants.get();
-			} else {
-				_constantMapFailures.fetch_add(1, std::memory_order_relaxed);
-			}
-		}
-		if (!constants)
+		if (!a_context)
 			return;
 		const auto stage = engine::GetActiveShaderInjectionStage();
-		engine::BindInjectionConstantBuffers(a_context, render::kFaceSdfProfileConstantsSlot.first, 1, &constants);
-		if (stage == engine::ShaderStage::kPixel) {
-			auto* texture = eligible ? textureView : nullptr;
-			engine::BindInjectionShaderResources(a_context, render::kFaceSdfProfileTextureSlot.first, 1, &texture);
-			auto* sampler = render::GetLinearClampSampler();
-			engine::BindInjectionSamplers(a_context, render::kFaceSdfSamplerSlot.first, 1, &sampler);
-			if (eligible && constants == _drawConstants.get()) {
-				if (commandBufferRoute)
-					_commandBufferPayloadBindCalls.fetch_add(1, std::memory_order_relaxed);
-				else
-					_payloadBindCalls.fetch_add(1, std::memory_order_relaxed);
-				if (const auto* graphics = engine::GetGraphicsState())
-					_payloadFrameStamp.store((static_cast<std::uint64_t>(graphics->frameCount) << 1) | 1u, std::memory_order_release);
+		const bool enabled = IsEnabled() && _resourcesReady.load(std::memory_order_acquire);
+		winrt::com_ptr<ID3D11Buffer> selectedConstants;
+		winrt::com_ptr<ID3D11ShaderResourceView> selectedTexture;
+		bool commandBufferRoute = false;
+		if (enabled) {
+			if (const auto ordinal = engine::GetCurrentCommandBufferReplayDrawOrdinal()) {
+				commandBufferRoute = true;
+				const auto profiles = _profiles.Load();
+				if (profiles && t_replayProfileSchedule.valid && t_replayProfileSchedule.owner == this &&
+					profiles->catalogGeneration == t_replayProfileSchedule.catalogGeneration &&
+					*ordinal < t_replayProfileSchedule.drawCount) {
+					const auto index = t_replayProfileSchedule.profileByDraw[*ordinal];
+					if (index != face_sdf::kNoProfile && index < profiles->values.size()) {
+						const auto& profile = profiles->values[index];
+						if (face_sdf::IsActiveProfile(profile)) {
+							selectedConstants = profile.constants;
+							selectedTexture = profile.srv;
+						}
+					}
+				}
+			} else if (t_selection.owner == this && t_selection.pass == engine::GetCurrentImmediatePrepassPass() &&
+					   t_selection.eligible && t_selection.texture) {
+				selectedConstants = t_selection.constants;
+				selectedTexture = t_selection.texture;
 			}
+		}
+		const bool selected = selectedConstants && selectedTexture;
+		const bool eligible = selected && HasRGBA8TransportTarget();
+		if (selected && !eligible)
+			_rt6UnavailableDraws.fetch_add(1, std::memory_order_relaxed);
+		// Persistent host PS slots must be explicitly neutralized, even when disabled.
+		// Null is also a neutral fallback when initialization did not create the off CB.
+		auto* constants = eligible ? selectedConstants.get() : _drawConstantsOff.get();
+		engine::BindInjectionConstantBuffers(a_context, render::kFaceSdfProfileConstantsSlot.first, 1, &constants);
+		if (stage != engine::ShaderStage::kPixel)
+			return;
+		auto* texture = eligible ? selectedTexture.get() : nullptr;
+		engine::BindInjectionShaderResources(a_context, render::kFaceSdfProfileTextureSlot.first, 1, &texture);
+		if (!eligible)
+			return;
+		_shaderBindingCallbackCalls.fetch_add(1, std::memory_order_relaxed);
+		auto* sampler = render::GetLinearClampSampler();
+		engine::BindInjectionSamplers(a_context, render::kFaceSdfSamplerSlot.first, 1, &sampler);
+		if (commandBufferRoute)
+			_commandBufferPayloadBindCalls.fetch_add(1, std::memory_order_relaxed);
+		else
+			_payloadBindCalls.fetch_add(1, std::memory_order_relaxed);
+		if (const auto* graphics = engine::GetGraphicsState())
+			_payloadFrameStamp.store((static_cast<std::uint64_t>(graphics->frameCount) << 1) | 1u, std::memory_order_release);
+
+		// One sample per route. These are callback-time D3D11 readbacks, not GPU pixel proof.
+		const unsigned routeBit = commandBufferRoute ? 2u : 1u;
+		if ((_bindingSamples.fetch_or(routeBit, std::memory_order_relaxed) & routeBit) == 0) {
+			winrt::com_ptr<ID3D11Buffer> vs;
+			winrt::com_ptr<ID3D11Buffer> ps;
+			winrt::com_ptr<ID3D11ShaderResourceView> srv;
+			winrt::com_ptr<ID3D11SamplerState> boundSampler;
+			a_context->VSGetConstantBuffers(render::kFaceSdfProfileConstantsSlot.first, 1, vs.put());
+			a_context->PSGetConstantBuffers(render::kFaceSdfProfileConstantsSlot.first, 1, ps.put());
+			a_context->PSGetShaderResources(render::kFaceSdfProfileTextureSlot.first, 1, srv.put());
+			a_context->PSGetSamplers(render::kFaceSdfSamplerSlot.first, 1, boundSampler.put());
+			L->info("Face SDF binding sample: route={} vs_b8={} ps_b8={} ps_t67={} ps_s6={} (callback-time only)",
+				commandBufferRoute ? "command_buffer" : "immediate", vs.get() == constants, ps.get() == constants,
+				srv.get() == texture, sampler && boundSampler.get() == sampler);
 		}
 	}
 
 	void FaceSDF::OnTransportPublication(const engine::PrepassExtraTargetPublication& a_publication) noexcept
 	{
 		_publicationCallbacks.fetch_add(1, std::memory_order_relaxed);
+		if (IsEnabled() && _transportContributorActive.load(std::memory_order_relaxed)) {
+			const auto sample = _runtimeSummarySamples.fetch_add(1, std::memory_order_relaxed) + 1;
+			if (sample == 120 || sample == 600 || sample == 1800) {
+				try {
+					telemetry::Sink sink;
+					CollectTelemetry(sink);
+					L->info("Face SDF runtime summary: sample={} frame={} published={} debug_selected={} {}",
+						sample, a_publication.frameSerial, a_publication.published,
+						_producerDebugSelected.load(std::memory_order_relaxed), sink.ToLine());
+				} catch (...) {
+				}
+			}
+		}
 		_publishedDebugPayload.store(nullptr, std::memory_order_release);
 		if (!_producerDebugSelected.load(std::memory_order_acquire))
 			return;
@@ -862,7 +888,7 @@ namespace cs::features
 			.Field("transport_contributor_active", _transportContributorActive.load(std::memory_order_relaxed))
 			.Field("shader_binding_callback_calls", _shaderBindingCallbackCalls.load(std::memory_order_relaxed))
 			.Field("rt6_unavailable_draws", _rt6UnavailableDraws.load(std::memory_order_relaxed))
-			.Field("constant_map_failures", _constantMapFailures.load(std::memory_order_relaxed))
+			.Field("profile_constant_buffer_creation_failures", _profileConstantsFailures.load(std::memory_order_relaxed))
 			.Field("publication_callbacks", _publicationCallbacks.load(std::memory_order_relaxed))
 			.Field("debug_publication_accepted", _debugPublicationAccepted.load(std::memory_order_relaxed))
 			.Field("debug_publication_rejected", _debugPublicationRejected.load(std::memory_order_relaxed))
