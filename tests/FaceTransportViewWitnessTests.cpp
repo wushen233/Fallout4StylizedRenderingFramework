@@ -5,6 +5,10 @@
 #endif
 
 #include <cassert>
+#include <cstdio>
+#include <d3dcompiler.h>
+#include <filesystem>
+#include <limits>
 
 namespace
 {
@@ -36,8 +40,9 @@ namespace
 	}
 }
 
-int main()
+int main(int a_argc, char** a_argv)
 {
+	assert(a_argc == 2);
 	using namespace cs::engine::face_transport;
 	winrt::com_ptr<ID3D11Device> device;
 	winrt::com_ptr<ID3D11DeviceContext> context;
@@ -190,4 +195,66 @@ int main()
 	context->PSSetConstantBuffers(12, 1, &none);
 	assert(!pixelSnapshot.Freeze(context.get(), false, 5));
 	assert(!pixelSnapshot.Get(5));
+
+	// Execute the production HLSL witness on WARP. The harness uses the
+	// same row-major native b12 prefix and the actual snapshot raw SRV.
+	const std::filesystem::path shaderPath(a_argv[1]);
+	winrt::com_ptr<ID3DBlob> code;
+	winrt::com_ptr<ID3DBlob> errors;
+	const auto compile = D3DCompileFromFile(shaderPath.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE, "main", "cs_5_0", 0, 0, code.put(), errors.put());
+	if (FAILED(compile) && errors)
+		std::fprintf(stderr, "%s\n", static_cast<const char*>(errors->GetBufferPointer()));
+	assert(SUCCEEDED(compile));
+	winrt::com_ptr<ID3D11ComputeShader> compareShader;
+	assert(SUCCEEDED(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, compareShader.put())));
+
+	D3D11_BUFFER_DESC resultDesc{};
+	resultDesc.ByteWidth = sizeof(UINT);
+	resultDesc.Usage = D3D11_USAGE_DEFAULT;
+	resultDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+	winrt::com_ptr<ID3D11Buffer> resultBuffer;
+	assert(SUCCEEDED(device->CreateBuffer(&resultDesc, nullptr, resultBuffer.put())));
+	D3D11_UNORDERED_ACCESS_VIEW_DESC resultViewDesc{};
+	resultViewDesc.Format = DXGI_FORMAT_R32_UINT;
+	resultViewDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+	resultViewDesc.Buffer.NumElements = 1;
+	winrt::com_ptr<ID3D11UnorderedAccessView> resultView;
+	assert(SUCCEEDED(device->CreateUnorderedAccessView(resultBuffer.get(), &resultViewDesc, resultView.put())));
+	resultDesc.Usage = D3D11_USAGE_STAGING;
+	resultDesc.BindFlags = 0;
+	resultDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	winrt::com_ptr<ID3D11Buffer> readback;
+	assert(SUCCEEDED(device->CreateBuffer(&resultDesc, nullptr, readback.put())));
+
+	context->CSSetShader(compareShader.get(), nullptr, 0);
+	context->CSSetConstantBuffers(12, 1, &bound);
+	const auto compare = [&](const std::array<float, 64>& a_values, ID3D11ShaderResourceView* a_snapshot, UINT a_expected) {
+		context->UpdateSubresource(cb.get(), 0, nullptr, a_values.data(), 0, 0);
+		context->CSSetShaderResources(68, 1, &a_snapshot);
+		auto* output = resultView.get();
+		context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
+		context->Dispatch(1, 1, 1);
+		output = nullptr;
+		context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
+		context->CopyResource(readback.get(), resultBuffer.get());
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		assert(SUCCEEDED(context->Map(readback.get(), 0, D3D11_MAP_READ, 0, &mapped)));
+		const auto actual = *static_cast<const UINT*>(mapped.pData);
+		context->Unmap(readback.get(), 0);
+		assert(actual == a_expected);
+	};
+	compare(original, vertexSnapshot.View(3), 1);
+	for (const auto index : { 0, 16, 32 }) {
+		auto different = original;
+		different[index] = -1;
+		compare(different, vertexSnapshot.View(3), 0);
+	}
+	auto outsidePrefix = original;
+	outsidePrefix[63] = -64;
+	compare(outsidePrefix, vertexSnapshot.View(3), 1);
+	auto nonFinite = original;
+	nonFinite[0] = std::numeric_limits<float>::quiet_NaN();
+	compare(nonFinite, vertexSnapshot.View(3), 0);
+	compare(original, nullptr, 0);
+	compare(original, vertexSnapshot.View(4), 0);
 }

@@ -1711,14 +1711,9 @@ struct PS_OUTPUT
 		const float viewDeterminant = dot(cross(WorldToView[0].xyz, WorldToView[1].xyz), WorldToView[2].xyz);
 		float sdfFactor = 1.0;
 		const bool viewMatches = FaceSdfViewMatches(WorldToView, ViewToClip, WorldToClip);
-		const bool sdfValid = viewMatches && EvaluateFaceSdf(
-			float2(input.curr_pos_u.w, input.prev_pos_v.w),
-			input.faceSdfForwardView,
-			input.faceSdfRightView,
-			input.faceSdfUpView,
-			sunDirectionView,
-			viewDeterminant,
-			sdfFactor);
+		bool sdfValid = false;
+		if (viewMatches)
+			sdfValid = EvaluateFaceSdf(float2(input.curr_pos_u.w, input.prev_pos_v.w), input.faceSdfForwardView, input.faceSdfRightView, input.faceSdfUpView, sunDirectionView, viewDeterminant, sdfFactor);
 		if (sdfValid && FaceSdfParameters.x >= 0.5 && isfinite(sdfFactor)) {
 			transportPayload.g = saturate(sdfFactor);
 			transportPayload.b = 1.0;

@@ -471,8 +471,10 @@ target("FaceTransportViewWitnessTests", function()
     set_group("unit")
     add_files("tests/FaceTransportViewWitnessTests.cpp")
     add_includedirs("src")
-    add_syslinks("d3d11")
-    add_tests("FaceTransportViewWitness")
+    add_syslinks("d3d11", "d3dcompiler")
+    add_tests("FaceTransportViewWitness", {
+        runargs = { path.join(os.projectdir(), "tests/FaceTransportViewWitnessTestCS.hlsl") }
+    })
 end)
 target("FaceTransportColorInvalidationTests", function()
     set_kind("binary")
