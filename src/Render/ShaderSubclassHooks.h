@@ -86,6 +86,8 @@ namespace cs::engine
 	[[nodiscard]] RE::BSRenderPass* GetCurrentImmediatePrepassPass() noexcept;
 	using PrepassImmediateDrawCallback = void (*)(RE::BSRenderPass*, void*, bool) noexcept;
 	[[nodiscard]] bool RegisterPrepassImmediateDrawCallback(Feature& a_owner, PrepassImmediateDrawCallback a_callback, void* a_context) noexcept;
+	using PrepassCommandBufferCallback = void (*)(RE::BSRenderPass*, std::byte*, void*, bool) noexcept;
+	[[nodiscard]] bool RegisterPrepassCommandBufferCallback(Feature& a_owner, PrepassCommandBufferCallback a_callback, void* a_context) noexcept;
 
 	using PrepassDrawClassifier = bool (*)(PrepassDrawContext& a_draw) noexcept;
 

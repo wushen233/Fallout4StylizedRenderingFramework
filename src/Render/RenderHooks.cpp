@@ -18,6 +18,7 @@
 #include <cassert>
 #include <cstdint>
 #include <exception>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -87,6 +88,14 @@ namespace cs::engine
 		HookPoint g_postWaterUpdate{ "PostWaterUpdate", {}, EnsureWaterUpdateInstalled };
 		HookPoint g_preCommandBufferReplay{ "PreCommandBufferReplay", {}, EnsureCommandBufferRouteInstalled, false };
 		HookPoint g_postCommandBufferReplay{ "PostCommandBufferReplay", {}, EnsureCommandBufferRouteInstalled, false };
+		struct CommandBufferReplayRecordsObserver
+		{
+			CommandBufferReplayRecordsCallback callback = nullptr;
+			void* context = nullptr;
+			Feature* owner = nullptr;
+		};
+		std::array<CommandBufferReplayRecordsObserver, 8> g_commandBufferReplayRecordsObservers{};
+		std::size_t g_commandBufferReplayRecordsObserverCount = 0;
 		const auto makeShadowPoints = [](const char* a_prefix) {
 			return std::array<HookPoint, kShadowLightKindCount>{
 				HookPoint{ a_prefix, {}, [] { return EnsureShadowLightRenderInstalled(ShadowLightKind::kDirectional); } },
@@ -290,6 +299,53 @@ namespace cs::engine
 		};
 
 		thread_local DrawRoute t_drawRoute = DrawRoute::kNone;
+		struct CommandBufferReplayDrawState
+		{
+			bool active = false;
+			std::uint32_t ordinal = 0;
+			bool overflow = false;
+		};
+		thread_local CommandBufferReplayDrawState t_commandBufferReplayDrawState{};
+
+		void DispatchCommandBufferReplayRecords(bool a_begin, char** a_records) noexcept
+		{
+			for (std::size_t i = 0; i < g_commandBufferReplayRecordsObserverCount; ++i) {
+				const auto& observer = g_commandBufferReplayRecordsObservers[i];
+				if (observer.callback && observer.owner) {
+					render::RunRenderCallback(observer.owner, a_begin ? "Command buffer record list pre" : "Command buffer record list post", [&] {
+						observer.callback(a_records, observer.context, a_begin);
+					});
+				}
+			}
+		}
+
+		template <class... Args>
+		void DispatchCommandBufferReplayRecords(bool, Args...) noexcept
+		{}
+
+		class CommandBufferReplayScope
+		{
+		public:
+			explicit CommandBufferReplayScope(char** a_records) noexcept :
+				_records(a_records),
+				_previous(std::exchange(t_commandBufferReplayDrawState, CommandBufferReplayDrawState{ .active = true }))
+			{
+				DispatchCommandBufferReplayRecords(true, a_records);
+				Dispatch(g_preCommandBufferReplay, "Command buffer replay pre");
+			}
+			~CommandBufferReplayScope()
+			{
+				Dispatch(g_postCommandBufferReplay, "Command buffer replay post");
+				DispatchCommandBufferReplayRecords(false, _records);
+				t_commandBufferReplayDrawState = _previous;
+			}
+			CommandBufferReplayScope(const CommandBufferReplayScope&) = delete;
+			CommandBufferReplayScope& operator=(const CommandBufferReplayScope&) = delete;
+
+		private:
+			char** _records;
+			CommandBufferReplayDrawState _previous;
+		};
 
 		// Injection binds made inside the scope are restored when its draw returns.
 		class DrawRouteScope
@@ -319,14 +375,14 @@ namespace cs::engine
 		{
 			static void thunk(RE::BSGraphics::Renderer* a_this, Args... a_args)
 			{
-				if constexpr (Route == DrawRoute::kCommandBuffer)
-					Dispatch(g_preCommandBufferReplay, "Command buffer replay pre");
-				{
+				if constexpr (Route == DrawRoute::kCommandBuffer) {
+					CommandBufferReplayScope replayScope(a_args...);
+					const DrawRouteScope scope(Route);
+					func(a_this, a_args...);
+				} else {
 					const DrawRouteScope scope(Route);
 					func(a_this, a_args...);
 				}
-				if constexpr (Route == DrawRoute::kCommandBuffer)
-					Dispatch(g_postCommandBufferReplay, "Command buffer replay post");
 			}
 			static inline REL::Relocation<void(RE::BSGraphics::Renderer*, Args...)> func;
 			static inline bool installed = false;
@@ -337,6 +393,12 @@ namespace cs::engine
 		void STDMETHODCALLTYPE CommandBufferRecordDraw(ID3D11DeviceContext* a_context, Args... a_args)
 		{
 			const DrawRouteScope scope(DrawRoute::kCommandBufferRecord);
+			if (t_commandBufferReplayDrawState.active) {
+				if (t_commandBufferReplayDrawState.ordinal == std::numeric_limits<std::uint32_t>::max())
+					t_commandBufferReplayDrawState.overflow = true;
+				else
+					++t_commandBufferReplayDrawState.ordinal;
+			}
 			if (g_deferredDrawAnchorInstalled)
 				DispatchInjectionsForBoundPixelShader(a_context);
 			(a_context->*Draw)(a_args...);
@@ -1086,6 +1148,29 @@ namespace cs::engine
 	CS_DEFINE_RENDER_HOOK(RegisterPostWaterUpdate, g_postWaterUpdate)
 	CS_DEFINE_RENDER_HOOK(RegisterPreCommandBufferReplay, g_preCommandBufferReplay)
 	CS_DEFINE_RENDER_HOOK(RegisterPostCommandBufferReplay, g_postCommandBufferReplay)
+
+	bool RegisterCommandBufferReplayRecordsObserver(
+		Feature& a_owner, CommandBufferReplayRecordsCallback a_callback, void* a_context) noexcept
+	{
+		if (!a_callback || !RegistrationAllowed("CommandBufferReplayRecords") || !EnsureCommandBufferRouteInstalled() ||
+			g_commandBufferReplayRecordsObserverCount == g_commandBufferReplayRecordsObservers.size())
+			return false;
+		if (std::ranges::any_of(std::span(g_commandBufferReplayRecordsObservers).first(g_commandBufferReplayRecordsObserverCount), [&](const auto& observer) {
+				return observer.owner == &a_owner || observer.context == a_context;
+			}))
+			return false;
+		g_commandBufferReplayRecordsObservers[g_commandBufferReplayRecordsObserverCount++] = { a_callback, a_context, &a_owner };
+		return true;
+	}
+
+	std::optional<std::uint32_t> GetCurrentCommandBufferReplayDrawOrdinal() noexcept
+	{
+		if (!t_commandBufferReplayDrawState.active || t_commandBufferReplayDrawState.overflow ||
+			t_commandBufferReplayDrawState.ordinal == 0)
+			return std::nullopt;
+		return t_commandBufferReplayDrawState.ordinal - 1;
+	}
+
 	CS_DEFINE_RENDER_HOOK(RegisterPreShadowLightRender, g_preShadowLightRender[static_cast<std::size_t>(a_kind)], ShadowLightKind a_kind, )
 	CS_DEFINE_RENDER_HOOK(RegisterPostShadowLightRender, g_postShadowLightRender[static_cast<std::size_t>(a_kind)], ShadowLightKind a_kind, )
 	CS_DEFINE_RENDER_HOOK(RegisterPostResetState, g_postResetState)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DebugView.h"
+#include "FaceSdfCommandBuffer.h"
 #include "FaceSdfLifecycle.h"
 #include "FaceSdfProfileCatalog.h"
 #include "Feature.h"
@@ -53,6 +54,8 @@ namespace cs::features
 		struct DrawConstants;
 		struct PublishedDebugPayload;
 		static void PrepareImmediateDraw(RE::BSRenderPass*, void*, bool) noexcept;
+		static void ObserveCommandBufferBake(RE::BSRenderPass*, std::byte*, void*, bool) noexcept;
+		static void ObserveCommandBufferReplay(char**, void*, bool) noexcept;
 		static face_sdf::FaceSdfMatchResult IsCandidatePass(RE::BSRenderPass*, const Profile&, RE::Actor*&) noexcept;
 		bool HasActiveProfile() const noexcept;
 		std::size_t CountActiveProfiles() const noexcept;
@@ -67,7 +70,23 @@ namespace cs::features
 		bool ValidateInjectionPrerequisites(std::string&) override;
 
 		face_sdf::AtomicSnapshot<ProfileSet> _profiles;
+		face_sdf::CommandBufferAssociationRegistry _commandBufferAssociations;
+		std::atomic<std::uint64_t> _catalogGeneration{ 0 };
 		std::atomic<std::uint64_t> _immediateSetupCalls{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeRecords{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeMatched{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeRejected{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeNoActiveProfile{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeShapeRejects{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeMaterialRejects{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeOwnerRejects{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeRaceRejects{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeAmbiguous{ 0 };
+		std::atomic<std::uint64_t> _commandBufferReplayRecords{ 0 };
+		std::atomic<std::uint64_t> _commandBufferReplayMatchedDraws{ 0 };
+		std::atomic<std::uint64_t> _commandBufferReplayUnassociatedDraws{ 0 };
+		std::atomic<std::uint64_t> _commandBufferReplayInvalid{ 0 };
+		std::atomic<std::uint64_t> _commandBufferPayloadBindCalls{ 0 };
 		std::atomic<std::uint64_t> _immediateDisabledDraws{ 0 };
 		std::atomic<std::uint64_t> _immediateResourcesNotReadyDraws{ 0 };
 		std::atomic<std::uint64_t> _profileMatchedDraws{ 0 };

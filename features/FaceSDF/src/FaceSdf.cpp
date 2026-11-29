@@ -7,6 +7,7 @@
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/PrepassTechnique.h"
+#include "Render/RenderHooks.h"
 #include "Render/ShaderInjection.h"
 #include "Render/ShaderSubclassHooks.h"
 #include "Render/SubstrateSlots.h"
@@ -48,6 +49,7 @@ namespace cs::features
 	struct FaceSDF::ProfileSet
 	{
 		std::vector<Profile> values;
+		std::uint64_t catalogGeneration = 0;
 		bool raceResolutionComplete = false;
 		bool ddsLoadComplete = false;
 		bool d3dResourcesReady = false;
@@ -90,6 +92,52 @@ namespace cs::features
 		thread_local std::array<ImmediateSelection, kSelectionStackCapacity> t_selectionStack{};
 		thread_local std::size_t t_selectionDepth = 0;
 		thread_local std::size_t t_selectionOverflow = 0;
+
+		struct BakeAssociationSelection
+		{
+			std::uint64_t catalogGeneration = 0;
+			std::uint64_t profileIdHash = 0;
+			std::uint16_t profileIndex = face_sdf::kNoProfile;
+			bool prepassPass = false;
+		};
+		thread_local std::array<BakeAssociationSelection, 16> t_bakeSelections{};
+		thread_local std::size_t t_bakeSelectionDepth = 0;
+		thread_local std::size_t t_bakeSelectionOverflow = 0;
+
+		struct ReplayProfileSchedule
+		{
+			FaceSDF* owner = nullptr;
+			std::uint64_t catalogGeneration = 0;
+			std::size_t drawCount = 0;
+			bool valid = false;
+			std::array<std::uint16_t, face_sdf::kMaxReplayDraws> profileByDraw{};
+		};
+		thread_local ReplayProfileSchedule t_replayProfileSchedule;
+
+		[[nodiscard]] std::uint64_t HashProfileId(std::string_view a_id) noexcept
+		{
+			std::uint64_t hash = 14695981039346656037ull;
+			for (const auto character : a_id) {
+				hash ^= static_cast<std::uint8_t>(character);
+				hash *= 1099511628211ull;
+			}
+			return hash == 0 ? 1 : hash;
+		}
+
+		template <class Profile>
+		void FillDrawConstants(const Profile& a_profile, std::array<float, 24>& a_constants) noexcept
+		{
+			std::copy(a_profile.forward.begin(), a_profile.forward.end(), a_constants.begin());
+			std::copy(a_profile.right.begin(), a_profile.right.end(), a_constants.begin() + 4);
+			std::copy(a_profile.up.begin(), a_profile.up.end(), a_constants.begin() + 8);
+			std::copy(a_profile.uvScaleBias.begin(), a_profile.uvScaleBias.end(), a_constants.begin() + 12);
+			a_constants[16] = 1.0f;
+			a_constants[17] = a_profile.softness;
+			a_constants[18] = a_profile.strength;
+			a_constants[19] = a_profile.encoding == face_sdf::TextureEncoding::kAngleThresholdCoverage ? 1.0f : 0.0f;
+			a_constants[20] = a_profile.coverageThreshold;
+			a_constants[21] = a_profile.angleBias;
+		}
 
 		template <class Profile>
 		face_sdf::FaceSdfMatchResult MatchesExplicitProfile(RE::BSRenderPass* a_pass, const Profile& a_profile, RE::Actor*& a_actor) noexcept
@@ -134,6 +182,11 @@ namespace cs::features
 		if (!catalog.inlineValid)
 			L->warn("Face SDF inline configuration ignored: {}", catalog.inlineError);
 		auto parsed = std::make_shared<ProfileSet>();
+		parsed->catalogGeneration = _catalogGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
+		if (parsed->catalogGeneration == 0) {
+			a_error = "Face SDF profile catalog generation overflow";
+			return false;
+		}
 		parsed->values.reserve(catalog.profiles.size());
 		for (auto& definition : catalog.profiles) {
 			Profile profile;
@@ -167,6 +220,11 @@ namespace cs::features
 		}
 		if (!engine::RegisterPrepassImmediateDrawCallback(*this, &PrepareImmediateDraw, this)) {
 			FailLoad("Face SDF could not join the existing immediate prepass SetupGeometry hook.");
+			return;
+		}
+		if (!engine::RegisterPrepassCommandBufferCallback(*this, &ObserveCommandBufferBake, this) ||
+			!engine::RegisterCommandBufferReplayRecordsObserver(*this, &ObserveCommandBufferReplay, this)) {
+			FailLoad("Face SDF could not register the bounded CommandBuffer bake/replay observers.");
 			return;
 		}
 		auto target = engine::RegisterParallaxFaceTransportTarget(
@@ -413,13 +471,187 @@ namespace cs::features
 		}
 	}
 
+	void FaceSDF::ObserveCommandBufferBake(RE::BSRenderPass* a_pass, std::byte* a_record, void* a_context, bool a_begin) noexcept
+	{
+		auto* self = static_cast<FaceSDF*>(a_context);
+		if (!self)
+			return;
+		if (a_begin) {
+			if (t_bakeSelectionOverflow != 0 || t_bakeSelectionDepth == t_bakeSelections.size()) {
+				++t_bakeSelectionOverflow;
+				self->_commandBufferBakeRejected.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+			BakeAssociationSelection selection{
+				.catalogGeneration = self->_catalogGeneration.load(std::memory_order_acquire),
+				.prepassPass = a_pass != nullptr
+			};
+			if (a_pass && self->IsEnabled() && self->_resourcesReady.load(std::memory_order_acquire)) {
+				const auto profiles = self->_profiles.Load();
+				if (profiles && profiles->catalogGeneration == selection.catalogGeneration && profiles->values.size() <= 128) {
+					std::size_t matches = 0;
+					bool hasActiveProfile = false;
+					bool shapeMatched = false;
+					bool materialMatched = false;
+					bool ownerResolved = false;
+					bool raceMatched = false;
+					for (std::size_t index = 0; index < profiles->values.size(); ++index) {
+						const auto& profile = profiles->values[index];
+						if (!face_sdf::IsActiveProfile(profile))
+							continue;
+						hasActiveProfile = true;
+						RE::Actor* actor = nullptr;
+						const auto result = MatchesExplicitProfile(a_pass, profile, actor);
+						if (result == face_sdf::FaceSdfMatchResult::kShapeMismatch)
+							continue;
+						shapeMatched = true;
+						if (result == face_sdf::FaceSdfMatchResult::kMaterialMismatch)
+							continue;
+						materialMatched = true;
+						if (result == face_sdf::FaceSdfMatchResult::kOwnershipUnresolved)
+							continue;
+						ownerResolved = true;
+						if (result == face_sdf::FaceSdfMatchResult::kRaceMismatch)
+							continue;
+						raceMatched = true;
+						if (result != face_sdf::FaceSdfMatchResult::kMatch)
+							continue;
+						selection.profileIndex = static_cast<std::uint16_t>(index);
+						selection.profileIdHash = HashProfileId(profile.id);
+						++matches;
+					}
+					if (matches != 1) {
+						selection.profileIndex = face_sdf::kNoProfile;
+						selection.profileIdHash = 0;
+						if (matches > 1)
+							self->_commandBufferBakeAmbiguous.fetch_add(1, std::memory_order_relaxed);
+						else if (!hasActiveProfile)
+							self->_commandBufferBakeNoActiveProfile.fetch_add(1, std::memory_order_relaxed);
+						else if (!shapeMatched)
+							self->_commandBufferBakeShapeRejects.fetch_add(1, std::memory_order_relaxed);
+						else if (!materialMatched)
+							self->_commandBufferBakeMaterialRejects.fetch_add(1, std::memory_order_relaxed);
+						else if (!ownerResolved)
+							self->_commandBufferBakeOwnerRejects.fetch_add(1, std::memory_order_relaxed);
+						else if (!raceMatched)
+							self->_commandBufferBakeRaceRejects.fetch_add(1, std::memory_order_relaxed);
+					}
+				} else {
+					self->_commandBufferBakeRejected.fetch_add(1, std::memory_order_relaxed);
+				}
+			}
+			t_bakeSelections[t_bakeSelectionDepth++] = selection;
+			return;
+		}
+		if (t_bakeSelectionOverflow != 0) {
+			--t_bakeSelectionOverflow;
+			return;
+		}
+		if (t_bakeSelectionDepth == 0)
+			return;
+		const auto selection = t_bakeSelections[--t_bakeSelectionDepth];
+		t_bakeSelections[t_bakeSelectionDepth] = {};
+		if (!a_record)
+			return;
+		if (!selection.prepassPass)
+			return;
+		self->_commandBufferBakeRecords.fetch_add(1, std::memory_order_relaxed);
+		if (selection.catalogGeneration == 0) {
+			self->_commandBufferAssociations.Invalidate(a_record);
+			return;
+		}
+		const auto fingerprint = face_sdf::DescribeCommandRecord(a_record);
+		if (!fingerprint) {
+			self->_commandBufferAssociations.Invalidate(a_record);
+			self->_commandBufferBakeRejected.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		const bool selected = selection.profileIndex != face_sdf::kNoProfile;
+		if (!selected) {
+			self->_commandBufferAssociations.Invalidate(a_record);
+			return;
+		}
+		if (!self->_commandBufferAssociations.Publish(
+				a_record, *fingerprint, selection.catalogGeneration,
+				selection.profileIndex, selection.profileIdHash)) {
+			self->_commandBufferBakeRejected.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		if (selected)
+			self->_commandBufferBakeMatched.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	void FaceSDF::ObserveCommandBufferReplay(char** a_records, void* a_context, bool a_begin) noexcept
+	{
+		auto* self = static_cast<FaceSDF*>(a_context);
+		if (!self)
+			return;
+		if (!a_begin) {
+			if (t_replayProfileSchedule.owner == self)
+				t_replayProfileSchedule.valid = false;
+			return;
+		}
+		t_replayProfileSchedule.owner = self;
+		t_replayProfileSchedule.valid = false;
+		t_replayProfileSchedule.drawCount = 0;
+		const auto profiles = self->_profiles.Load();
+		if (!profiles || profiles->catalogGeneration == 0 || profiles->values.size() > 128) {
+			self->_commandBufferReplayInvalid.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		std::array<std::uint64_t, 128> hashes{};
+		for (std::size_t i = 0; i < profiles->values.size(); ++i)
+			hashes[i] = HashProfileId(profiles->values[i].id);
+		const auto result = face_sdf::BuildReplaySchedule(
+			a_records, self->_commandBufferAssociations, profiles->catalogGeneration,
+			std::span(hashes).first(profiles->values.size()), t_replayProfileSchedule.profileByDraw);
+		if (!result.valid) {
+			self->_commandBufferReplayInvalid.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		t_replayProfileSchedule.catalogGeneration = profiles->catalogGeneration;
+		t_replayProfileSchedule.drawCount = result.drawCount;
+		t_replayProfileSchedule.valid = true;
+		self->_commandBufferReplayRecords.fetch_add(1, std::memory_order_relaxed);
+		self->_commandBufferReplayMatchedDraws.fetch_add(result.associatedDrawCount, std::memory_order_relaxed);
+		self->_commandBufferReplayUnassociatedDraws.fetch_add(result.unassociatedDrawCount, std::memory_order_relaxed);
+	}
+
 	void FaceSDF::BindDraw(ID3D11DeviceContext* a_context) noexcept
 	{
-		if (!a_context || !_drawConstants)
+		if (!a_context || !_drawConstants || !IsEnabled() || !_resourcesReady.load(std::memory_order_acquire))
 			return;
+		auto profiles = _profiles.Load();
+		std::array<float, 24> replayConstants{};
+		winrt::com_ptr<ID3D11ShaderResourceView> replayTexture;
+		const float* drawData = nullptr;
+		ID3D11ShaderResourceView* textureView = nullptr;
+		bool commandBufferRoute = false;
+		if (const auto ordinal = engine::GetCurrentCommandBufferReplayDrawOrdinal()) {
+			commandBufferRoute = true;
+			if (!profiles || !t_replayProfileSchedule.valid || t_replayProfileSchedule.owner != this ||
+				profiles->catalogGeneration != t_replayProfileSchedule.catalogGeneration ||
+				*ordinal >= t_replayProfileSchedule.drawCount)
+				return;
+			const auto profileIndex = t_replayProfileSchedule.profileByDraw[*ordinal];
+			if (profileIndex == face_sdf::kNoProfile || profileIndex >= profiles->values.size())
+				return;
+			const auto& profile = profiles->values[profileIndex];
+			if (!face_sdf::IsActiveProfile(profile))
+				return;
+			FillDrawConstants(profile, replayConstants);
+			replayTexture = profile.srv;
+			drawData = replayConstants.data();
+			textureView = replayTexture.get();
+		} else if (t_selection.owner == this && t_selection.pass == engine::GetCurrentImmediatePrepassPass() &&
+				   t_selection.eligible && t_selection.texture) {
+			drawData = t_selection.constants.data();
+			textureView = t_selection.texture.get();
+		} else {
+			return;
+		}
 		_shaderBindingCallbackCalls.fetch_add(1, std::memory_order_relaxed);
-		const bool selected = t_selection.owner == this && t_selection.pass == engine::GetCurrentImmediatePrepassPass() &&
-		                      t_selection.eligible && IsEnabled() && _resourcesReady.load(std::memory_order_acquire);
+		const bool selected = drawData != nullptr && textureView != nullptr;
 		const bool targetReady = selected && HasRGBA8TransportTarget();
 		if (selected && !targetReady)
 			_rt6UnavailableDraws.fetch_add(1, std::memory_order_relaxed);
@@ -428,7 +660,7 @@ namespace cs::features
 		if (eligible) {
 			D3D11_MAPPED_SUBRESOURCE mapped{};
 			if (SUCCEEDED(a_context->Map(_drawConstants.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-				std::memcpy(mapped.pData, t_selection.constants.data(), sizeof(t_selection.constants));
+				std::memcpy(mapped.pData, drawData, sizeof(replayConstants));
 				a_context->Unmap(_drawConstants.get(), 0);
 				constants = _drawConstants.get();
 			} else {
@@ -440,12 +672,15 @@ namespace cs::features
 		const auto stage = engine::GetActiveShaderInjectionStage();
 		engine::BindInjectionConstantBuffers(a_context, render::kFaceSdfProfileConstantsSlot.first, 1, &constants);
 		if (stage == engine::ShaderStage::kPixel) {
-			auto* texture = eligible ? t_selection.texture.get() : nullptr;
+			auto* texture = eligible ? textureView : nullptr;
 			engine::BindInjectionShaderResources(a_context, render::kFaceSdfProfileTextureSlot.first, 1, &texture);
 			auto* sampler = render::GetLinearClampSampler();
 			engine::BindInjectionSamplers(a_context, render::kFaceSdfSamplerSlot.first, 1, &sampler);
 			if (eligible && constants == _drawConstants.get()) {
-				_payloadBindCalls.fetch_add(1, std::memory_order_relaxed);
+				if (commandBufferRoute)
+					_commandBufferPayloadBindCalls.fetch_add(1, std::memory_order_relaxed);
+				else
+					_payloadBindCalls.fetch_add(1, std::memory_order_relaxed);
 				if (const auto* graphics = engine::GetGraphicsState())
 					_payloadFrameStamp.store((static_cast<std::uint64_t>(graphics->frameCount) << 1) | 1u, std::memory_order_release);
 			}
@@ -598,7 +833,7 @@ namespace cs::features
 			.Field("active_profiles", IsEnabled() ? CountActiveProfiles() : 0)
 			.Field("resources_ready", _resourcesReady.load(std::memory_order_relaxed))
 			.Field("consumer_ready", _consumerReady.load(std::memory_order_relaxed))
-			.Field("profile_match_route", std::string_view("immediate_setup_geometry_only"))
+			.Field("profile_match_route", std::string_view("immediate_setup_geometry_and_command_buffer_single_draw_records"))
 			.Field("immediate_setup_calls", _immediateSetupCalls.load(std::memory_order_relaxed))
 			.Field("immediate_disabled_draws", _immediateDisabledDraws.load(std::memory_order_relaxed))
 			.Field("immediate_resources_not_ready_draws", _immediateResourcesNotReadyDraws.load(std::memory_order_relaxed))
@@ -610,6 +845,20 @@ namespace cs::features
 			.Field("immediate_ownership_unresolved_draws", _ownershipUnresolvedDraws.load(std::memory_order_relaxed))
 			.Field("immediate_race_mismatch_draws", _raceMismatchDraws.load(std::memory_order_relaxed))
 			.Field("immediate_no_active_profile_draws", _noActiveProfileDraws.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_records", _commandBufferBakeRecords.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_profile_matches", _commandBufferBakeMatched.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_rejected", _commandBufferBakeRejected.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_no_active_profile", _commandBufferBakeNoActiveProfile.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_shape_rejects", _commandBufferBakeShapeRejects.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_material_rejects", _commandBufferBakeMaterialRejects.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_owner_rejects", _commandBufferBakeOwnerRejects.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_race_rejects", _commandBufferBakeRaceRejects.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_ambiguous", _commandBufferBakeAmbiguous.load(std::memory_order_relaxed))
+			.Field("command_buffer_replay_records", _commandBufferReplayRecords.load(std::memory_order_relaxed))
+			.Field("command_buffer_replay_profile_matched_draws", _commandBufferReplayMatchedDraws.load(std::memory_order_relaxed))
+			.Field("command_buffer_replay_unassociated_draws", _commandBufferReplayUnassociatedDraws.load(std::memory_order_relaxed))
+			.Field("command_buffer_replay_invalid", _commandBufferReplayInvalid.load(std::memory_order_relaxed))
+			.Field("command_buffer_payload_bind_calls", _commandBufferPayloadBindCalls.load(std::memory_order_relaxed))
 			.Field("transport_contributor_active", _transportContributorActive.load(std::memory_order_relaxed))
 			.Field("shader_binding_callback_calls", _shaderBindingCallbackCalls.load(std::memory_order_relaxed))
 			.Field("rt6_unavailable_draws", _rt6UnavailableDraws.load(std::memory_order_relaxed))
@@ -617,9 +866,7 @@ namespace cs::features
 			.Field("publication_callbacks", _publicationCallbacks.load(std::memory_order_relaxed))
 			.Field("debug_publication_accepted", _debugPublicationAccepted.load(std::memory_order_relaxed))
 			.Field("debug_publication_rejected", _debugPublicationRejected.load(std::memory_order_relaxed))
-			.Field("command_buffer_profile_matched_draws", 0)
-			.Field("command_buffer_payload_bind_calls", 0)
-			.Field("command_buffer_policy", std::string_view("unassociated_replay_native_fallback"))
+			.Field("command_buffer_policy", std::string_view("record_order_profile_association; invalid_or_ambiguous_records_native_fallback"))
 			.Field("lighting_consumer_veto", std::string_view("view_identity_and_writer_coverage_unverified"));
 	}
 
@@ -651,7 +898,7 @@ namespace cs::features
 		const auto summary = GetFeatureSummary();
 		dmui::ui::TextWrapped("%s", summary.c_str());
 		dmui::ui::TextDisabled(
-			"Immediate: setup=%llu matched=%llu payload-bind calls=%llu; rejects shape=%llu material=%llu owner=%llu race=%llu; RT6 unavailable=%llu. CommandBuffer replay remains Native.",
+			"Immediate: setup=%llu matched=%llu payload-bind calls=%llu; rejects shape=%llu material=%llu owner=%llu race=%llu; RT6 unavailable=%llu.",
 			static_cast<unsigned long long>(_immediateSetupCalls.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_profileMatchedDraws.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_payloadBindCalls.load(std::memory_order_relaxed)),
@@ -667,6 +914,22 @@ namespace cs::features
 			static_cast<unsigned long long>(_publicationCallbacks.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_debugPublicationAccepted.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_debugPublicationRejected.load(std::memory_order_relaxed)));
+		dmui::ui::TextDisabled(
+			"CommandBuffer: baked=%llu matched=%llu record rejects=%llu no active profile=%llu rejects shape=%llu material=%llu owner=%llu race=%llu ambiguous=%llu; replay lists=%llu matched draws=%llu unassociated draws=%llu invalid lists=%llu payload binds=%llu. Counts are since startup.",
+			static_cast<unsigned long long>(_commandBufferBakeRecords.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeMatched.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeRejected.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeNoActiveProfile.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeShapeRejects.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeMaterialRejects.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeOwnerRejects.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeRaceRejects.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeAmbiguous.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferReplayRecords.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferReplayMatchedDraws.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferReplayUnassociatedDraws.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferReplayInvalid.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferPayloadBindCalls.load(std::memory_order_relaxed)));
 	}
 
 	std::span<const FeatureDebugView> FaceSDF::GetDebugViews() const noexcept
