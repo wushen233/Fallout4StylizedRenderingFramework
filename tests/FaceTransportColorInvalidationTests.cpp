@@ -1,4 +1,5 @@
 #include "Render/FaceTransportColorInvalidation.h"
+#include "Render/FaceTransportOutputStateWitness.h"
 
 #ifdef NDEBUG
 #	undef NDEBUG
@@ -120,6 +121,48 @@ int main()
 	const float originalBlendFactor[4]{ 0.25f, 0.5f, 0.75f, 1.0f };
 	context->OMSetBlendState(nullptr, originalBlendFactor, 0xFFFFFFFFu);
 
+	// Inspect real WARP bindings; a candidate does not imply the PS writes RT6.
+	assert(ReadOutputStateWitness(nullptr, oldPS.get(), marker.rtv.get()) == OutputStateWitness::kInvalidInput);
+	assert(ReadOutputStateWitness(context.get(), invalidatePS.get(), marker.rtv.get()) == OutputStateWitness::kPixelShaderMismatch);
+	assert(ReadOutputStateWitness(context.get(), oldPS.get(), other.rtv.get()) == OutputStateWitness::kTargetMismatch);
+	assert(ReadOutputStateWitness(context.get(), oldPS.get(), marker.rtv.get()) == OutputStateWitness::kCandidate);
+	context->OMSetBlendState(nullptr, originalBlendFactor, 0);
+	assert(ReadOutputStateWitness(context.get(), oldPS.get(), marker.rtv.get()) == OutputStateWitness::kSampleMask);
+
+	const auto makeBlend = [&](const D3D11_BLEND_DESC& a_desc) {
+		winrt::com_ptr<ID3D11BlendState> state;
+		assert(SUCCEEDED(device->CreateBlendState(&a_desc, state.put())));
+		return state;
+	};
+	const auto observe = [&](ID3D11BlendState* a_state, OutputStateWitness a_expected) {
+		context->OMSetBlendState(a_state, originalBlendFactor, 0xFFFFFFFFu);
+		assert(ReadOutputStateWitness(context.get(), oldPS.get(), marker.rtv.get()) == a_expected);
+	};
+	observe(blend.get(), OutputStateWitness::kCandidate);
+	auto maskedDesc = blendDesc;
+	maskedDesc.RenderTarget[6].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED;
+	const auto maskedBlend = makeBlend(maskedDesc);
+	observe(maskedBlend.get(), OutputStateWitness::kWriteMask);
+	auto sharedDesc = blendDesc;
+	sharedDesc.IndependentBlendEnable = FALSE;
+	sharedDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+	const auto sharedBlend = makeBlend(sharedDesc);
+	observe(sharedBlend.get(), OutputStateWitness::kCandidate);
+	sharedDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED;
+	const auto sharedMaskedBlend = makeBlend(sharedDesc);
+	observe(sharedMaskedBlend.get(), OutputStateWitness::kWriteMask);
+	auto preserveDesc = blendDesc;
+	preserveDesc.RenderTarget[6].BlendEnable = TRUE;
+	preserveDesc.RenderTarget[6].SrcBlend = D3D11_BLEND_ZERO;
+	preserveDesc.RenderTarget[6].DestBlend = D3D11_BLEND_ONE;
+	const auto preserveBlend = makeBlend(preserveDesc);
+	observe(preserveBlend.get(), OutputStateWitness::kBlendEnabled);
+	auto alphaDesc = blendDesc;
+	alphaDesc.AlphaToCoverageEnable = TRUE;
+	const auto alphaBlend = makeBlend(alphaDesc);
+	observe(alphaBlend.get(), OutputStateWitness::kAlphaToCoverage);
+	context->OMSetBlendState(nullptr, originalBlendFactor, 0xFFFFFFFFu);
+
 	D3D11_BUFFER_DESC cbDesc{};
 	cbDesc.ByteWidth = 16;
 	cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
@@ -166,7 +209,7 @@ int main()
 	stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 	winrt::com_ptr<ID3D11Texture2D> staging;
 	assert(SUCCEEDED(device->CreateTexture2D(&stagingDesc, nullptr, staging.put())));
-	const auto verify = [&](ID3D11Texture2D* a_texture, bool a_marker) {
+	const auto verify = [&](ID3D11Texture2D* a_texture, bool a_marker, unsigned char a_leftR = 255, unsigned char a_leftGB = 0) {
 		context->CopyResource(staging.get(), a_texture);
 		D3D11_MAPPED_SUBRESOURCE mapped{};
 		assert(SUCCEEDED(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped)));
@@ -174,9 +217,9 @@ int main()
 			const auto* row = static_cast<const unsigned char*>(mapped.pData) + mapped.RowPitch * y;
 			for (UINT x = 0; x < kWidth; ++x) {
 				const auto* p = row + x * 4;
-				const unsigned char expectedGB = x < 4 ? 0 : 255;
+				const unsigned char expectedGB = x < 4 ? a_leftGB : 255;
 				if (a_marker)
-					assert(p[0] == 255 && p[1] == expectedGB && p[2] == expectedGB && p[3] == 255);
+					assert(p[0] == (x < 4 ? a_leftR : 255) && p[1] == expectedGB && p[2] == expectedGB && p[3] == 255);
 				else
 					assert(p[0] == 0 && p[1] == 0 && p[2] == 255 && p[3] == 255);
 			}
@@ -185,4 +228,21 @@ int main()
 	};
 	verify(marker.texture.get(), true);
 	verify(other.texture.get(), false);
+
+	// Deliberately leave a stale marker behind using the rejected OM states.
+	// The very same zero-output shader clears G/B under the accepted state.
+	const auto verifyWriter = [&](ID3D11BlendState* a_state, OutputStateWitness a_expected, unsigned char a_leftR, unsigned char a_leftGB) {
+		context->ClearRenderTargetView(marker.rtv.get(), white);
+		context->OMSetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), dsv.get());
+		context->PSSetShader(invalidatePS.get(), nullptr, 0);
+		context->OMSetDepthStencilState(invalidationDepth.get(), 0);
+		context->OMSetBlendState(a_state, originalBlendFactor, 0xFFFFFFFFu);
+		assert(ReadOutputStateWitness(context.get(), invalidatePS.get(), marker.rtv.get()) == a_expected);
+		context->Draw(3, 0);
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		verify(marker.texture.get(), true, a_leftR, a_leftGB);
+	};
+	verifyWriter(blend.get(), OutputStateWitness::kCandidate, 255, 0);
+	verifyWriter(maskedBlend.get(), OutputStateWitness::kWriteMask, 0, 255);
+	verifyWriter(preserveBlend.get(), OutputStateWitness::kBlendEnabled, 255, 255);
 }

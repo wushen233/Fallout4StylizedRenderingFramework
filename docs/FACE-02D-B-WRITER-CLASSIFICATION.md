@@ -37,3 +37,23 @@ direct-device work are not proven covered. No positive coverage assertion
 follows from these observations.
 
 No new engine hooks, device-state queries, lighting activation or deployment.
+
+## R2 — isolated actual output-state witness
+
+The new helper checks an explicitly expected PS and slot-6 RTV against actual
+D3D11 bindings, restricts the target to one RGBA8 UNORM texture subresource
+with one sample, and inspects the effective OM blend descriptor (RT0 when
+independent blending is disabled). It requires the active sample bit, both
+G/B write bits, no alpha-to-coverage, no blending, and no D3D11.1 logic op.
+Null blend state is handled as the D3D11 default. These conditions deliberately
+reject some harmless states. Passing is not proof of the shader output or
+pixel coverage.
+
+The existing WARP fixture now checks the actual state and reads back pixels
+for non-blended G/B writes, an R-only write mask and a destination-preserving
+blend. The latter two intentionally preserve stale validity. The fixture is
+synthetic; it does not assert engine draw ordering or complete coverage.
+
+The helper is not called on the production draw path. Integration must use
+final state after feature callbacks, establish observation scope and measure
+cost. The existing View and Writer proof gates stay false.
