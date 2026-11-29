@@ -16,7 +16,7 @@
 #endif
 #if defined(DIRECTIONAL) && defined(FACE_SDF) && !defined(SHADOW_ONLY)
 #	include "FO4/FaceSDF/LightConsumer.hlsli"
-#	define FO4_FACE_SDF_DIRECT_FACTOR(POSITION, LIGHT) FaceSdfDirectDiffuseFactor(POSITION, LIGHT, mul((float3x3)WorldToView, SharedData::DirLightDirection.xyz))
+#	define FO4_FACE_SDF_DIRECT_FACTOR(POSITION, LIGHT) FaceSdfDirectDiffuseFactor(POSITION, LIGHT, mul((float3x3)WorldToView, SharedData::DirLightDirection.xyz), WorldToView, ViewToClip, WorldToClip)
 #else
 #	define FO4_FACE_SDF_DIRECT_FACTOR(POSITION, LIGHT) 1.0
 #endif

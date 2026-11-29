@@ -871,13 +871,19 @@ namespace cs::features
 		// Null is also a neutral fallback when initialization did not create the off CB.
 		auto* constants = eligible ? selectedConstants.get() : _drawConstantsOff.get();
 		engine::BindInjectionConstantBuffers(a_context, render::kFaceSdfProfileConstantsSlot.first, 1, &constants);
-		if (stage != engine::ShaderStage::kPixel)
+		if (stage != engine::ShaderStage::kPixel) {
+			auto* matrixWitness = eligible ? engine::GetParallaxFaceTransportMatrixWitness(a_context, true, false) : nullptr;
+			engine::BindInjectionShaderResources(a_context, render::kFaceSdfViewSnapshotSlot.first, 1, &matrixWitness);
 			return;
+		}
 		auto* texture = eligible ? selectedTexture.get() : nullptr;
 		engine::BindInjectionShaderResources(a_context, render::kFaceSdfProfileTextureSlot.first, 1, &texture);
+		if (eligible)
+			engine::ObserveParallaxFaceTransportMatchedDraw(a_context);
+		auto* matrixWitness = eligible ? engine::GetParallaxFaceTransportMatrixWitness(a_context, false, false) : nullptr;
+		engine::BindInjectionShaderResources(a_context, render::kFaceSdfViewSnapshotSlot.first, 1, &matrixWitness);
 		if (!eligible)
 			return;
-		engine::ObserveParallaxFaceTransportMatchedDraw(a_context);
 		_shaderBindingCallbackCalls.fetch_add(1, std::memory_order_relaxed);
 		auto* sampler = render::GetLinearClampSampler();
 		engine::BindInjectionSamplers(a_context, render::kFaceSdfSamplerSlot.first, 1, &sampler);
@@ -1035,7 +1041,9 @@ namespace cs::features
 		_shaderBindingCallbackCalls.fetch_add(1, std::memory_order_relaxed);
 		const bool directional = engine::ActiveShaderInjectionVariantHasDefine(engine::ShaderInjectionTarget::kBsdfLight, "DIRECTIONAL") &&
 		                         !engine::ActiveShaderInjectionVariantHasDefine(engine::ShaderInjectionTarget::kBsdfLight, "SHADOW_ONLY");
-		const bool valid = directional && IsEnabled() && _resourcesReady.load(std::memory_order_acquire) &&
+		auto* matrixWitness = directional && IsEnabled() ? engine::GetParallaxFaceTransportMatrixWitness(a_context, false, true) : nullptr;
+		engine::BindInjectionShaderResources(a_context, render::kFaceSdfViewSnapshotSlot.first, 1, &matrixWitness);
+		const bool valid = matrixWitness && directional && IsEnabled() && _resourcesReady.load(std::memory_order_acquire) &&
 		                   engine::ValidateParallaxFaceTransportConsumerView(a_context, nullptr, nullptr);
 		auto* buffer = valid ? _consumerConstants.get() : _consumerConstantsOff.get();
 		if (!buffer)

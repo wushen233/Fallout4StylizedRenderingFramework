@@ -1,6 +1,10 @@
 #ifndef FO4_FACE_SDF_PREPASS
 #define FO4_FACE_SDF_PREPASS
 
+#if defined(FACE_SDF) && FACE && SKINNED && !BLEND && !TESSELLATE_DISP_HEIGHT && !defined(FO4_TERRAIN_BLENDING)
+#	include "FO4/FaceSDF/ViewWitness.hlsli"
+#endif
+
 #if defined(BSDFPREPASS_VS_SOURCE) && defined(FACE_SDF) && FACE && SKINNED && !BLEND && !TESSELLATE_DISP_HEIGHT && !defined(FO4_TERRAIN_BLENDING)
 cbuffer FaceSdfProfile : register(b8)
 {

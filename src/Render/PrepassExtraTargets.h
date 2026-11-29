@@ -79,6 +79,9 @@ namespace cs::engine
 	void CaptureParallaxFaceTransportProducerView(ID3D11DeviceContext* a_context) noexcept;
 	// Callback-time resource/raster evidence for a matched Face SDF PS draw.
 	void ObserveParallaxFaceTransportMatchedDraw(ID3D11DeviceContext* a_context) noexcept;
+	// Borrow the current pass's frozen native VS matrices. Never returns an
+	// earlier publication's snapshot.
+	[[nodiscard]] ID3D11ShaderResourceView* GetParallaxFaceTransportMatrixWitness(ID3D11DeviceContext* a_context, bool a_vertex, bool a_lighting) noexcept;
 	// An unsupported writer vetoes its current pass without disabling the writer.
 	void NotifyParallaxFaceTransportUnsupportedWriter() noexcept;
 	[[nodiscard]] bool ValidateParallaxFaceTransportConsumerView(

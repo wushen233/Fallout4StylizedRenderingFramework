@@ -1713,7 +1713,8 @@ struct PS_OUTPUT
 		const float3 sunDirectionView = mul((float3x3)WorldToView, SharedData::DirLightDirection.xyz);
 		const float viewDeterminant = dot(cross(WorldToView[0].xyz, WorldToView[1].xyz), WorldToView[2].xyz);
 		float sdfFactor = 1.0;
-		const bool sdfValid = EvaluateFaceSdf(
+		const bool viewMatches = FaceSdfViewMatches(WorldToView, ViewToClip, WorldToClip);
+		const bool sdfValid = viewMatches && EvaluateFaceSdf(
 			float2(input.curr_pos_u.w, input.prev_pos_v.w),
 			input.faceSdfForwardView,
 			input.faceSdfRightView,
@@ -2975,6 +2976,13 @@ VertexOutput main(VertexInput input)
 	output.faceSdfForwardView = ProjectRows(WorldToView_row0.xyz, WorldToView_row1.xyz, WorldToView_row2.xyz, faceForwardWorld);
 	output.faceSdfRightView = ProjectRows(WorldToView_row0.xyz, WorldToView_row1.xyz, WorldToView_row2.xyz, faceRightWorld);
 	output.faceSdfUpView = ProjectRows(WorldToView_row0.xyz, WorldToView_row1.xyz, WorldToView_row2.xyz, faceUpWorld);
+	const float4x4 faceView = float4x4(WorldToView_row0, WorldToView_row1, WorldToView_row2, WorldToView_row3);
+	const float4x4 faceClip = float4x4(WorldToClip_row0, WorldToClip_row1, WorldToClip_row2, WorldToClip_row3);
+	if (!FaceSdfViewMatches(faceView, ViewToClip, faceClip)) {
+		output.faceSdfForwardView = 0.0;
+		output.faceSdfRightView = 0.0;
+		output.faceSdfUpView = 0.0;
+	}
 #			endif
 #		else
 	float3 viewRow0 = ConcatenateRow(WorldToView_row0, column0, column1, column2);

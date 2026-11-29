@@ -2,6 +2,7 @@
 #define FO4_FACE_SDF_LIGHT_CONSUMER
 
 #include "FO4/FO4ShaderData.hlsli"
+#include "FO4/FaceSDF/ViewWitness.hlsli"
 
 cbuffer FaceSdfConsumer : register(b8)
 {
@@ -9,7 +10,7 @@ cbuffer FaceSdfConsumer : register(b8)
 	uint3 FaceSdfConsumerReserved;
 };
 
-float FaceSdfDirectDiffuseFactor(float2 pixelPosition, float3 lightDirectionView, float3 sunDirectionView)
+float FaceSdfDirectDiffuseFactor(float2 pixelPosition, float3 lightDirectionView, float3 sunDirectionView, float4x4 worldToView, float4x4 viewToClip, float4x4 worldToClip)
 {
 	if (FaceSdfConsumerValid == 0 || any(!isfinite(float4(lightDirectionView, 1.0))))
 		return 1.0;
@@ -33,6 +34,9 @@ float FaceSdfDirectDiffuseFactor(float2 pixelPosition, float3 lightDirectionView
 	const float4 payload = ExtendedMaterials::ParallaxShadowTexture.Load(int3(texel, 0));
 	// Exact UNORM marker only; this is not a substitute for writer coverage.
 	if (!all(isfinite(payload)) || payload.b != 1.0)
+		return 1.0;
+	// No CPU pointer comparison can establish the actual b12 contents.
+	if (!FaceSdfViewMatches(worldToView, viewToClip, worldToClip))
 		return 1.0;
 	return saturate(payload.g);
 }

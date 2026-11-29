@@ -137,6 +137,22 @@ int main()
 	assert(pixelSnapshot.Freeze(context.get(), false, 3));
 	assert(!pixelSnapshot.Freeze(context.get(), false, 3));
 	assert(!pixelSnapshot.Get(4));
+	assert(!pixelSnapshot.View(4));
+	assert(vertexSnapshot.View(3) && pixelSnapshot.View(3));
+	D3D11_SHADER_RESOURCE_VIEW_DESC rawView{};
+	vertexSnapshot.View(3)->GetDesc(&rawView);
+	assert(rawView.Format == DXGI_FORMAT_R32_TYPELESS);
+	assert(rawView.ViewDimension == D3D11_SRV_DIMENSION_BUFFEREX);
+	assert(rawView.BufferEx.Flags == D3D11_BUFFEREX_SRV_FLAG_RAW);
+	assert(rawView.BufferEx.NumElements == 64);
+	auto* witnessView = vertexSnapshot.View(3);
+	context->VSSetShaderResources(68, 1, &witnessView);
+	context->PSSetShaderResources(68, 1, &witnessView);
+	winrt::com_ptr<ID3D11ShaderResourceView> vsWitness;
+	winrt::com_ptr<ID3D11ShaderResourceView> psWitness;
+	context->VSGetShaderResources(68, 1, vsWitness.put());
+	context->PSGetShaderResources(68, 1, psWitness.put());
+	assert(vsWitness.get() == witnessView && psWitness.get() == witnessView);
 	auto changed = original;
 	changed[0] = -2;
 	changed[63] = -64;
@@ -164,6 +180,7 @@ int main()
 	checkSnapshot(cb.get(), changed);
 	pixelSnapshot.Reset();
 	assert(!pixelSnapshot.Get(3));
+	assert(!pixelSnapshot.View(3));
 	assert(pixelSnapshot.Freeze(context.get(), false, 4));
 	checkSnapshot(pixelSnapshot.Get(4), changed);
 

@@ -165,12 +165,23 @@ namespace cs::engine::face_transport
 				return false;
 			if (!_storage || _device.get() != device.get() || _size != desc.ByteWidth) {
 				_storage = nullptr;
+				_srv = nullptr;
 				D3D11_BUFFER_DESC snapshotDesc{};
 				snapshotDesc.ByteWidth = desc.ByteWidth;
 				snapshotDesc.Usage = D3D11_USAGE_DEFAULT;
-				snapshotDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+				snapshotDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+				snapshotDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
 				if (FAILED(device->CreateBuffer(&snapshotDesc, nullptr, _storage.put())))
 					return false;
+				D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+				view.Format = DXGI_FORMAT_R32_TYPELESS;
+				view.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+				view.BufferEx.NumElements = desc.ByteWidth / 4;
+				view.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
+				if (FAILED(device->CreateShaderResourceView(_storage.get(), &view, _srv.put()))) {
+					_storage = nullptr;
+					return false;
+				}
 				_device = std::move(device);
 				_size = desc.ByteWidth;
 			}
@@ -184,8 +195,14 @@ namespace cs::engine::face_transport
 			return a_epoch != 0 && _epoch == a_epoch ? _storage.get() : nullptr;
 		}
 
+		[[nodiscard]] ID3D11ShaderResourceView* View(std::uint64_t a_epoch) const noexcept
+		{
+			return Get(a_epoch) ? _srv.get() : nullptr;
+		}
+
 	private:
 		winrt::com_ptr<ID3D11Buffer> _storage;
+		winrt::com_ptr<ID3D11ShaderResourceView> _srv;
 		winrt::com_ptr<ID3D11Device> _device;
 		UINT _size = 0;
 		std::uint64_t _epoch = 0;

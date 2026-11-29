@@ -609,7 +609,7 @@ namespace cs::engine
 				entry.producerWitnessSeen = true;
 				// First matched draw only. These ordered copies are inputs for
 				// the later GPU matrix comparison, not proof of equality.
-				const bool vertexFrozen = entry.producerVertexMatrices.Freeze(a_context, true, entry.passLifetime.epoch);
+				const bool vertexFrozen = entry.producerVertexMatrices.Get(entry.passLifetime.epoch) != nullptr;
 				const bool pixelFrozen = entry.producerPixelMatrices.Freeze(a_context, false, entry.passLifetime.epoch);
 				if (!vertexFrozen || !pixelFrozen) {
 					entry.producerVertexMatrices.Reset();
@@ -619,6 +619,32 @@ namespace cs::engine
 				entry.producerWitnessAmbiguous = true;
 			}
 		}
+	}
+
+	ID3D11ShaderResourceView* GetParallaxFaceTransportMatrixWitness(ID3D11DeviceContext* a_context, bool a_vertex, bool a_lighting) noexcept
+	{
+		if (!g_lightingLifecycleHooked || !a_context || a_context != GetImmediateContext())
+			return nullptr;
+		for (auto& entry : g_entries) {
+			if (!entry.sharedParallax || !entry.ready || !entry.texture || entry.producerWitnessAmbiguous)
+				continue;
+			const auto epoch = entry.passLifetime.epoch;
+			if (a_lighting) {
+				if (!entry.passLifetime.Matches(entry.frameSerial, epoch, entry.resourceGeneration, entry.publicationId) || !entry.producerWitnessSeen || !entry.producerPixelMatrices.Get(epoch))
+					return nullptr;
+			} else {
+				if (!entry.writing || entry.passLifetime.phase != face_transport::PassPhase::kWriting)
+					return nullptr;
+				if (a_vertex && !entry.producerVertexMatrices.Get(epoch) && !entry.producerWitnessSeen) {
+					if (!entry.producerVertexMatrices.Freeze(a_context, true, epoch))
+						return nullptr;
+				}
+				if (!a_vertex && (!entry.producerWitnessSeen || !entry.producerPixelMatrices.Get(epoch)))
+					return nullptr;
+			}
+			return entry.producerVertexMatrices.View(epoch);
+		}
+		return nullptr;
 	}
 
 	void NotifyParallaxFaceTransportUnsupportedWriter() noexcept

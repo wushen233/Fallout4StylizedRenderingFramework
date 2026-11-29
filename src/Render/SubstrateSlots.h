@@ -97,6 +97,7 @@ namespace cs::render
 		{ "EnvTexture", "EnvReflectionsTexture", "SharpReflectionsTexture" } };
 	inline constexpr SlotBlock kParallaxShadowSlot{ SlotKind::kTexture, kSlotPixel, true, 66, { "ParallaxShadowTexture" } };
 	inline constexpr SlotBlock kFaceSdfProfileTextureSlot{ SlotKind::kTexture, kSlotPixel, true, 67, { "FaceSdfTexture" } };
+	inline constexpr SlotBlock kFaceSdfViewSnapshotSlot{ SlotKind::kTexture, kSlotVertex | kSlotPixel, true, 68, { "FaceSdfViewSnapshot" } };
 	inline constexpr SlotBlock kFaceSdfProfileConstantsSlot{ SlotKind::kConstantBuffer, kSlotVertex | kSlotPixel, true, 8, { "FaceSdfProfile" } };
 	inline constexpr SlotBlock kFaceSdfConsumerConstantsSlot{ SlotKind::kConstantBuffer, kSlotPixel, true, 8, { "FaceSdfConsumer" } };
 	inline constexpr SlotBlock kLlfStrictSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 3, { "StrictLightData" } };
@@ -151,7 +152,7 @@ namespace cs::render
 		&kSubstrateBuffers, &kCanonicalDepthSlot, &kFullscreenDebugTextureSlot, &kForwardDrawSlot,
 		&kLinearClampSamplerSlot, &kFaceSdfSamplerSlot, &kSkyDepthSlot, &kCloudShadowsSlot, &kCloudLayerCubeSlot,
 		&kCloudOverlayConstantsSlot, &kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
-		&kParallaxShadowSlot, &kFaceSdfProfileTextureSlot, &kFaceSdfProfileConstantsSlot, &kFaceSdfConsumerConstantsSlot,
+		&kParallaxShadowSlot, &kFaceSdfProfileTextureSlot, &kFaceSdfViewSnapshotSlot, &kFaceSdfProfileConstantsSlot, &kFaceSdfConsumerConstantsSlot,
 		&kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
 		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsMaskSlot,
 		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrLiveLODSlot,
