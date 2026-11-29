@@ -2,6 +2,7 @@
 
 #include "DebugView.h"
 #include "FaceSdfCommandBuffer.h"
+#include "FaceSdfGeometryDiagnostics.h"
 #include "FaceSdfLifecycle.h"
 #include "FaceSdfProfileCatalog.h"
 #include "Feature.h"
@@ -56,7 +57,6 @@ namespace cs::features
 		static void PrepareImmediateDraw(RE::BSRenderPass*, void*, bool) noexcept;
 		static void ObserveCommandBufferBake(RE::BSRenderPass*, std::byte*, void*, bool) noexcept;
 		static void ObserveCommandBufferReplay(char**, void*, bool) noexcept;
-		static face_sdf::FaceSdfMatchResult IsCandidatePass(RE::BSRenderPass*, const Profile&, RE::Actor*&) noexcept;
 		bool HasActiveProfile() const noexcept;
 		std::size_t CountActiveProfiles() const noexcept;
 		std::size_t CountResolvedProfiles() const noexcept;
@@ -73,7 +73,26 @@ namespace cs::features
 		face_sdf::CommandBufferAssociationRegistry _commandBufferAssociations;
 		std::atomic<std::uint64_t> _catalogGeneration{ 0 };
 		std::atomic<std::uint64_t> _immediateSetupCalls{ 0 };
+		std::atomic<std::uint64_t> _immediateNullPass{ 0 };
+		std::atomic<std::uint64_t> _immediateNullGeometry{ 0 };
+		std::atomic<std::uint64_t> _immediateEmptyGeometryName{ 0 };
+		std::atomic<std::uint64_t> _immediateFaceDescriptorCandidates{ 0 };
+		std::atomic<std::uint64_t> _immediateFaceMaterialCandidates{ 0 };
+		std::atomic<std::uint64_t> _immediateNoFaceCandidateDraws{ 0 };
+		std::atomic<std::uint64_t> _immediateIncompleteFaceCandidates{ 0 };
+		std::atomic<std::uint64_t> _immediateGeometrySamples{ 0 };
+		face_sdf::BoundedDiagnosticSampleSet<16> _immediateGeometrySampleKeys;
 		std::atomic<std::uint64_t> _commandBufferBakeRecords{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeObserverCalls{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeNullPass{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeNullGeometry{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeEmptyGeometryName{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeFaceDescriptorCandidates{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeFaceMaterialCandidates{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeNoFaceCandidates{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeIncompleteFaceCandidates{ 0 };
+		std::atomic<std::uint64_t> _commandBufferBakeGeometrySamples{ 0 };
+		face_sdf::BoundedDiagnosticSampleSet<16> _commandBufferBakeGeometrySampleKeys;
 		std::atomic<std::uint64_t> _commandBufferBakeMatched{ 0 };
 		std::atomic<std::uint64_t> _commandBufferBakeRejected{ 0 };
 		std::atomic<std::uint64_t> _commandBufferBakeNoActiveProfile{ 0 };

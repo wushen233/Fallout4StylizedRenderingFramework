@@ -33,6 +33,7 @@
 #include "RE/B/BSLightingShaderMaterialBase.h"
 #include "RE/B/BSLightingShaderProperty.h"
 #include "RE/B/BSRenderPass.h"
+#include "RE/B/BSTriShape.h"
 #include "RE/T/TESDataHandler.h"
 #include "RE/T/TESObjectREFR.h"
 #include "RE/T/TESRace.h"
@@ -115,6 +116,26 @@ namespace cs::features
 		};
 		thread_local ReplayProfileSchedule t_replayProfileSchedule;
 
+		struct FacePassFacts
+		{
+			RE::BSRenderPass* pass = nullptr;
+			RE::BSGeometry* geometry = nullptr;
+			RE::Actor* actor = nullptr;
+			std::string_view geometryName;
+			std::uint32_t descriptor = 0;
+			std::uint32_t materialFeature = std::numeric_limits<std::uint32_t>::max();
+			std::uint32_t actorFormId = 0;
+			std::uint32_t raceFormId = 0;
+			std::uint64_t vertexDescriptor = 0;
+			std::uint8_t geometryType = 0;
+			std::uint32_t vertexCount = 0;
+			std::uint32_t triangleCount = 0;
+			bool faceDescriptor = false;
+			bool faceMaterial = false;
+			bool faceCandidate = false;
+			bool descriptorCompatible = false;
+		};
+
 		[[nodiscard]] std::uint64_t HashProfileId(std::string_view a_id) noexcept
 		{
 			std::uint64_t hash = 14695981039346656037ull;
@@ -141,26 +162,141 @@ namespace cs::features
 			a_constants[21] = a_profile.angleBias;
 		}
 
-		template <class Profile>
-		face_sdf::FaceSdfMatchResult MatchesExplicitProfile(RE::BSRenderPass* a_pass, const Profile& a_profile, RE::Actor*& a_actor) noexcept
+		[[nodiscard]] FacePassFacts InspectFacePass(RE::BSRenderPass* a_pass) noexcept
 		{
-			a_actor = nullptr;
-			if (!a_pass || !a_pass->geometry)
-				return face_sdf::FaceSdfMatchResult::kShapeMismatch;
-			const auto* shapeName = a_pass->geometry->name.c_str();
-			if (!shapeName || std::string_view(shapeName) != a_profile.shape)
-				return face_sdf::FaceSdfMatchResult::kShapeMismatch;
+			FacePassFacts facts{ .pass = a_pass };
+			if (!a_pass)
+				return facts;
+			facts.descriptor = a_pass->passEnum;
+			facts.faceDescriptor = (facts.descriptor & cs::engine::prepass_technique::kFace) != 0;
+			facts.geometry = a_pass->geometry;
 			auto* property = netimmerse_cast<RE::BSLightingShaderProperty*>(a_pass->GetShaderProperty());
 			auto* material = property ? static_cast<RE::BSLightingShaderMaterialBase*>(property->material) : nullptr;
-			if (!material || !face_sdf::IsFacePassDescriptorCompatible(
-								 a_pass->passEnum, material->GetFeature() == RE::BSShaderMaterial::Feature::kFace))
+			if (material) {
+				const auto feature = material->GetFeature();
+				facts.materialFeature = static_cast<std::uint32_t>(feature);
+				facts.faceMaterial = feature == RE::BSShaderMaterial::Feature::kFace;
+			}
+			facts.faceCandidate = face_sdf::IsFaceDiagnosticCandidate(facts.faceDescriptor, facts.faceMaterial);
+			if (facts.faceCandidate && facts.geometry) {
+				if (const auto* name = facts.geometry->name.c_str())
+					facts.geometryName = name;
+				facts.vertexDescriptor = facts.geometry->vertexDesc.desc;
+				facts.geometryType = facts.geometry->type;
+				if (auto* triShape = facts.geometry->IsTriShape()) {
+					facts.vertexCount = triShape->numVertices;
+					facts.triangleCount = triShape->numTriangles;
+				}
+			}
+			facts.descriptorCompatible = facts.faceCandidate && face_sdf::IsFacePassDescriptorCompatible(facts.descriptor, facts.faceMaterial);
+			return facts;
+		}
+
+		void ResolveFaceOwner(FacePassFacts& a_facts) noexcept
+		{
+			if (a_facts.actor || !a_facts.geometry)
+				return;
+			auto* reference = RE::TESObjectREFR::FindReferenceFor3D(a_facts.geometry);
+			a_facts.actor = reference ? reference->As<RE::Actor>() : nullptr;
+			if (a_facts.actor) {
+				a_facts.actorFormId = a_facts.actor->GetFormID();
+				if (a_facts.actor->race)
+					a_facts.raceFormId = a_facts.actor->race->GetFormID();
+			}
+		}
+
+		template <class Profile>
+		face_sdf::FaceSdfMatchResult MatchesExplicitProfile(FacePassFacts& a_facts, const Profile& a_profile) noexcept
+		{
+			switch (face_sdf::ClassifyFaceProfileGeometry(
+				a_facts.faceCandidate, a_facts.descriptorCompatible, a_facts.pass != nullptr,
+				a_facts.geometry != nullptr, a_facts.geometryName, a_profile.shape)) {
+			case face_sdf::FaceProfileGeometryResult::kNotFaceCandidate:
+				return face_sdf::FaceSdfMatchResult::kNotFaceCandidate;
+			case face_sdf::FaceProfileGeometryResult::kDescriptorIncompatible:
 				return face_sdf::FaceSdfMatchResult::kMaterialMismatch;
-			auto* reference = RE::TESObjectREFR::FindReferenceFor3D(a_pass->geometry);
-			a_actor = reference ? reference->As<RE::Actor>() : nullptr;
-			if (!a_actor || !a_actor->race)
-				return face_sdf::FaceSdfMatchResult::kOwnershipUnresolved;
-			return a_actor->race->GetFormID() == a_profile.raceFormId ? face_sdf::FaceSdfMatchResult::kMatch :
-			                                                            face_sdf::FaceSdfMatchResult::kRaceMismatch;
+			case face_sdf::FaceProfileGeometryResult::kRenderPassMissing:
+				return face_sdf::FaceSdfMatchResult::kRenderPassMissing;
+			case face_sdf::FaceProfileGeometryResult::kGeometryMissing:
+				return face_sdf::FaceSdfMatchResult::kGeometryMissing;
+			case face_sdf::FaceProfileGeometryResult::kNameMissing:
+				return face_sdf::FaceSdfMatchResult::kShapeNameMissing;
+			case face_sdf::FaceProfileGeometryResult::kNameMismatch:
+				return face_sdf::FaceSdfMatchResult::kShapeMismatch;
+			case face_sdf::FaceProfileGeometryResult::kMatch:
+				ResolveFaceOwner(a_facts);
+				if (!a_facts.actor || a_facts.raceFormId == 0)
+					return face_sdf::FaceSdfMatchResult::kOwnershipUnresolved;
+				return a_facts.raceFormId == a_profile.raceFormId ? face_sdf::FaceSdfMatchResult::kMatch :
+				                                                    face_sdf::FaceSdfMatchResult::kRaceMismatch;
+			}
+			return face_sdf::FaceSdfMatchResult::kMaterialMismatch;
+		}
+
+		[[nodiscard]] std::uint64_t HashGeometryCandidate(
+			const FacePassFacts& a_facts,
+			std::string_view a_profileId,
+			bool a_commandBufferRoute) noexcept
+		{
+			std::uint64_t hash = 14695981039346656037ull;
+			const auto mix = [&hash](std::uint64_t a_value) {
+				for (unsigned shift = 0; shift < 64; shift += 8) {
+					hash ^= static_cast<std::uint8_t>(a_value >> shift);
+					hash *= 1099511628211ull;
+				}
+			};
+			const auto mixString = [&mix](std::string_view a_value) {
+				for (const auto character : a_value)
+					mix(static_cast<std::uint8_t>(character));
+			};
+			mixString(a_facts.geometryName);
+			mixString(a_profileId);
+			mix(reinterpret_cast<std::uintptr_t>(a_facts.geometry));
+			mix(a_facts.descriptor);
+			mix(a_facts.materialFeature);
+			mix(a_facts.vertexDescriptor);
+			mix(a_facts.geometryType);
+			mix(a_facts.vertexCount);
+			mix(a_facts.triangleCount);
+			mix(a_commandBufferRoute ? 1 : 0);
+			return hash == 0 ? 1 : hash;
+		}
+
+		template <class Profile, std::size_t N>
+		void LogGeometryCandidate(
+			const FacePassFacts& a_facts,
+			const Profile& a_profile,
+			bool a_commandBufferRoute,
+			face_sdf::BoundedDiagnosticSampleSet<N>& a_samples,
+			std::atomic<std::uint64_t>& a_sampleCount) noexcept
+		{
+			if (!face_sdf::IsFaceDiagnosticCandidate(a_facts.faceDescriptor, a_facts.faceMaterial))
+				return;
+			if (a_samples.Claim(HashGeometryCandidate(a_facts, a_profile.id, a_commandBufferRoute)) != face_sdf::DiagnosticSampleClaim::kNew)
+				return;
+			a_sampleCount.fetch_add(1, std::memory_order_relaxed);
+			auto facts = a_facts;
+			ResolveFaceOwner(facts);
+			L->info(
+				"Face SDF geometry candidate: route={} geometry_name='{}' geometry_ptr={:p} descriptor=0x{:08X} descriptor_compatible={} face_descriptor={} material_feature={} face_material={} vertex_desc=0x{:016X} geometry_type={} vertices={} triangles={} owner_resolved={} actor_form=0x{:08X} race_form=0x{:08X} profile_id={} profile_shape='{}' selector_match={}",
+				a_commandBufferRoute ? "CommandBufferBake" : "ImmediateSetup",
+				facts.geometryName,
+				static_cast<void*>(facts.geometry),
+				facts.descriptor,
+				facts.descriptorCompatible,
+				facts.faceDescriptor,
+				facts.materialFeature,
+				facts.faceMaterial,
+				facts.vertexDescriptor,
+				facts.geometryType,
+				facts.vertexCount,
+				facts.triangleCount,
+				facts.actor != nullptr && facts.raceFormId != 0,
+				facts.actorFormId,
+				facts.raceFormId,
+				a_profile.id,
+				a_profile.shape,
+				facts.geometryName == a_profile.shape);
 		}
 
 	}
@@ -394,11 +530,6 @@ namespace cs::features
 		}
 	}
 
-	face_sdf::FaceSdfMatchResult FaceSDF::IsCandidatePass(RE::BSRenderPass* a_pass, const Profile& a_profile, RE::Actor*& a_actor) noexcept
-	{
-		return MatchesExplicitProfile(a_pass, a_profile, a_actor);
-	}
-
 	void FaceSDF::PrepareImmediateDraw(RE::BSRenderPass* a_pass, void* a_context, bool a_begin) noexcept
 	{
 		auto* self = static_cast<FaceSDF*>(a_context);
@@ -434,17 +565,47 @@ namespace cs::features
 		const auto profiles = self->_profiles.Load();
 		if (!profiles)
 			return;
+		const auto facts = InspectFacePass(a_pass);
+		if (!facts.pass)
+			self->_immediateNullPass.fetch_add(1, std::memory_order_relaxed);
+		if (facts.pass && !facts.geometry)
+			self->_immediateNullGeometry.fetch_add(1, std::memory_order_relaxed);
+		if (facts.geometry && facts.geometryName.empty())
+			self->_immediateEmptyGeometryName.fetch_add(1, std::memory_order_relaxed);
+		if (facts.faceDescriptor)
+			self->_immediateFaceDescriptorCandidates.fetch_add(1, std::memory_order_relaxed);
+		if (facts.faceMaterial)
+			self->_immediateFaceMaterialCandidates.fetch_add(1, std::memory_order_relaxed);
+		for (const auto& profile : profiles->values) {
+			if (face_sdf::IsActiveProfile(profile))
+				LogGeometryCandidate(facts, profile, false, self->_immediateGeometrySampleKeys, self->_immediateGeometrySamples);
+		}
 		bool shapeMatched = false;
 		bool materialMatched = false;
 		bool ownershipResolved = false;
 		bool raceMatched = false;
+		bool faceCandidateSeen = false;
+		bool incompleteFaceCandidate = false;
+		bool incompatibleFaceCandidate = false;
 		for (const auto& profile : profiles->values) {
 			if (!face_sdf::IsActiveProfile(profile))
 				continue;
-			RE::Actor* actor = nullptr;
-			const auto result = IsCandidatePass(a_pass, profile, actor);
+			const auto result = MatchesExplicitProfile(facts, profile);
+			if (result == face_sdf::FaceSdfMatchResult::kNotFaceCandidate)
+				continue;
+			faceCandidateSeen = true;
+			if (result == face_sdf::FaceSdfMatchResult::kRenderPassMissing ||
+				result == face_sdf::FaceSdfMatchResult::kGeometryMissing ||
+				result == face_sdf::FaceSdfMatchResult::kShapeNameMissing) {
+				incompleteFaceCandidate = true;
+				continue;
+			}
 			if (result == face_sdf::FaceSdfMatchResult::kShapeMismatch)
 				continue;
+			if (result == face_sdf::FaceSdfMatchResult::kMaterialMismatch && !facts.descriptorCompatible) {
+				incompatibleFaceCandidate = true;
+				continue;
+			}
 			shapeMatched = true;
 			if (result == face_sdf::FaceSdfMatchResult::kMaterialMismatch)
 				continue;
@@ -466,6 +627,12 @@ namespace cs::features
 		self->_fallbackDraws.fetch_add(1, std::memory_order_relaxed);
 		if (std::ranges::none_of(profiles->values, face_sdf::IsActiveProfile<Profile>)) {
 			self->_noActiveProfileDraws.fetch_add(1, std::memory_order_relaxed);
+		} else if (!faceCandidateSeen) {
+			self->_immediateNoFaceCandidateDraws.fetch_add(1, std::memory_order_relaxed);
+		} else if (incompleteFaceCandidate) {
+			self->_immediateIncompleteFaceCandidates.fetch_add(1, std::memory_order_relaxed);
+		} else if (!shapeMatched && incompatibleFaceCandidate) {
+			self->_materialMismatchDraws.fetch_add(1, std::memory_order_relaxed);
 		} else if (!shapeMatched) {
 			self->_shapeMismatchDraws.fetch_add(1, std::memory_order_relaxed);
 		} else if (!materialMatched) {
@@ -485,6 +652,9 @@ namespace cs::features
 		if (!self)
 			return;
 		if (a_begin) {
+			self->_commandBufferBakeObserverCalls.fetch_add(1, std::memory_order_relaxed);
+			if (!a_pass)
+				self->_commandBufferBakeNullPass.fetch_add(1, std::memory_order_relaxed);
 			if (t_bakeSelectionOverflow != 0 || t_bakeSelectionDepth == t_bakeSelections.size()) {
 				++t_bakeSelectionOverflow;
 				self->_commandBufferBakeRejected.fetch_add(1, std::memory_order_relaxed);
@@ -497,21 +667,49 @@ namespace cs::features
 			if (a_pass && self->IsEnabled() && self->_resourcesReady.load(std::memory_order_acquire)) {
 				const auto profiles = self->_profiles.Load();
 				if (profiles && profiles->catalogGeneration == selection.catalogGeneration && profiles->values.size() <= 128) {
+					const auto facts = InspectFacePass(a_pass);
+					if (!facts.geometry)
+						self->_commandBufferBakeNullGeometry.fetch_add(1, std::memory_order_relaxed);
+					if (facts.geometry && facts.geometryName.empty())
+						self->_commandBufferBakeEmptyGeometryName.fetch_add(1, std::memory_order_relaxed);
+					if (facts.faceDescriptor)
+						self->_commandBufferBakeFaceDescriptorCandidates.fetch_add(1, std::memory_order_relaxed);
+					if (facts.faceMaterial)
+						self->_commandBufferBakeFaceMaterialCandidates.fetch_add(1, std::memory_order_relaxed);
+					for (const auto& profile : profiles->values) {
+						if (face_sdf::IsActiveProfile(profile))
+							LogGeometryCandidate(facts, profile, true, self->_commandBufferBakeGeometrySampleKeys, self->_commandBufferBakeGeometrySamples);
+					}
 					std::size_t matches = 0;
 					bool hasActiveProfile = false;
 					bool shapeMatched = false;
 					bool materialMatched = false;
 					bool ownerResolved = false;
 					bool raceMatched = false;
+					bool faceCandidateSeen = false;
+					bool incompleteFaceCandidate = false;
+					bool incompatibleFaceCandidate = false;
 					for (std::size_t index = 0; index < profiles->values.size(); ++index) {
 						const auto& profile = profiles->values[index];
 						if (!face_sdf::IsActiveProfile(profile))
 							continue;
 						hasActiveProfile = true;
-						RE::Actor* actor = nullptr;
-						const auto result = MatchesExplicitProfile(a_pass, profile, actor);
+						const auto result = MatchesExplicitProfile(facts, profile);
+						if (result == face_sdf::FaceSdfMatchResult::kNotFaceCandidate)
+							continue;
+						faceCandidateSeen = true;
+						if (result == face_sdf::FaceSdfMatchResult::kRenderPassMissing ||
+							result == face_sdf::FaceSdfMatchResult::kGeometryMissing ||
+							result == face_sdf::FaceSdfMatchResult::kShapeNameMissing) {
+							incompleteFaceCandidate = true;
+							continue;
+						}
 						if (result == face_sdf::FaceSdfMatchResult::kShapeMismatch)
 							continue;
+						if (result == face_sdf::FaceSdfMatchResult::kMaterialMismatch && !facts.descriptorCompatible) {
+							incompatibleFaceCandidate = true;
+							continue;
+						}
 						shapeMatched = true;
 						if (result == face_sdf::FaceSdfMatchResult::kMaterialMismatch)
 							continue;
@@ -535,6 +733,12 @@ namespace cs::features
 							self->_commandBufferBakeAmbiguous.fetch_add(1, std::memory_order_relaxed);
 						else if (!hasActiveProfile)
 							self->_commandBufferBakeNoActiveProfile.fetch_add(1, std::memory_order_relaxed);
+						else if (!faceCandidateSeen)
+							self->_commandBufferBakeNoFaceCandidates.fetch_add(1, std::memory_order_relaxed);
+						else if (incompleteFaceCandidate)
+							self->_commandBufferBakeIncompleteFaceCandidates.fetch_add(1, std::memory_order_relaxed);
+						else if (!shapeMatched && incompatibleFaceCandidate)
+							self->_commandBufferBakeMaterialRejects.fetch_add(1, std::memory_order_relaxed);
 						else if (!shapeMatched)
 							self->_commandBufferBakeShapeRejects.fetch_add(1, std::memory_order_relaxed);
 						else if (!materialMatched)
@@ -861,6 +1065,14 @@ namespace cs::features
 			.Field("consumer_ready", _consumerReady.load(std::memory_order_relaxed))
 			.Field("profile_match_route", std::string_view("immediate_setup_geometry_and_command_buffer_single_draw_records"))
 			.Field("immediate_setup_calls", _immediateSetupCalls.load(std::memory_order_relaxed))
+			.Field("immediate_null_render_pass", _immediateNullPass.load(std::memory_order_relaxed))
+			.Field("immediate_null_geometry", _immediateNullGeometry.load(std::memory_order_relaxed))
+			.Field("immediate_empty_geometry_name", _immediateEmptyGeometryName.load(std::memory_order_relaxed))
+			.Field("immediate_face_descriptor_candidates", _immediateFaceDescriptorCandidates.load(std::memory_order_relaxed))
+			.Field("immediate_face_material_candidates", _immediateFaceMaterialCandidates.load(std::memory_order_relaxed))
+			.Field("immediate_geometry_samples", _immediateGeometrySamples.load(std::memory_order_relaxed))
+			.Field("immediate_no_face_candidate", _immediateNoFaceCandidateDraws.load(std::memory_order_relaxed))
+			.Field("immediate_incomplete_face_candidates", _immediateIncompleteFaceCandidates.load(std::memory_order_relaxed))
 			.Field("immediate_disabled_draws", _immediateDisabledDraws.load(std::memory_order_relaxed))
 			.Field("immediate_resources_not_ready_draws", _immediateResourcesNotReadyDraws.load(std::memory_order_relaxed))
 			.Field("immediate_profile_matched_draws", _profileMatchedDraws.load(std::memory_order_relaxed))
@@ -872,6 +1084,15 @@ namespace cs::features
 			.Field("immediate_race_mismatch_draws", _raceMismatchDraws.load(std::memory_order_relaxed))
 			.Field("immediate_no_active_profile_draws", _noActiveProfileDraws.load(std::memory_order_relaxed))
 			.Field("command_buffer_bake_records", _commandBufferBakeRecords.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_observer_calls", _commandBufferBakeObserverCalls.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_null_render_pass", _commandBufferBakeNullPass.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_null_geometry", _commandBufferBakeNullGeometry.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_empty_geometry_name", _commandBufferBakeEmptyGeometryName.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_face_descriptor_candidates", _commandBufferBakeFaceDescriptorCandidates.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_face_material_candidates", _commandBufferBakeFaceMaterialCandidates.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_geometry_samples", _commandBufferBakeGeometrySamples.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_no_face_candidates", _commandBufferBakeNoFaceCandidates.load(std::memory_order_relaxed))
+			.Field("command_buffer_bake_incomplete_face_candidates", _commandBufferBakeIncompleteFaceCandidates.load(std::memory_order_relaxed))
 			.Field("command_buffer_bake_profile_matches", _commandBufferBakeMatched.load(std::memory_order_relaxed))
 			.Field("command_buffer_bake_rejected", _commandBufferBakeRejected.load(std::memory_order_relaxed))
 			.Field("command_buffer_bake_no_active_profile", _commandBufferBakeNoActiveProfile.load(std::memory_order_relaxed))
@@ -923,16 +1144,25 @@ namespace cs::features
 	{
 		const auto summary = GetFeatureSummary();
 		dmui::ui::TextWrapped("%s", summary.c_str());
-		dmui::ui::TextDisabled(
-			"Immediate: setup=%llu matched=%llu payload-bind calls=%llu; rejects shape=%llu material=%llu owner=%llu race=%llu; RT6 unavailable=%llu.",
+		const auto immediateDiagnostics = std::format(
+			"Immediate: setup={} matched={} binds={}; Face descriptor/material candidates={}/{} samples={}; no-Face={} incomplete={} null pass/geometry/name={}/{}/{}; rejects shape/material/owner/race={}/{}/{}/{}; RT6 unavailable={}",
 			static_cast<unsigned long long>(_immediateSetupCalls.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_profileMatchedDraws.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_payloadBindCalls.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_immediateFaceDescriptorCandidates.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_immediateFaceMaterialCandidates.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_immediateGeometrySamples.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_immediateNoFaceCandidateDraws.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_immediateIncompleteFaceCandidates.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_immediateNullPass.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_immediateNullGeometry.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_immediateEmptyGeometryName.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_shapeMismatchDraws.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_materialMismatchDraws.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_ownershipUnresolvedDraws.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_raceMismatchDraws.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_rt6UnavailableDraws.load(std::memory_order_relaxed)));
+		dmui::ui::TextWrapped("%s", immediateDiagnostics.c_str());
 		dmui::ui::TextDisabled(
 			"RT6: contributor active=%s; shader callbacks=%llu; publication callbacks=%llu; debug publication accepted=%llu rejected=%llu. Counts are since startup.",
 			_transportContributorActive.load(std::memory_order_relaxed) ? "yes" : "no",
@@ -940,9 +1170,18 @@ namespace cs::features
 			static_cast<unsigned long long>(_publicationCallbacks.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_debugPublicationAccepted.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_debugPublicationRejected.load(std::memory_order_relaxed)));
-		dmui::ui::TextDisabled(
-			"CommandBuffer: baked=%llu matched=%llu record rejects=%llu no active profile=%llu rejects shape=%llu material=%llu owner=%llu race=%llu ambiguous=%llu; replay lists=%llu matched draws=%llu unassociated draws=%llu invalid lists=%llu payload binds=%llu. Counts are since startup.",
+		const auto commandBufferDiagnostics = std::format(
+			"CommandBuffer: observer={} baked={} Face descriptor/material candidates={}/{} samples={}; no-Face={} incomplete={} null pass/geometry/name={}/{}/{}; matched={} record rejects={} no-profile={} rejects shape/material/owner/race={}/{}/{}/{} ambiguous={}; replay lists={} matched={} unassociated={} invalid={} binds={}",
+			static_cast<unsigned long long>(_commandBufferBakeObserverCalls.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_commandBufferBakeRecords.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeFaceDescriptorCandidates.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeFaceMaterialCandidates.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeGeometrySamples.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeNoFaceCandidates.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeIncompleteFaceCandidates.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeNullPass.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeNullGeometry.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_commandBufferBakeEmptyGeometryName.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_commandBufferBakeMatched.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_commandBufferBakeRejected.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_commandBufferBakeNoActiveProfile.load(std::memory_order_relaxed)),
@@ -956,6 +1195,7 @@ namespace cs::features
 			static_cast<unsigned long long>(_commandBufferReplayUnassociatedDraws.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_commandBufferReplayInvalid.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_commandBufferPayloadBindCalls.load(std::memory_order_relaxed)));
+		dmui::ui::TextWrapped("%s", commandBufferDiagnostics.c_str());
 	}
 
 	std::span<const FeatureDebugView> FaceSDF::GetDebugViews() const noexcept

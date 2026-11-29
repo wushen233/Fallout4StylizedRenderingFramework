@@ -24,6 +24,10 @@ namespace cs::features::face_sdf
 	enum class FaceSdfMatchResult
 	{
 		kMatch,
+		kNotFaceCandidate,
+		kRenderPassMissing,
+		kGeometryMissing,
+		kShapeNameMissing,
 		kShapeMismatch,
 		kMaterialMismatch,
 		kOwnershipUnresolved,
