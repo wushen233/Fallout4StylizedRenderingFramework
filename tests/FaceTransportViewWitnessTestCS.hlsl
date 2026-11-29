@@ -9,7 +9,6 @@ cbuffer NativeMatrices : register(b12)
 
 RWBuffer<uint> Result : register(u0);
 
-[numthreads(1, 1, 1)] void main()
-{
+[numthreads(1, 1, 1)] void main() {
 	Result[0] = FaceSdfViewMatches(WorldToView, ViewToClip, WorldToClip) ? 1 : 0;
 }
