@@ -59,10 +59,10 @@ namespace cs::features::face_sdf
 		a_snapshot.raceResolutionComplete = true;
 	}
 
-	template <class TSnapshot, class TApply>
+	template <class TSnapshot, class TUpdate, class TApply>
 	void PublishDdsResults(
 		TSnapshot& a_snapshot,
-		std::vector<DdsLoadResult>& a_updates,
+		std::vector<TUpdate>& a_updates,
 		bool a_resourcesReady,
 		bool a_initializationFailed,
 		TApply&& a_apply)

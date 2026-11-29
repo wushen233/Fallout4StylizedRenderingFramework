@@ -30,6 +30,10 @@ namespace
 	using cs::features::face_sdf::DdsLoadResult;
 	using cs::features::face_sdf::DdsLoadState;
 	using cs::features::face_sdf::RaceResolution;
+	struct TextureUpdate : DdsLoadResult
+	{
+		bool resourceReady{};
+	};
 
 	std::size_t ActiveCount(const Snapshot& a_snapshot, bool a_featureEnabled)
 	{
@@ -151,6 +155,24 @@ namespace
 		CHECK(ActiveCount(*final, true) == 2);
 		CHECK(ActiveCount(*final, false) == 0);
 	}
+
+	void TestProductionDdsUpdateExtension()
+	{
+		Store store;
+		InitializeStore(store);
+		std::vector<TextureUpdate> updates(1);
+		updates[0].id = "race-a";
+		updates[0].state = DdsLoadState::kReady;
+		updates[0].resourceReady = true;
+		store.Update([&](Snapshot& a_next) {
+			cs::features::face_sdf::PublishDdsResults(a_next, updates, true, false, [](Profile& a_profile, TextureUpdate& a_update) {
+				a_profile.ddsState = a_update.state;
+				a_profile.srv = a_update.resourceReady;
+			});
+		});
+		CHECK(store.Load()->values[0].srv);
+		CHECK(store.Load()->values[0].ddsState == DdsLoadState::kReady);
+	}
 }
 
 int main()
@@ -158,6 +180,7 @@ int main()
 	TestBothCallbackOrders();
 	TestIndependentFailuresAndPartialSuccess();
 	TestRepeatAndConcurrentPublication();
+	TestProductionDdsUpdateExtension();
 	if (cs::tests::failures != 0)
 		return 1;
 	std::cout << "Face SDF lifecycle tests passed\n";
