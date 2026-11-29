@@ -647,6 +647,17 @@ namespace cs::engine
 		return nullptr;
 	}
 
+	ID3D11RenderTargetView* GetParallaxFaceTransportWritingRTV(ID3D11DeviceContext* a_context) noexcept
+	{
+		if (!a_context || a_context != GetImmediateContext())
+			return nullptr;
+		for (const auto& entry : g_entries) {
+			if (entry.sharedParallax && entry.ready && entry.writing && entry.texture && entry.target.format == DXGI_FORMAT_R8G8B8A8_UNORM && !entry.rgbaFallback)
+				return entry.texture->rtv.get();
+		}
+		return nullptr;
+	}
+
 	void NotifyParallaxFaceTransportUnsupportedWriter() noexcept
 	{
 		for (auto& entry : g_entries)

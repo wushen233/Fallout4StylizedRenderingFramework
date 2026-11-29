@@ -837,6 +837,17 @@ namespace cs::features
 		if (!a_context)
 			return;
 		const auto stage = engine::GetActiveShaderInjectionStage();
+		const auto* defines = engine::GetActiveShaderInjectionVariantDefines(engine::ShaderInjectionTarget::kDeferredPrepass);
+		if (!defines)
+			return;
+		const auto has = [&](std::string_view a_name) {
+			const auto it = defines->find(a_name);
+			return it != defines->end() && it->second != "0";
+		};
+		// Only the actual FACE/SKINNED variant declares FaceSdfProfile.
+		// Other variants may own b8 (notably TerrainBlendingDraw).
+		if (!has("FACE_SDF") || !has("FACE") || !has("SKINNED") || has("BLEND") || has("LANDSCAPE") || has("TESSELLATE_DISP_HEIGHT"))
+			return;
 		const bool enabled = IsEnabled() && _resourcesReady.load(std::memory_order_acquire);
 		winrt::com_ptr<ID3D11Buffer> selectedConstants;
 		winrt::com_ptr<ID3D11ShaderResourceView> selectedTexture;

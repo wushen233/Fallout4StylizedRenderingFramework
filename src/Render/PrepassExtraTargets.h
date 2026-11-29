@@ -9,6 +9,7 @@
 
 #include <dxgiformat.h>
 
+struct ID3D11RenderTargetView;
 struct ID3D11ShaderResourceView;
 struct ID3D11DeviceContext;
 
@@ -84,6 +85,7 @@ namespace cs::engine
 	[[nodiscard]] ID3D11ShaderResourceView* GetParallaxFaceTransportMatrixWitness(ID3D11DeviceContext* a_context, bool a_vertex, bool a_lighting) noexcept;
 	// An unsupported writer vetoes its current pass without disabling the writer.
 	void NotifyParallaxFaceTransportUnsupportedWriter() noexcept;
+	[[nodiscard]] ID3D11RenderTargetView* GetParallaxFaceTransportWritingRTV(ID3D11DeviceContext* a_context) noexcept;
 	[[nodiscard]] bool ValidateParallaxFaceTransportConsumerView(
 		ID3D11DeviceContext* a_context, std::uint64_t* a_resourceGeneration, std::uint64_t* a_publicationId) noexcept;
 	// Plugs the target bind into a feature's kDeferredPrepass registration.

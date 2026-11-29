@@ -8,7 +8,6 @@ ByteAddressBuffer FaceSdfViewSnapshot : register(t68);
 
 bool FaceSdfViewMatrixMatches(float4x4 matrixValue, uint byteOffset)
 {
-	[unroll]
 	for (uint row = 0; row < 4; ++row) {
 		const float4 current = matrixValue[row];
 		const float4 frozen = asfloat(FaceSdfViewSnapshot.Load4(byteOffset + row * 16));

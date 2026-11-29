@@ -135,6 +135,12 @@ namespace cs::engine
 		HeldPrepassBucketsCallback a_replay,
 		HookPriority a_priority = HookPriority::Default);
 	// Draws a held bucket via the engine; valid only inside the replay callback.
+	namespace face_transport
+	{
+		struct ColorInvalidationRequest;
+	}
+	// Only the exact command-buffer Draw/DrawIndexed scope can accept this.
+	[[nodiscard]] bool QueueTerrainColorInvalidation(const face_transport::ColorInvalidationRequest& a_request) noexcept;
 	void ReplayHeldPrepassBucket(const HeldPrepassBucket& a_bucket);
 
 	// Vertex shader for one opaque world Z-prepass draw; null keeps the engine's.

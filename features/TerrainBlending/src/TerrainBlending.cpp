@@ -5,6 +5,7 @@
 #include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
+#include "Render/FaceTransportColorInvalidation.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameBuffer.h"
 #include "Render/FrameProfiler.h"
@@ -55,6 +56,9 @@ namespace cs::features
 			std::array<winrt::com_ptr<ID3D11BlendState>, 4> blend;
 			std::array<winrt::com_ptr<ID3D11Buffer>, 4> passBuffer;
 			winrt::com_ptr<ID3D11VertexShader> offsetDepthVS;
+			winrt::com_ptr<ID3D11PixelShader> invalidateColorPS;
+			winrt::com_ptr<ID3D11BlendState> invalidateColorBlend;
+			winrt::com_ptr<ID3D11DepthStencilState> invalidateColorDepth;
 			ReplayPass replaying = kStock;
 		};
 
@@ -181,6 +185,12 @@ namespace cs::features
 		CreateReplayState(a_device, kColor, ColorBlendDesc());
 		CreateReplayState(a_device, kData, DataBlendDesc());
 		CreateReplayState(a_device, kOpaque, OpaqueBlendDesc());
+		// Optional Face SDF interoperability. Failure must not disable Terrain.
+		const auto invalidationBlend = engine::face_transport::ColorInvalidationBlendDesc();
+		const auto invalidationDepth = engine::face_transport::ColorInvalidationDepthDesc();
+		if (SUCCEEDED(a_device->CreateBlendState(&invalidationBlend, g_replay.invalidateColorBlend.put())) && SUCCEEDED(a_device->CreateDepthStencilState(&invalidationDepth, g_replay.invalidateColorDepth.put()))) {
+			g_replay.invalidateColorPS = cs::util::CompilePixelShader("TerrainBlending/FaceMarkerInvalidation.PS", L"Data\\Shaders\\FO4\\FaceSDF\\TerrainColorInvalidation.hlsl", { { "FO4CS_SUBSTRATE", "" } });
+		}
 		g_replay.offsetDepthVS = cs::util::CompileVertexShader("TerrainBlending/OffsetDepth.VS", L"Data\\Shaders\\ZPrePass.hlsl", { { "OFFSET_DEPTH", "" } });
 		if (!g_replay.offsetDepthVS) {
 			FailLoad("Terrain Blending could not compile the offset Z-prepass vertex shader.");
@@ -339,6 +349,22 @@ namespace cs::features
 		cs::engine::CaptureShaderInjectionBlendState(a_context);
 		constexpr float blendFactor[4]{};
 		a_context->OMSetBlendState(g_replay.blend[pass].get(), blendFactor, 0xFFFFFFFFu);
+		if (pass == kColor) {
+			auto* target = engine::GetParallaxFaceTransportWritingRTV(a_context);
+			if (target) {
+				const engine::face_transport::ColorInvalidationRequest request{
+					.context = a_context,
+					.target = target,
+					.shader = g_replay.invalidateColorPS.get(),
+					.blend = g_replay.invalidateColorBlend.get(),
+					.depth = g_replay.invalidateColorDepth.get(),
+					.objectDepth = depth,
+					.colorConstants = constants
+				};
+				if (!engine::QueueTerrainColorInvalidation(request))
+					engine::NotifyParallaxFaceTransportUnsupportedWriter();
+			}
+		}
 		(pass == kOpaque ? _opaqueDraws : pass == kColor ? _colorDraws :
 														   _dataDraws)
 			.fetch_add(1, std::memory_order_relaxed);

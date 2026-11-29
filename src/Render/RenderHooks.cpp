@@ -3,8 +3,10 @@
 #include "Log.h"
 #include "Render/Engine.h"
 #include "Render/EngineCallSite.h"
+#include "Render/FaceTransportColorInvalidation.h"
 #include "Render/FrameProfiler.h"
 #include "Render/HookRegistry.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjection.h"
 
@@ -299,6 +301,7 @@ namespace cs::engine
 		};
 
 		thread_local DrawRoute t_drawRoute = DrawRoute::kNone;
+		thread_local face_transport::ColorInvalidationRequest* t_colorInvalidationRequest = nullptr;
 		struct CommandBufferReplayDrawState
 		{
 			bool active = false;
@@ -401,9 +404,17 @@ namespace cs::engine
 				else
 					++t_commandBufferReplayDrawState.ordinal;
 			}
+			face_transport::ColorInvalidationRequest invalidation{};
+			auto* previousRequest = std::exchange(t_colorInvalidationRequest, &invalidation);
 			if (g_deferredDrawAnchorInstalled)
 				DispatchInjectionsForBoundPixelShader(a_context);
+			t_colorInvalidationRequest = previousRequest;
 			(a_context->*Draw)(a_args...);
+			if (invalidation.context) {
+				const bool executed = face_transport::ExecuteColorInvalidation(invalidation, [&]() noexcept { (a_context->*Draw)(a_args...); });
+				if (!executed)
+					NotifyParallaxFaceTransportUnsupportedWriter();
+			}
 		}
 
 		struct SetDirtyStates_Hook
@@ -1216,6 +1227,14 @@ namespace cs::engine
 		HookPriority a_priority)
 	{
 		return RegisterPrepassHold(a_predicate, std::move(a_replay), a_priority, &a_owner);
+	}
+
+	bool QueueTerrainColorInvalidation(const face_transport::ColorInvalidationRequest& a_request) noexcept
+	{
+		if (t_drawRoute != DrawRoute::kCommandBufferRecord || !t_colorInvalidationRequest || t_colorInvalidationRequest->context)
+			return false;
+		*t_colorInvalidationRequest = a_request;
+		return true;
 	}
 
 	void ReplayHeldPrepassBucket(const HeldPrepassBucket& a_bucket)
