@@ -565,7 +565,7 @@ namespace cs::features
 		const auto profiles = self->_profiles.Load();
 		if (!profiles)
 			return;
-		const auto facts = InspectFacePass(a_pass);
+		auto facts = InspectFacePass(a_pass);
 		if (!facts.pass)
 			self->_immediateNullPass.fetch_add(1, std::memory_order_relaxed);
 		if (facts.pass && !facts.geometry)
@@ -667,7 +667,7 @@ namespace cs::features
 			if (a_pass && self->IsEnabled() && self->_resourcesReady.load(std::memory_order_acquire)) {
 				const auto profiles = self->_profiles.Load();
 				if (profiles && profiles->catalogGeneration == selection.catalogGeneration && profiles->values.size() <= 128) {
-					const auto facts = InspectFacePass(a_pass);
+					auto facts = InspectFacePass(a_pass);
 					if (!facts.geometry)
 						self->_commandBufferBakeNullGeometry.fetch_add(1, std::memory_order_relaxed);
 					if (facts.geometry && facts.geometryName.empty())
