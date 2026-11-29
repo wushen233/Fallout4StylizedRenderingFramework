@@ -76,12 +76,9 @@ namespace cs::engine::face_transport
 
 		[[nodiscard]] bool Matches(const RasterMapping& a_other) const noexcept
 		{
-			return valid && a_other.valid && viewport.TopLeftX == a_other.viewport.TopLeftX &&
-			       viewport.TopLeftY == a_other.viewport.TopLeftY && viewport.Width == a_other.viewport.Width &&
-			       viewport.Height == a_other.viewport.Height && viewport.MinDepth == a_other.viewport.MinDepth &&
-			       viewport.MaxDepth == a_other.viewport.MaxDepth && scissorEnabled == a_other.scissorEnabled &&
-			       (!scissorEnabled || (scissor.left == a_other.scissor.left && scissor.top == a_other.scissor.top &&
-				scissor.right == a_other.scissor.right && scissor.bottom == a_other.scissor.bottom));
+			const bool viewportMatches = viewport.TopLeftX == a_other.viewport.TopLeftX && viewport.TopLeftY == a_other.viewport.TopLeftY && viewport.Width == a_other.viewport.Width && viewport.Height == a_other.viewport.Height && viewport.MinDepth == a_other.viewport.MinDepth && viewport.MaxDepth == a_other.viewport.MaxDepth;
+			const bool scissorMatches = scissor.left == a_other.scissor.left && scissor.top == a_other.scissor.top && scissor.right == a_other.scissor.right && scissor.bottom == a_other.scissor.bottom;
+			return valid && a_other.valid && viewportMatches && scissorEnabled == a_other.scissorEnabled && (!scissorEnabled || scissorMatches);
 		}
 	};
 
