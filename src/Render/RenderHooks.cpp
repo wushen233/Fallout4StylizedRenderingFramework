@@ -407,7 +407,7 @@ namespace cs::engine
 			face_transport::ColorInvalidationRequest invalidation{};
 			auto* previousRequest = std::exchange(t_colorInvalidationRequest, &invalidation);
 			if (g_deferredDrawAnchorInstalled)
-				DispatchInjectionsForBoundPixelShader(a_context);
+				DispatchInjectionsForBoundPixelShader(a_context, true);
 			t_colorInvalidationRequest = previousRequest;
 			(a_context->*Draw)(a_args...);
 			if (invalidation.context) {

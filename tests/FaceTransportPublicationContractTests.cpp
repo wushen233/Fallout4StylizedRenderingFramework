@@ -17,6 +17,7 @@ int main()
 	using cs::engine::face_transport::PublicationGenerationMatches;
 	using cs::engine::face_transport::PublicationState;
 	using cs::engine::face_transport::RegisterContributorContract;
+	using cs::engine::face_transport::RequiresObservedWriterVeto;
 	using cs::engine::face_transport::RequiresRegistration;
 
 	const auto disabled = GetRegistrationPlan(false);
@@ -125,6 +126,16 @@ int main()
 	assert(!CanConsume(true, true, true, true, true, false));  // Candidate disabled.
 	assert(!CanConsume(true, true, false, true, true, true));  // SharedData pointer is not a view token.
 	assert(CanConsume(true, true, true, true, true, true));
+
+	// Unknown, non-prepass and missing-output draws veto only active transport.
+	for (const bool writing : { false, true }) {
+		for (const bool recognized : { false, true }) {
+			for (const bool output : { false, true })
+				assert(RequiresObservedWriterVeto(writing, recognized, output) == (writing && (!recognized || !output)));
+		}
+	}
+	// Recognizing a payload output does not establish complete writer coverage.
+	assert(!CanConsume(true, true, true, true, false, true));
 
 	using cs::engine::face_transport::PassLifetime;
 	using cs::engine::face_transport::PassPhase;

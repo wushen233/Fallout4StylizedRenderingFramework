@@ -5,8 +5,10 @@
 #include "LogThrottle.h"
 #include "Render/Engine.h"
 #include "Render/EngineCallSite.h"
+#include "Render/FaceTransportPublicationContract.h"
 #include "Render/ForwardDraw.h"
 #include "Render/NativeShaderFamily.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/RenderHooks.h"
 #include "Render/RendererContext.h"
 #include "Render/RuntimeCallback.h"
@@ -2504,9 +2506,21 @@ namespace cs::engine
 	}
 
 	void DispatchInjectionsForBoundPixelShader(
-		ID3D11DeviceContext* a_context) noexcept
+		ID3D11DeviceContext* a_context, bool a_exactRecordDraw) noexcept
 	{
-		if (const auto* bound = FindBoundPixelBinding()) {
+		const auto* bound = FindBoundPixelBinding();
+		// Observe the exact record draw even when replacement dispatch cannot run.
+		// This is a negative-only check; a recognized variant is not writer proof.
+		if (a_exactRecordDraw && GetParallaxFaceTransportWritingRTV(a_context)) {
+			const bool recognizedPrepass = bound && bound->target == ShaderInjectionTarget::kDeferredPrepass;
+			const bool hasPayloadOutput = recognizedPrepass &&
+			                              (bound->pixelVariant->effectiveDefines.contains("FACE_SDF") ||
+				                              bound->pixelVariant->effectiveDefines.contains("FACE_TRANSPORT_RGBA8") ||
+				                              bound->pixelVariant->effectiveDefines.contains("EXTENDED_MATERIALS"));
+			if (face_transport::RequiresObservedWriterVeto(true, recognizedPrepass, hasPayloadOutput))
+				NotifyParallaxFaceTransportUnsupportedWriter();
+		}
+		if (bound) {
 			const auto* variant = bound->pixelVariant.get();
 			const ActiveVariantScope scope(variant);
 			DispatchTarget(*bound->published, a_context, variant->samplers.load(std::memory_order_relaxed));

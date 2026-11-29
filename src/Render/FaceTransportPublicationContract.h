@@ -173,6 +173,12 @@ namespace cs::engine::face_transport
 		       a_contextMatches && a_bindingAttempted && a_bindingConfirmed;
 	}
 
+	// A recognized shader is only a candidate, not proof of OM or writer coverage.
+	constexpr bool RequiresObservedWriterVeto(bool a_transportWriting, bool a_recognizedPrepass, bool a_hasPayloadOutput) noexcept
+	{
+		return a_transportWriting && (!a_recognizedPrepass || !a_hasPayloadOutput);
+	}
+
 	// Independent of FrameSerial and thread-local binding epochs. A publication
 	// can be leased by one enclosing deferred-light invocation only.
 	enum class PassPhase : std::uint8_t
