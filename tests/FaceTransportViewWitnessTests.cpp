@@ -124,10 +124,53 @@ int main()
 	assert(!producer.Matches(ReadConsumerWitness(context.get(), kExtent, kExtent, 3)));
 	context->RSSetState(nullptr);
 
-	// Deliberately document the limit: a mutable CB identity still matches
-	// after content changes. This witness cannot authorize final lighting.
-	std::array<float, 64> changed{};
-	changed[0] = 2;
+	// Verify an actual ordered GPU snapshot across mutation of the same
+	// native constant buffer. CPU staging readback is test-only.
+	std::array<float, 64> original{};
+	for (std::size_t i = 0; i < original.size(); ++i)
+		original[i] = static_cast<float>(i + 1);
+	context->UpdateSubresource(cb.get(), 0, nullptr, original.data(), 0, 0);
+	context->VSSetConstantBuffers(12, 1, &bound);
+	MatrixSnapshot vertexSnapshot;
+	MatrixSnapshot pixelSnapshot;
+	assert(vertexSnapshot.Freeze(context.get(), true, 3));
+	assert(pixelSnapshot.Freeze(context.get(), false, 3));
+	assert(!pixelSnapshot.Freeze(context.get(), false, 3));
+	assert(!pixelSnapshot.Get(4));
+	auto changed = original;
+	changed[0] = -2;
+	changed[63] = -64;
 	context->UpdateSubresource(cb.get(), 0, nullptr, changed.data(), 0, 0);
 	assert(producer.Matches(ReadConsumerWitness(context.get(), kExtent, kExtent, 3)));
+
+	D3D11_BUFFER_DESC stagingDesc{};
+	stagingDesc.ByteWidth = cbDesc.ByteWidth;
+	stagingDesc.Usage = D3D11_USAGE_STAGING;
+	stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	winrt::com_ptr<ID3D11Buffer> staging;
+	assert(SUCCEEDED(device->CreateBuffer(&stagingDesc, nullptr, staging.put())));
+	const auto checkSnapshot = [&](ID3D11Buffer* a_buffer, const std::array<float, 64>& a_expected) {
+		assert(a_buffer);
+		context->CopyResource(staging.get(), a_buffer);
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		assert(SUCCEEDED(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped)));
+		const auto* values = static_cast<const float*>(mapped.pData);
+		for (std::size_t i = 0; i < a_expected.size(); ++i)
+			assert(values[i] == a_expected[i]);
+		context->Unmap(staging.get(), 0);
+	};
+	checkSnapshot(vertexSnapshot.Get(3), original);
+	checkSnapshot(pixelSnapshot.Get(3), original);
+	checkSnapshot(cb.get(), changed);
+	pixelSnapshot.Reset();
+	assert(!pixelSnapshot.Get(3));
+	assert(pixelSnapshot.Freeze(context.get(), false, 4));
+	checkSnapshot(pixelSnapshot.Get(4), changed);
+
+	// A null b12 never creates a usable snapshot.
+	pixelSnapshot.Reset();
+	ID3D11Buffer* none = nullptr;
+	context->PSSetConstantBuffers(12, 1, &none);
+	assert(!pixelSnapshot.Freeze(context.get(), false, 5));
+	assert(!pixelSnapshot.Get(5));
 }

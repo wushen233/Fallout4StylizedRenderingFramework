@@ -74,6 +74,8 @@ namespace cs::engine
 			face_transport::PublicationState publicationState;
 			face_transport::PassLifetime passLifetime;
 			face_transport::ViewWitness producerWitness;
+			face_transport::MatrixSnapshot producerVertexMatrices;
+			face_transport::MatrixSnapshot producerPixelMatrices;
 			bool producerWitnessSeen = false;
 			bool producerWitnessAmbiguous = false;
 			PrepassExtraTargetPublication::Veto veto = PrepassExtraTargetPublication::Veto::kUnverifiedViewAndLightAssociation;
@@ -107,6 +109,8 @@ namespace cs::engine
 				if (!entry.sharedParallax)
 					continue;
 				entry.passLifetime.Retire();
+				entry.producerVertexMatrices.Reset();
+				entry.producerPixelMatrices.Reset();
 				entry.producerWitness = {};
 				entry.producerWitnessSeen = false;
 				entry.producerWitnessAmbiguous = false;
@@ -178,6 +182,8 @@ namespace cs::engine
 			for (auto& entry : g_entries) {
 				if (entry.sharedParallax)
 					entry.passLifetime.Begin(frameSerial);
+				entry.producerVertexMatrices.Reset();
+				entry.producerPixelMatrices.Reset();
 				entry.producerWitness = {};
 				entry.producerWitnessSeen = false;
 				entry.producerWitnessAmbiguous = false;
@@ -601,6 +607,14 @@ namespace cs::engine
 			if (!entry.producerWitnessSeen) {
 				entry.producerWitness = std::move(witness);
 				entry.producerWitnessSeen = true;
+				// First matched draw only. These ordered copies are inputs for
+				// the later GPU matrix comparison, not proof of equality.
+				const bool vertexFrozen = entry.producerVertexMatrices.Freeze(a_context, true, entry.passLifetime.epoch);
+				const bool pixelFrozen = entry.producerPixelMatrices.Freeze(a_context, false, entry.passLifetime.epoch);
+				if (!vertexFrozen || !pixelFrozen) {
+					entry.producerVertexMatrices.Reset();
+					entry.producerPixelMatrices.Reset();
+				}
 			} else if (!entry.producerWitness.Matches(witness)) {
 				entry.producerWitnessAmbiguous = true;
 			}
@@ -644,9 +658,8 @@ namespace cs::engine
 		                          consumerLight.frameSerial == found->producerLight.frameSerial &&
 		                          consumerLight.frameSerial == found->frameSerial &&
 		                          consumerLight.directionWS == found->producerLight.directionWS;
-		if (!g_lightingLifecycleHooked || !found->passLifetime.Matches(found->frameSerial, found->producerWitness.epoch,
-				found->resourceGeneration, found->publicationId) ||
-			!found->producerWitnessSeen || found->producerWitnessAmbiguous)
+		const bool passMatches = found->passLifetime.Matches(found->frameSerial, found->producerWitness.epoch, found->resourceGeneration, found->publicationId);
+		if (!g_lightingLifecycleHooked || !passMatches || !found->producerWitnessSeen || found->producerWitnessAmbiguous)
 			return false;
 
 		const auto& desc = found->texture->desc;
@@ -656,13 +669,14 @@ namespace cs::engine
 		// constant-buffer contents match. Do not promote this witness to a View proof.
 		if (g_witnessLogSamples < 4) {
 			++g_witnessLogSamples;
-			L->info("Face transport witness: epoch={} frame={} publication={} resource_raster_match={} shared_data_match={} light_match={} unsupported_writer={} matrix_values_verified=false",
+			L->info("Face transport witness: epoch={} frame={} publication={} resource_raster_match={} shared_data_match={} light_match={} unsupported_writer={} vertex_matrix_snapshot={} pixel_matrix_snapshot={} matrix_values_verified=false",
 				found->passLifetime.epoch, found->frameSerial, found->publicationId, resourceAndRasterMatch,
-				viewMatches, lightMatches, found->passLifetime.unsupportedWriter);
+				viewMatches, lightMatches, found->passLifetime.unsupportedWriter,
+				found->producerVertexMatrices.Get(found->passLifetime.epoch) != nullptr, found->producerPixelMatrices.Get(found->passLifetime.epoch) != nullptr);
 		}
-		if (!face_transport::CanConsume(found->published, found->publicationState.GenerationMatches(),
-				found->viewIdentityVerified && resourceAndRasterMatch && viewMatches, lightMatches,
-				found->writerCoverageVerified && !found->passLifetime.unsupportedWriter, true))
+		const bool verifiedView = found->viewIdentityVerified && resourceAndRasterMatch && viewMatches;
+		const bool verifiedWriters = found->writerCoverageVerified && !found->passLifetime.unsupportedWriter;
+		if (!face_transport::CanConsume(found->published, found->publicationState.GenerationMatches(), verifiedView, lightMatches, verifiedWriters, true))
 			return false;
 
 		ID3D11ShaderResourceView* target = nullptr;

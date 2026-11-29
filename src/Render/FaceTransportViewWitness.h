@@ -5,7 +5,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <d3d11.h>
+#include <d3d11_1.h>
 #include <limits>
+#include <utility>
 #include <winrt/base.h>
 
 namespace cs::engine::face_transport
@@ -117,6 +119,77 @@ namespace cs::engine::face_transport
 		result.valid = true;
 		return result;
 	}
+
+	// Capture the actual GPU contents rather than retaining only a mutable CB
+	// identity. A whole-buffer copy preserves GPU ordering and requires no
+	// CPU readback. Only the first sixteen float4 registers are contractual.
+	// This primitive does not assert view equality or enable lighting.
+	class MatrixSnapshot
+	{
+	public:
+		static constexpr UINT kPrefixBytes = 256;
+		static constexpr UINT kPrefixConstants = kPrefixBytes / 16;
+
+		void Reset() noexcept { _epoch = 0; }
+
+		[[nodiscard]] bool Freeze(ID3D11DeviceContext* a_context, bool a_vertex, std::uint64_t a_epoch) noexcept
+		{
+			if (!a_context || a_epoch == 0 || _epoch != 0 || a_context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
+				return false;
+
+			winrt::com_ptr<ID3D11Buffer> source;
+			winrt::com_ptr<ID3D11DeviceContext1> extended;
+			if (SUCCEEDED(a_context->QueryInterface(__uuidof(ID3D11DeviceContext1), extended.put_void()))) {
+				UINT first = 0;
+				UINT count = 0;
+				if (a_vertex)
+					extended->VSGetConstantBuffers1(12, 1, source.put(), &first, &count);
+				else
+					extended->PSGetConstantBuffers1(12, 1, source.put(), &first, &count);
+				if (first != 0 || count < kPrefixConstants)
+					return false;
+			} else if (a_vertex) {
+				a_context->VSGetConstantBuffers(12, 1, source.put());
+			} else {
+				a_context->PSGetConstantBuffers(12, 1, source.put());
+			}
+			if (!source)
+				return false;
+			D3D11_BUFFER_DESC desc{};
+			source->GetDesc(&desc);
+			if (desc.ByteWidth < kPrefixBytes || desc.ByteWidth > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16 || desc.BindFlags != D3D11_BIND_CONSTANT_BUFFER || desc.MiscFlags != 0)
+				return false;
+			winrt::com_ptr<ID3D11Device> device;
+			a_context->GetDevice(device.put());
+			if (!device)
+				return false;
+			if (!_storage || _device.get() != device.get() || _size != desc.ByteWidth) {
+				_storage = nullptr;
+				D3D11_BUFFER_DESC snapshotDesc{};
+				snapshotDesc.ByteWidth = desc.ByteWidth;
+				snapshotDesc.Usage = D3D11_USAGE_DEFAULT;
+				snapshotDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+				if (FAILED(device->CreateBuffer(&snapshotDesc, nullptr, _storage.put())))
+					return false;
+				_device = std::move(device);
+				_size = desc.ByteWidth;
+			}
+			a_context->CopyResource(_storage.get(), source.get());
+			_epoch = a_epoch;
+			return true;
+		}
+
+		[[nodiscard]] ID3D11Buffer* Get(std::uint64_t a_epoch) const noexcept
+		{
+			return a_epoch != 0 && _epoch == a_epoch ? _storage.get() : nullptr;
+		}
+
+	private:
+		winrt::com_ptr<ID3D11Buffer> _storage;
+		winrt::com_ptr<ID3D11Device> _device;
+		UINT _size = 0;
+		std::uint64_t _epoch = 0;
+	};
 
 	struct ViewWitness
 	{

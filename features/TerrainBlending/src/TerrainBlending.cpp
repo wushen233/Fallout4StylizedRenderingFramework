@@ -97,7 +97,10 @@ namespace cs::features
 		{
 			D3D11_BLEND_DESC desc{};
 			desc.IndependentBlendEnable = TRUE;
-			constexpr std::array<UINT8, 8> masks{ 0x8, 0x0, 0xF, 0x8, 0x8, 0x0, 0x0, 0x0 };
+			// The non-blended data pass writes zero G/B from DFPrepass on
+			// landscape. R and A remain untouched. Opaque inherits this mask.
+			// Color-only ramp pixels still require separate invalidation.
+			constexpr std::array<UINT8, 8> masks{ 0x8, 0x0, 0xF, 0x8, 0x8, 0x0, 0x6, 0x0 };
 			for (std::size_t slot = 0; slot < masks.size(); ++slot)
 				SetBlendTarget(desc.RenderTarget[slot], false, masks[slot]);
 			return desc;
