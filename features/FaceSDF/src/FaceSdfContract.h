@@ -96,9 +96,14 @@ namespace cs::features::face_sdf
 		return std::isfinite(handedness) && handedness >= 1.0f - a_tolerance;
 	}
 
-	inline bool IsAcceptableDrawBasis(const Float3& a_forward, const Float3& a_right, const Float3& a_up) noexcept
+	inline bool IsAcceptableViewBasis(
+		const Float3& a_forward,
+		const Float3& a_right,
+		const Float3& a_up,
+		float a_viewDeterminant) noexcept
 	{
-		if (!IsFinite(a_forward) || !IsFinite(a_right) || !IsFinite(a_up))
+		if (!IsFinite(a_forward) || !IsFinite(a_right) || !IsFinite(a_up) || !std::isfinite(a_viewDeterminant) ||
+			std::abs(a_viewDeterminant) < 1.0e-4f)
 			return false;
 		const auto f = std::sqrt(Dot(a_forward, a_forward));
 		const auto r = std::sqrt(Dot(a_right, a_right));
@@ -111,8 +116,14 @@ namespace cs::features::face_sdf
 			std::abs(Dot(a_forward, a_up) / (f * u)) > 0.1f ||
 			std::abs(Dot(a_right, a_up) / (r * u)) > 0.1f)
 			return false;
-		const auto handedness = Dot(Cross(a_right, a_forward), a_up) / (r * f * u);
+		const auto viewParity = a_viewDeterminant < 0.0f ? -1.0f : 1.0f;
+		const auto handedness = Dot(Cross(a_right, a_forward), a_up) / (r * f * u) * viewParity;
 		return std::isfinite(handedness) && handedness >= 0.75f;
+	}
+
+	inline bool IsAcceptableDrawBasis(const Float3& a_forward, const Float3& a_right, const Float3& a_up) noexcept
+	{
+		return IsAcceptableViewBasis(a_forward, a_right, a_up, 1.0f);
 	}
 
 	inline bool IsValidSdfTextureFormat(unsigned int a_dxgiFormat) noexcept

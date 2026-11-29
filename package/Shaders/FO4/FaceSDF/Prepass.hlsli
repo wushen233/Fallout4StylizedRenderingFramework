@@ -35,6 +35,10 @@ bool EvaluateFaceSdf(float2 uv, float3 forwardView, float3 rightView, float3 upV
 		any(!isfinite(float4(forwardView, 1.0))) || any(!isfinite(float4(rightView, 1.0))) ||
 		any(!isfinite(float4(upView, 1.0))) || any(!isfinite(float4(sunDirectionView, 1.0))))
 		return false;
+	const float viewDeterminant = dot(cross(WorldToView_row0.xyz, WorldToView_row1.xyz), WorldToView_row2.xyz);
+	if (!isfinite(viewDeterminant) || abs(viewDeterminant) < 1.0e-4)
+		return false;
+	const float viewParity = viewDeterminant < 0.0 ? -1.0 : 1.0;
 
 	const float forwardLength = length(forwardView);
 	const float rightLength = length(rightView);
@@ -47,8 +51,8 @@ bool EvaluateFaceSdf(float2 uv, float3 forwardView, float3 rightView, float3 upV
 		abs(dot(forwardView, upView) / (forwardLength * upLength)) > 0.1 ||
 		abs(dot(rightView, upView) / (rightLength * upLength)) > 0.1)
 		return false;
-	if (dot(cross(rightView, forwardView), upView) / (rightLength * forwardLength * upLength) < 0.75)
-		return false;  // Contract: cross(Right, Forward) = Up; reflected bases fail closed.
+	if (dot(cross(rightView, forwardView), upView) / (rightLength * forwardLength * upLength) * viewParity < 0.75)
+		return false;  // Undo view-space parity before rejecting a reflected profile or skinned basis.
 
 	forwardView *= rcp(forwardLength);
 	rightView -= forwardView * dot(forwardView, rightView);
@@ -61,7 +65,7 @@ bool EvaluateFaceSdf(float2 uv, float3 forwardView, float3 rightView, float3 upV
 	if (!isfinite(orthogonalUpLength) || orthogonalUpLength < 1.0e-8)
 		return false;
 	upView *= rsqrt(orthogonalUpLength);
-	if (dot(cross(rightView, forwardView), upView) < 0.75)
+	if (dot(cross(rightView, forwardView), upView) * viewParity < 0.75)
 		return false;
 
 	uint width, height;

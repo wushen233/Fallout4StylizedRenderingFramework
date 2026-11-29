@@ -113,6 +113,11 @@ int main()
 	assert(!IsAcceptableDrawBasis(forward, Float3{ 2.0f, 0.0f, 0.0f }, up));   // Nonuniform scale.
 	assert(!IsAcceptableDrawBasis(forward, Float3{ -1.0f, 0.0f, 0.0f }, up));  // Reflection.
 	assert(!IsAcceptableDrawBasis(forward, Float3{ 0.0f, 0.0f, 0.0f }, up));   // Degenerate.
+	assert(IsAcceptableViewBasis(forward, right, Float3{ 0.0f, 0.0f, -1.0f }, -1.0f));
+	assert(!IsAcceptableViewBasis(forward, right, Float3{ 0.0f, 0.0f, -1.0f }, 1.0f));
+	assert(!IsAcceptableViewBasis(forward, right, up, -1.0f));  // A reflected skinned basis remains invalid.
+	assert(!IsAcceptableViewBasis(forward, right, up, 0.0f));
+	assert(!IsAcceptableViewBasis(forward, right, up, std::numeric_limits<float>::quiet_NaN()));
 
 	constexpr std::array<Float3, 3> identityRows{
 		Float3{ 1.0f, 0.0f, 0.0f },
