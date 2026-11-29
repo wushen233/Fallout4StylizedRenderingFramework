@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DebugView.h"
+#include "FaceSdfLifecycle.h"
 #include "FaceSdfProfileCatalog.h"
 #include "Feature.h"
 #include "Render/PrepassExtraTargets.h"
@@ -38,6 +39,7 @@ namespace cs::features
 		bool DefaultEnabled() const override { return false; }
 		bool Configure(const toml::table&, std::string&) override;
 		void Load() override;
+		void DrawSettings() override;
 		void OnDataLoaded() override;
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
@@ -51,9 +53,12 @@ namespace cs::features
 		struct DrawConstants;
 		struct PublishedDebugPayload;
 		static void PrepareImmediateDraw(RE::BSRenderPass*, void*, bool) noexcept;
-		static bool IsCandidatePass(RE::BSRenderPass*, const Profile&, RE::Actor*&) noexcept;
+		static face_sdf::FaceSdfMatchResult IsCandidatePass(RE::BSRenderPass*, const Profile&, RE::Actor*&) noexcept;
 		bool HasActiveProfile() const noexcept;
 		std::size_t CountActiveProfiles() const noexcept;
+		std::size_t CountResolvedProfiles() const noexcept;
+		std::size_t CountReadyTextures() const noexcept;
+		void LogFinalReadinessIfComplete() noexcept;
 		bool HasRGBA8TransportTarget() const noexcept;
 		FeatureDebugTexture GetProducerPayloadDebugTexture() const;
 		void BindDraw(ID3D11DeviceContext*) noexcept;
@@ -61,15 +66,29 @@ namespace cs::features
 		void OnTransportPublication(const engine::PrepassExtraTargetPublication&) noexcept;
 		bool ValidateInjectionPrerequisites(std::string&) override;
 
-		std::atomic<std::shared_ptr<const ProfileSet>> _profiles;
+		face_sdf::AtomicSnapshot<ProfileSet> _profiles;
+		std::atomic<std::uint64_t> _immediateSetupCalls{ 0 };
+		std::atomic<std::uint64_t> _immediateDisabledDraws{ 0 };
+		std::atomic<std::uint64_t> _immediateResourcesNotReadyDraws{ 0 };
 		std::atomic<std::uint64_t> _profileMatchedDraws{ 0 };
-		std::atomic<std::uint64_t> _payloadBoundDraws{ 0 };
+		std::atomic<std::uint64_t> _payloadBindCalls{ 0 };
 		std::atomic<std::uint64_t> _fallbackDraws{ 0 };
+		std::atomic<std::uint64_t> _shapeMismatchDraws{ 0 };
+		std::atomic<std::uint64_t> _materialMismatchDraws{ 0 };
+		std::atomic<std::uint64_t> _ownershipUnresolvedDraws{ 0 };
+		std::atomic<std::uint64_t> _raceMismatchDraws{ 0 };
+		std::atomic<std::uint64_t> _noActiveProfileDraws{ 0 };
+		std::atomic<std::uint64_t> _rt6UnavailableDraws{ 0 };
+		std::atomic<std::uint64_t> _constantMapFailures{ 0 };
+		std::atomic<std::uint64_t> _shaderBindingCallbackCalls{ 0 };
+		std::atomic<std::uint64_t> _publicationCallbacks{ 0 };
+		std::atomic<std::uint64_t> _debugPublicationAccepted{ 0 };
+		std::atomic<std::uint64_t> _debugPublicationRejected{ 0 };
+		mutable std::atomic_bool _transportContributorActive{ false };
+		std::atomic_bool _readinessLogged{ false };
 		std::atomic<std::uint64_t> _profilesDiscovered{ 0 };
 		std::atomic<std::uint64_t> _profileFilesDiscovered{ 0 };
 		std::atomic<std::uint64_t> _profilesParsed{ 0 };
-		std::atomic<std::uint64_t> _racesResolved{ 0 };
-		std::atomic<std::uint64_t> _texturesReadyProfiles{ 0 };
 		std::atomic_bool _resourcesReady{ false };
 		winrt::com_ptr<ID3D11Buffer> _drawConstants;
 		winrt::com_ptr<ID3D11Buffer> _drawConstantsOff;
@@ -81,7 +100,5 @@ namespace cs::features
 		std::atomic<std::shared_ptr<const PublishedDebugPayload>> _publishedDebugPayload;
 		engine::PrepassExtraTargetId _transportTarget{};
 		bool _hasTransportTarget = false;
-		mutable std::mutex _telemetryMutex;
-		std::string _configurationState{ "no_explicit_profiles" };
 	};
 }

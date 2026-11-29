@@ -13,6 +13,7 @@
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSBuffer.h"
 
+#include <DearModdingUI/UI.h>
 #include <DirectXTex.h>
 #include <array>
 #include <charconv>
@@ -40,12 +41,17 @@ namespace cs::features
 	struct FaceSDF::Profile : face_sdf::ProfileDefinition
 	{
 		std::uint32_t raceFormId = 0;
+		face_sdf::DdsLoadState ddsState = face_sdf::DdsLoadState::kNotAttempted;
 		winrt::com_ptr<ID3D11ShaderResourceView> srv;
 	};
 
 	struct FaceSDF::ProfileSet
 	{
 		std::vector<Profile> values;
+		bool raceResolutionComplete = false;
+		bool ddsLoadComplete = false;
+		bool d3dResourcesReady = false;
+		bool d3dInitializationFailed = false;
 	};
 
 	struct alignas(16) FaceSDF::DrawConstants
@@ -86,22 +92,25 @@ namespace cs::features
 		thread_local std::size_t t_selectionOverflow = 0;
 
 		template <class Profile>
-		bool MatchesExplicitProfile(RE::BSRenderPass* a_pass, const Profile& a_profile, RE::Actor*& a_actor) noexcept
+		face_sdf::FaceSdfMatchResult MatchesExplicitProfile(RE::BSRenderPass* a_pass, const Profile& a_profile, RE::Actor*& a_actor) noexcept
 		{
 			a_actor = nullptr;
 			if (!a_pass || !a_pass->geometry)
-				return false;
+				return face_sdf::FaceSdfMatchResult::kShapeMismatch;
 			const auto* shapeName = a_pass->geometry->name.c_str();
 			if (!shapeName || std::string_view(shapeName) != a_profile.shape)
-				return false;
+				return face_sdf::FaceSdfMatchResult::kShapeMismatch;
 			auto* property = netimmerse_cast<RE::BSLightingShaderProperty*>(a_pass->GetShaderProperty());
 			auto* material = property ? static_cast<RE::BSLightingShaderMaterialBase*>(property->material) : nullptr;
 			if (!material || !face_sdf::IsFacePassDescriptorCompatible(
 								 a_pass->passEnum, material->GetFeature() == RE::BSShaderMaterial::Feature::kFace))
-				return false;
+				return face_sdf::FaceSdfMatchResult::kMaterialMismatch;
 			auto* reference = RE::TESObjectREFR::FindReferenceFor3D(a_pass->geometry);
 			a_actor = reference ? reference->As<RE::Actor>() : nullptr;
-			return a_actor && a_actor->race && a_actor->race->GetFormID() == a_profile.raceFormId;
+			if (!a_actor || !a_actor->race)
+				return face_sdf::FaceSdfMatchResult::kOwnershipUnresolved;
+			return a_actor->race->GetFormID() == a_profile.raceFormId ? face_sdf::FaceSdfMatchResult::kMatch :
+			                                                            face_sdf::FaceSdfMatchResult::kRaceMismatch;
 		}
 
 	}
@@ -131,14 +140,9 @@ namespace cs::features
 			static_cast<face_sdf::ProfileDefinition&>(profile) = std::move(definition);
 			parsed->values.push_back(std::move(profile));
 		}
-		_profiles.store(std::shared_ptr<const ProfileSet>(std::move(parsed)), std::memory_order_release);
-		{
-			std::scoped_lock lock(_telemetryMutex);
-			_configurationState = catalog.profiles.empty() ? "no_valid_profiles_native_fallback" : "profiles_parsed_waiting_for_data_loaded";
-		}
+		_profiles.Store(std::shared_ptr<const ProfileSet>(std::move(parsed)));
 		_resourcesReady.store(false, std::memory_order_release);
-		_racesResolved.store(0, std::memory_order_release);
-		_texturesReadyProfiles.store(0, std::memory_order_release);
+		_readinessLogged.store(false, std::memory_order_release);
 		L->info("Face SDF profile discovery: files={} entries_discovered={} profiles_loaded={}",
 			catalog.filesDiscovered, catalog.entriesDiscovered, catalog.profiles.size());
 		return true;
@@ -179,35 +183,53 @@ namespace cs::features
 
 	void FaceSDF::OnDataLoaded()
 	{
-		auto current = _profiles.load(std::memory_order_acquire);
-		auto resolved = std::make_shared<ProfileSet>();
-		if (current)
-			resolved->values = current->values;
+		const auto current = _profiles.Load();
 		auto* handler = RE::TESDataHandler::GetSingleton();
-		std::size_t count = 0;
-		for (auto& profile : resolved->values) {
-			auto* form = handler ? handler->LookupForm(profile.raceLocalFormId, profile.racePlugin) : nullptr;
-			auto* race = form ? form->As<RE::TESRace>() : nullptr;
-			if (!race) {
-				L->warn("Ignoring Face SDF profile {}: race {}:{:06X} is missing or not a RACE", profile.id, profile.racePlugin, profile.raceLocalFormId);
-				continue;
+		std::vector<face_sdf::RaceResolution> updates;
+		if (current)
+			updates.reserve(current->values.size());
+		if (current)
+			for (const auto& profile : current->values) {
+				auto* form = handler ? handler->LookupForm(profile.raceLocalFormId, profile.racePlugin) : nullptr;
+				auto* race = form ? form->As<RE::TESRace>() : nullptr;
+				if (!race) {
+					L->warn("Face SDF race resolution failed for {}: {}:{:06X} is missing or not a RACE", profile.id, profile.racePlugin, profile.raceLocalFormId);
+					updates.push_back({ profile.id, 0 });
+				} else {
+					updates.push_back({ profile.id, race->GetFormID() });
+				}
 			}
-			profile.raceFormId = race->GetFormID();
-			++count;
-		}
-		_racesResolved.store(count, std::memory_order_release);
-		_profiles.store(std::shared_ptr<const ProfileSet>(std::move(resolved)), std::memory_order_release);
-		{
-			std::scoped_lock lock(_telemetryMutex);
-			_configurationState = count == 0 ? "profiles_unresolved" : "profiles_resolved";
-		}
-		L->info("Face SDF race resolution: profiles_resolved={} profiles_loaded={}", count, _profilesParsed.load(std::memory_order_acquire));
+		_profiles.Update([&](ProfileSet& a_next) {
+			face_sdf::PublishRaceResolution(a_next, updates, [](Profile& a_profile, const face_sdf::RaceResolution& a_update) {
+				a_profile.raceFormId = a_update.formId;
+			});
+		});
+		L->info("Face SDF race resolution: profiles_resolved={} profiles_loaded={}", CountResolvedProfiles(), _profilesParsed.load(std::memory_order_acquire));
+		LogFinalReadinessIfComplete();
 	}
 
 	void FaceSDF::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		if (!ShaderInjectionFeature::_registrationsReady.load(std::memory_order_acquire) || !a_device)
+		const auto markDdsFailure = [&](face_sdf::DdsLoadState a_state, bool a_d3dFailed) {
+			_profiles.Update([&](ProfileSet& a_next) {
+				for (auto& profile : a_next.values) {
+					profile.ddsState = a_state;
+					profile.srv = nullptr;
+				}
+				a_next.ddsLoadComplete = true;
+				a_next.d3dResourcesReady = false;
+				a_next.d3dInitializationFailed = a_d3dFailed;
+			});
+			_resourcesReady.store(false, std::memory_order_release);
+			_consumerReady.store(false, std::memory_order_release);
+		};
+		if (!ShaderInjectionFeature::_registrationsReady.load(std::memory_order_acquire) || !a_device) {
+			L->error("Face SDF D3D11 initialization unavailable: registration_ready={} device_present={}",
+				ShaderInjectionFeature::_registrationsReady.load(std::memory_order_acquire), a_device != nullptr);
+			markDdsFailure(face_sdf::DdsLoadState::kDeviceUnavailable, true);
+			LogFinalReadinessIfComplete();
 			return;
+		}
 		try {
 			auto drawDesc = buffer::ConstantBufferDesc<DrawConstants>();
 			DX::ThrowIfFailed(a_device->CreateBuffer(&drawDesc, nullptr, _drawConstants.put()));
@@ -234,66 +256,69 @@ namespace cs::features
 			DX::ThrowIfFailed(a_device->CreateBuffer(&consumerDesc, &consumerOffData, _consumerConstantsOff.put()));
 			cs::render::annotation::SetName(_consumerConstants.get(), "FaceSDF/ConsumerConstants");
 			cs::render::annotation::SetName(_consumerConstantsOff.get(), "FaceSDF/ConsumerConstantsOff");
-			auto current = _profiles.load(std::memory_order_acquire);
-			auto prepared = std::make_shared<ProfileSet>();
-			if (current)
-				prepared->values = current->values;
-			std::size_t loaded = 0;
-			for (auto& profile : prepared->values) {
-				if (!profile.raceFormId) {
-					L->warn("Skipping Face SDF texture load for unresolved race profile {}", profile.id);
-					continue;
-				}
-				DirectX::ScratchImage image;
-				DirectX::TexMetadata metadata{};
-				if (FAILED(DirectX::LoadFromDDSFile(profile.texturePath.c_str(), DirectX::DDS_FLAGS_NONE, &metadata, image)) ||
-					metadata.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || metadata.arraySize != 1 ||
-					!face_sdf::IsTextureFormatCompatible(profile.encoding, static_cast<unsigned int>(metadata.format))) {
-					L->warn("Ignoring Face SDF profile {}: DDS format does not match its encoding", profile.id);
-					continue;
-				}
-				try {
-					winrt::com_ptr<ID3D11ShaderResourceView> srv;
-					DX::ThrowIfFailed(DirectX::CreateShaderResourceView(a_device, image.GetImages(), image.GetImageCount(), metadata, srv.put()));
-					cs::render::annotation::SetName(srv.get(), std::format("FaceSDF/{}", profile.id));
-					profile.srv = std::move(srv);
-					++loaded;
-				} catch (const std::exception& error) {
-					L->warn("Ignoring Face SDF profile {}: DDS resource creation failed: {}", profile.id, error.what());
-				}
-			}
-			_profiles.store(std::shared_ptr<const ProfileSet>(std::move(prepared)), std::memory_order_release);
-			_texturesReadyProfiles.store(loaded, std::memory_order_release);
-			_resourcesReady.store(loaded != 0, std::memory_order_release);
-			_consumerReady.store(true, std::memory_order_release);
-			Log()->info(
-				"Face SDF initialization: shader_registration=succeeded feature_effective_enabled={} profiles_discovered={} "
-				"profiles_loaded={} races_resolved={} dds_resource_ready={} textures_ready={} profile_files={}",
-				IsEnabled(),
-				_profilesDiscovered.load(std::memory_order_acquire),
-				_profilesParsed.load(std::memory_order_acquire),
-				_racesResolved.load(std::memory_order_acquire),
-				_resourcesReady.load(std::memory_order_acquire),
-				loaded,
-				_profileFilesDiscovered.load(std::memory_order_acquire));
+			struct TextureUpdate : face_sdf::DdsLoadResult
 			{
-				std::scoped_lock lock(_telemetryMutex);
-				_configurationState = loaded == 0 ?
-				                          (_profilesParsed.load(std::memory_order_relaxed) == 0 ? "no_valid_profiles_native_fallback" : "profiles_without_valid_sdf_resource") :
-				                          "profiles_ready";
-			}
-			L->info("Face SDF readiness: feature_effective_enabled={} active_profiles={}", IsEnabled(), IsEnabled() ? CountActiveProfiles() : 0);
+				winrt::com_ptr<ID3D11ShaderResourceView> srv;
+			};
+			const auto current = _profiles.Load();
+			std::vector<TextureUpdate> updates;
+			if (current)
+				updates.reserve(current->values.size());
+			if (current)
+				for (const auto& profile : current->values) {
+					TextureUpdate update;
+					update.id = profile.id;
+					DirectX::ScratchImage image;
+					DirectX::TexMetadata metadata{};
+					const auto loadResult = DirectX::LoadFromDDSFile(profile.texturePath.c_str(), DirectX::DDS_FLAGS_NONE, &metadata, image);
+					if (FAILED(loadResult)) {
+						update.state = face_sdf::DdsLoadState::kOpenFailed;
+						L->warn("Face SDF DDS open failed for {}: HRESULT=0x{:08X}", profile.id, static_cast<std::uint32_t>(loadResult));
+						updates.push_back(std::move(update));
+						continue;
+					}
+					if (metadata.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || metadata.arraySize != 1 ||
+						!face_sdf::IsTextureFormatCompatible(profile.encoding, static_cast<unsigned int>(metadata.format))) {
+						update.state = face_sdf::DdsLoadState::kIncompatible;
+						L->warn("Face SDF DDS is incompatible with profile {}: format={} dimension={} array_size={}",
+							profile.id, static_cast<unsigned int>(metadata.format), static_cast<unsigned int>(metadata.dimension), metadata.arraySize);
+						updates.push_back(std::move(update));
+						continue;
+					}
+					try {
+						DX::ThrowIfFailed(DirectX::CreateShaderResourceView(a_device, image.GetImages(), image.GetImageCount(), metadata, update.srv.put()));
+						cs::render::annotation::SetName(update.srv.get(), std::format("FaceSDF/{}", profile.id));
+						update.state = face_sdf::DdsLoadState::kReady;
+					} catch (const std::exception& error) {
+						update.state = face_sdf::DdsLoadState::kSrvCreationFailed;
+						L->warn("Face SDF SRV creation failed for {}: {}", profile.id, error.what());
+					}
+					updates.push_back(std::move(update));
+				}
+			_profiles.Update([&](ProfileSet& a_next) {
+				face_sdf::PublishDdsResults(a_next, updates, true, false, [](Profile& a_profile, TextureUpdate& a_update) {
+					a_profile.ddsState = a_update.state;
+					a_profile.srv = std::move(a_update.srv);
+				});
+			});
+			_resourcesReady.store(true, std::memory_order_release);
+			_consumerReady.store(true, std::memory_order_release);
+			L->info("Face SDF DDS load: attempted={} succeeded={} open_failed={} incompatible={} srv_failed={}",
+				updates.size(), CountReadyTextures(),
+				std::ranges::count_if(updates, [](const auto& a_update) { return a_update.state == face_sdf::DdsLoadState::kOpenFailed; }),
+				std::ranges::count_if(updates, [](const auto& a_update) { return a_update.state == face_sdf::DdsLoadState::kIncompatible; }),
+				std::ranges::count_if(updates, [](const auto& a_update) { return a_update.state == face_sdf::DdsLoadState::kSrvCreationFailed; }));
+			LogFinalReadinessIfComplete();
 		} catch (const std::exception& a_error) {
 			L->error("Face SDF resources unavailable; keeping Native rendering: {}", a_error.what());
-			_resourcesReady.store(false, std::memory_order_release);
-			_texturesReadyProfiles.store(0, std::memory_order_release);
-			_consumerReady.store(false, std::memory_order_release);
 			_consumerConstants = nullptr;
 			_consumerConstantsOff = nullptr;
+			markDdsFailure(face_sdf::DdsLoadState::kDeviceUnavailable, true);
+			LogFinalReadinessIfComplete();
 		}
 	}
 
-	bool FaceSDF::IsCandidatePass(RE::BSRenderPass* a_pass, const Profile& a_profile, RE::Actor*& a_actor) noexcept
+	face_sdf::FaceSdfMatchResult FaceSDF::IsCandidatePass(RE::BSRenderPass* a_pass, const Profile& a_profile, RE::Actor*& a_actor) noexcept
 	{
 		return MatchesExplicitProfile(a_pass, a_profile, a_actor);
 	}
@@ -321,14 +346,40 @@ namespace cs::features
 		}
 		t_selectionStack[t_selectionDepth++] = std::move(t_selection);
 		t_selection = { .owner = self, .pass = a_pass };
-		if (!self->IsEnabled() || !self->_resourcesReady.load(std::memory_order_acquire))
+		self->_immediateSetupCalls.fetch_add(1, std::memory_order_relaxed);
+		if (!self->IsEnabled()) {
+			self->_immediateDisabledDraws.fetch_add(1, std::memory_order_relaxed);
 			return;
-		const auto profiles = self->_profiles.load(std::memory_order_acquire);
+		}
+		if (!self->_resourcesReady.load(std::memory_order_acquire)) {
+			self->_immediateResourcesNotReadyDraws.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		const auto profiles = self->_profiles.Load();
 		if (!profiles)
 			return;
+		bool shapeMatched = false;
+		bool materialMatched = false;
+		bool ownershipResolved = false;
+		bool raceMatched = false;
 		for (const auto& profile : profiles->values) {
+			if (!face_sdf::IsActiveProfile(profile))
+				continue;
 			RE::Actor* actor = nullptr;
-			if (!profile.raceFormId || !profile.srv || !IsCandidatePass(a_pass, profile, actor))
+			const auto result = IsCandidatePass(a_pass, profile, actor);
+			if (result == face_sdf::FaceSdfMatchResult::kShapeMismatch)
+				continue;
+			shapeMatched = true;
+			if (result == face_sdf::FaceSdfMatchResult::kMaterialMismatch)
+				continue;
+			materialMatched = true;
+			if (result == face_sdf::FaceSdfMatchResult::kOwnershipUnresolved)
+				continue;
+			ownershipResolved = true;
+			if (result == face_sdf::FaceSdfMatchResult::kRaceMismatch)
+				continue;
+			raceMatched = true;
+			if (result != face_sdf::FaceSdfMatchResult::kMatch)
 				continue;
 			auto& constants = t_selection.constants;
 			std::copy(profile.forward.begin(), profile.forward.end(), constants.begin());
@@ -347,15 +398,32 @@ namespace cs::features
 			return;
 		}
 		self->_fallbackDraws.fetch_add(1, std::memory_order_relaxed);
+		if (std::ranges::none_of(profiles->values, face_sdf::IsActiveProfile<Profile>)) {
+			self->_noActiveProfileDraws.fetch_add(1, std::memory_order_relaxed);
+		} else if (!shapeMatched) {
+			self->_shapeMismatchDraws.fetch_add(1, std::memory_order_relaxed);
+		} else if (!materialMatched) {
+			self->_materialMismatchDraws.fetch_add(1, std::memory_order_relaxed);
+		} else if (!ownershipResolved) {
+			self->_ownershipUnresolvedDraws.fetch_add(1, std::memory_order_relaxed);
+		} else if (!raceMatched) {
+			self->_raceMismatchDraws.fetch_add(1, std::memory_order_relaxed);
+		} else {
+			self->_materialMismatchDraws.fetch_add(1, std::memory_order_relaxed);
+		}
 	}
 
 	void FaceSDF::BindDraw(ID3D11DeviceContext* a_context) noexcept
 	{
 		if (!a_context || !_drawConstants)
 			return;
-		const bool eligible = t_selection.owner == this && t_selection.pass == engine::GetCurrentImmediatePrepassPass() &&
-		                      t_selection.eligible && IsEnabled() && _resourcesReady.load(std::memory_order_acquire) &&
-		                      HasRGBA8TransportTarget();
+		_shaderBindingCallbackCalls.fetch_add(1, std::memory_order_relaxed);
+		const bool selected = t_selection.owner == this && t_selection.pass == engine::GetCurrentImmediatePrepassPass() &&
+		                      t_selection.eligible && IsEnabled() && _resourcesReady.load(std::memory_order_acquire);
+		const bool targetReady = selected && HasRGBA8TransportTarget();
+		if (selected && !targetReady)
+			_rt6UnavailableDraws.fetch_add(1, std::memory_order_relaxed);
+		const bool eligible = selected && targetReady;
 		auto* constants = _drawConstantsOff.get();
 		if (eligible) {
 			D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -363,6 +431,8 @@ namespace cs::features
 				std::memcpy(mapped.pData, t_selection.constants.data(), sizeof(t_selection.constants));
 				a_context->Unmap(_drawConstants.get(), 0);
 				constants = _drawConstants.get();
+			} else {
+				_constantMapFailures.fetch_add(1, std::memory_order_relaxed);
 			}
 		}
 		if (!constants)
@@ -375,7 +445,7 @@ namespace cs::features
 			auto* sampler = render::GetLinearClampSampler();
 			engine::BindInjectionSamplers(a_context, render::kFaceSdfSamplerSlot.first, 1, &sampler);
 			if (eligible && constants == _drawConstants.get()) {
-				_payloadBoundDraws.fetch_add(1, std::memory_order_relaxed);
+				_payloadBindCalls.fetch_add(1, std::memory_order_relaxed);
 				if (const auto* graphics = engine::GetGraphicsState())
 					_payloadFrameStamp.store((static_cast<std::uint64_t>(graphics->frameCount) << 1) | 1u, std::memory_order_release);
 			}
@@ -384,6 +454,7 @@ namespace cs::features
 
 	void FaceSDF::OnTransportPublication(const engine::PrepassExtraTargetPublication& a_publication) noexcept
 	{
+		_publicationCallbacks.fetch_add(1, std::memory_order_relaxed);
 		_publishedDebugPayload.store(nullptr, std::memory_order_release);
 		if (!_producerDebugSelected.load(std::memory_order_acquire))
 			return;
@@ -393,16 +464,22 @@ namespace cs::features
 				a_publication.actualFormat == DXGI_FORMAT_R8G8B8A8_UNORM, a_publication.rgba8Fallback,
 				_payloadFrameStamp.load(std::memory_order_acquire) == payloadStamp,
 				a_publication.resourceGeneration, a_publication.publishedGeneration, a_publication.publicationId,
-				a_publication.frameSerial, a_publication.frameSerial))
+				a_publication.frameSerial, a_publication.frameSerial)) {
+			_debugPublicationRejected.fetch_add(1, std::memory_order_relaxed);
 			return;
+		}
 
 		auto* const srv = engine::GetPrepassExtraTargetSRV(_transportTarget);
-		if (!srv)
+		if (!srv) {
+			_debugPublicationRejected.fetch_add(1, std::memory_order_relaxed);
 			return;
+		}
 		D3D11_SHADER_RESOURCE_VIEW_DESC descriptor{};
 		srv->GetDesc(&descriptor);
-		if (descriptor.Format != DXGI_FORMAT_R8G8B8A8_UNORM)
+		if (descriptor.Format != DXGI_FORMAT_R8G8B8A8_UNORM) {
+			_debugPublicationRejected.fetch_add(1, std::memory_order_relaxed);
 			return;
+		}
 
 		auto snapshot = std::make_shared<PublishedDebugPayload>();
 		snapshot->texture.copy_from(srv);
@@ -410,25 +487,67 @@ namespace cs::features
 		snapshot->publicationId = a_publication.publicationId;
 		snapshot->frameSerial = a_publication.frameSerial;
 		_publishedDebugPayload.store(std::move(snapshot), std::memory_order_release);
+		_debugPublicationAccepted.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	bool FaceSDF::HasActiveProfile() const noexcept
 	{
-		if (!IsEnabled() || !_resourcesReady.load(std::memory_order_acquire))
+		if (!IsEnabled() || !_resourcesReady.load(std::memory_order_acquire)) {
+			_transportContributorActive.store(false, std::memory_order_release);
 			return false;
-		const auto profiles = _profiles.load(std::memory_order_acquire);
-		return profiles && std::ranges::any_of(profiles->values, [](const Profile& a_profile) {
-			return a_profile.raceFormId != 0 && static_cast<bool>(a_profile.srv);
-		});
+		}
+		const auto profiles = _profiles.Load();
+		const bool active = profiles && std::ranges::any_of(profiles->values, face_sdf::IsActiveProfile<Profile>);
+		_transportContributorActive.store(active, std::memory_order_release);
+		return active;
 	}
 
 	std::size_t FaceSDF::CountActiveProfiles() const noexcept
 	{
-		const auto profiles = _profiles.load(std::memory_order_acquire);
+		const auto profiles = _profiles.Load();
+		return profiles ? static_cast<std::size_t>(std::ranges::count_if(profiles->values, face_sdf::IsActiveProfile<Profile>)) :
+		                  0;
+	}
+
+	std::size_t FaceSDF::CountResolvedProfiles() const noexcept
+	{
+		const auto profiles = _profiles.Load();
 		return profiles ? static_cast<std::size_t>(std::ranges::count_if(profiles->values, [](const Profile& a_profile) {
-			return a_profile.raceFormId != 0 && static_cast<bool>(a_profile.srv);
+			return a_profile.raceFormId != 0;
 		})) :
 		                  0;
+	}
+
+	std::size_t FaceSDF::CountReadyTextures() const noexcept
+	{
+		const auto profiles = _profiles.Load();
+		return profiles ? static_cast<std::size_t>(std::ranges::count_if(profiles->values, [](const Profile& a_profile) {
+			return a_profile.ddsState == face_sdf::DdsLoadState::kReady && static_cast<bool>(a_profile.srv);
+		})) :
+		                  0;
+	}
+
+	void FaceSDF::LogFinalReadinessIfComplete() noexcept
+	{
+		const auto profiles = _profiles.Load();
+		if (!profiles || !profiles->raceResolutionComplete || !profiles->ddsLoadComplete ||
+			_readinessLogged.exchange(true, std::memory_order_acq_rel))
+			return;
+		const auto openFailed = std::ranges::count_if(profiles->values, [](const Profile& a_profile) {
+			return a_profile.ddsState == face_sdf::DdsLoadState::kOpenFailed;
+		});
+		const auto incompatible = std::ranges::count_if(profiles->values, [](const Profile& a_profile) {
+			return a_profile.ddsState == face_sdf::DdsLoadState::kIncompatible;
+		});
+		const auto srvFailed = std::ranges::count_if(profiles->values, [](const Profile& a_profile) {
+			return a_profile.ddsState == face_sdf::DdsLoadState::kSrvCreationFailed;
+		});
+		L->info(
+			"Face SDF final readiness: feature_enabled={} discovered={} parsed={} races_resolved={} textures_ready={} "
+			"active_profiles={} dds_open_failed={} dds_incompatible={} srv_failed={} d3d_resources_ready={} d3d_initialization_failed={}",
+			IsEnabled(), _profilesDiscovered.load(std::memory_order_acquire), profiles->values.size(),
+			CountResolvedProfiles(), CountReadyTextures(), IsEnabled() ? CountActiveProfiles() : 0,
+			openFailed, incompatible, srvFailed, profiles->d3dResourcesReady, profiles->d3dInitializationFailed);
 	}
 
 	bool FaceSDF::HasRGBA8TransportTarget() const noexcept
@@ -447,6 +566,7 @@ namespace cs::features
 	{
 		if (!a_context || !_consumerReady.load(std::memory_order_acquire) || !_consumerConstants)
 			return;
+		_shaderBindingCallbackCalls.fetch_add(1, std::memory_order_relaxed);
 		const bool valid = IsEnabled() && _resourcesReady.load(std::memory_order_acquire) &&
 		                   engine::ValidateParallaxFaceTransportConsumerView(a_context, nullptr, nullptr);
 		auto* buffer = valid ? _consumerConstants.get() : _consumerConstantsOff.get();
@@ -466,49 +586,87 @@ namespace cs::features
 
 	void FaceSDF::CollectTelemetry(telemetry::Sink& a_sink) const
 	{
-		const auto profiles = _profiles.load(std::memory_order_acquire);
-		std::string configuration;
-		{
-			std::scoped_lock lock(_telemetryMutex);
-			configuration = _configurationState;
-		}
+		const auto profiles = _profiles.Load();
 		a_sink.Field("profiles", profiles ? profiles->values.size() : 0)
 			.Field("profiles_discovered", _profilesDiscovered.load(std::memory_order_relaxed))
 			.Field("profile_files_discovered", _profileFilesDiscovered.load(std::memory_order_relaxed))
 			.Field("profiles_parsed", _profilesParsed.load(std::memory_order_relaxed))
-			.Field("races_resolved", _racesResolved.load(std::memory_order_relaxed))
-			.Field("textures_ready_profiles", _texturesReadyProfiles.load(std::memory_order_relaxed))
+			.Field("race_resolution_complete", profiles && profiles->raceResolutionComplete)
+			.Field("dds_load_complete", profiles && profiles->ddsLoadComplete)
+			.Field("races_resolved", CountResolvedProfiles())
+			.Field("textures_ready_profiles", CountReadyTextures())
 			.Field("active_profiles", IsEnabled() ? CountActiveProfiles() : 0)
 			.Field("resources_ready", _resourcesReady.load(std::memory_order_relaxed))
 			.Field("consumer_ready", _consumerReady.load(std::memory_order_relaxed))
 			.Field("profile_match_route", std::string_view("immediate_setup_geometry_only"))
+			.Field("immediate_setup_calls", _immediateSetupCalls.load(std::memory_order_relaxed))
+			.Field("immediate_disabled_draws", _immediateDisabledDraws.load(std::memory_order_relaxed))
+			.Field("immediate_resources_not_ready_draws", _immediateResourcesNotReadyDraws.load(std::memory_order_relaxed))
 			.Field("immediate_profile_matched_draws", _profileMatchedDraws.load(std::memory_order_relaxed))
-			.Field("immediate_payload_bound_pixel_stages", _payloadBoundDraws.load(std::memory_order_relaxed))
+			.Field("immediate_payload_bind_calls", _payloadBindCalls.load(std::memory_order_relaxed))
 			.Field("immediate_fallback_draws", _fallbackDraws.load(std::memory_order_relaxed))
+			.Field("immediate_shape_mismatch_draws", _shapeMismatchDraws.load(std::memory_order_relaxed))
+			.Field("immediate_material_descriptor_mismatch_draws", _materialMismatchDraws.load(std::memory_order_relaxed))
+			.Field("immediate_ownership_unresolved_draws", _ownershipUnresolvedDraws.load(std::memory_order_relaxed))
+			.Field("immediate_race_mismatch_draws", _raceMismatchDraws.load(std::memory_order_relaxed))
+			.Field("immediate_no_active_profile_draws", _noActiveProfileDraws.load(std::memory_order_relaxed))
+			.Field("transport_contributor_active", _transportContributorActive.load(std::memory_order_relaxed))
+			.Field("shader_binding_callback_calls", _shaderBindingCallbackCalls.load(std::memory_order_relaxed))
+			.Field("rt6_unavailable_draws", _rt6UnavailableDraws.load(std::memory_order_relaxed))
+			.Field("constant_map_failures", _constantMapFailures.load(std::memory_order_relaxed))
+			.Field("publication_callbacks", _publicationCallbacks.load(std::memory_order_relaxed))
+			.Field("debug_publication_accepted", _debugPublicationAccepted.load(std::memory_order_relaxed))
+			.Field("debug_publication_rejected", _debugPublicationRejected.load(std::memory_order_relaxed))
 			.Field("command_buffer_profile_matched_draws", 0)
-			.Field("command_buffer_payload_bound_pixel_stages", 0)
+			.Field("command_buffer_payload_bind_calls", 0)
 			.Field("command_buffer_policy", std::string_view("unassociated_replay_native_fallback"))
-			.Field("lighting_consumer_veto", std::string_view("view_identity_and_writer_coverage_unverified"))
-			.Field("configuration", configuration);
+			.Field("lighting_consumer_veto", std::string_view("view_identity_and_writer_coverage_unverified"));
 	}
 
 	std::string FaceSDF::GetFeatureSummary() const
 	{
+		const auto profiles = _profiles.Load();
 		const auto discovered = _profilesDiscovered.load(std::memory_order_acquire);
 		const auto loaded = _profilesParsed.load(std::memory_order_acquire);
-		const auto races = _racesResolved.load(std::memory_order_acquire);
-		const auto textures = _texturesReadyProfiles.load(std::memory_order_acquire);
+		const auto races = CountResolvedProfiles();
+		const auto textures = CountReadyTextures();
 		const auto active = IsEnabled() ? CountActiveProfiles() : 0;
-		std::string state;
-		{
-			std::scoped_lock lock(_telemetryMutex);
-			state = _configurationState;
-		}
-		return std::format(
-			"Profiles loaded: {} (discovered {}) | Race resolved: {} | Textures ready: {} | Active profiles: {}{}",
-			loaded, discovered, races, textures, active,
-			!IsEnabled() ? " | Status: disabled" : active == 0 ? " | Native fallback: " + state :
-																 "");
+		const bool raceDone = profiles && profiles->raceResolutionComplete;
+		const bool ddsDone = profiles && profiles->ddsLoadComplete;
+		const auto raceFailures = loaded > races ? loaded - races : 0;
+		const auto ddsFailures = loaded > textures ? loaded - textures : 0;
+		const auto status = !IsEnabled() ? std::string("disabled") :
+		                    active != 0  ? std::string("ready") :
+		                    loaded == 0  ? std::string("no valid Profiles; Native fallback") :
+		                    !raceDone    ? std::string("waiting for DataLoaded") :
+		                    !ddsDone     ? std::string("waiting for D3D11 resources") :
+		                                   std::format("Native fallback (Race failures {}, DDS failures {}, D3D init failed {})",
+											   raceFailures, ddsFailures, profiles->d3dInitializationFailed);
+		return std::format("Profiles loaded: {} (discovered {}) | Race resolved: {} | Textures ready: {} | Active profiles: {} | {}",
+			loaded, discovered, races, textures, active, status);
+	}
+
+	void FaceSDF::DrawSettings()
+	{
+		const auto summary = GetFeatureSummary();
+		dmui::ui::TextWrapped("%s", summary.c_str());
+		dmui::ui::TextDisabled(
+			"Immediate: setup=%llu matched=%llu payload-bind calls=%llu; rejects shape=%llu material=%llu owner=%llu race=%llu; RT6 unavailable=%llu. CommandBuffer replay remains Native.",
+			static_cast<unsigned long long>(_immediateSetupCalls.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_profileMatchedDraws.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_payloadBindCalls.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_shapeMismatchDraws.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_materialMismatchDraws.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_ownershipUnresolvedDraws.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_raceMismatchDraws.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_rt6UnavailableDraws.load(std::memory_order_relaxed)));
+		dmui::ui::TextDisabled(
+			"RT6: contributor active=%s; shader callbacks=%llu; publication callbacks=%llu; debug publication accepted=%llu rejected=%llu. Counts are since startup.",
+			_transportContributorActive.load(std::memory_order_relaxed) ? "yes" : "no",
+			static_cast<unsigned long long>(_shaderBindingCallbackCalls.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_publicationCallbacks.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_debugPublicationAccepted.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(_debugPublicationRejected.load(std::memory_order_relaxed)));
 	}
 
 	std::span<const FeatureDebugView> FaceSDF::GetDebugViews() const noexcept
