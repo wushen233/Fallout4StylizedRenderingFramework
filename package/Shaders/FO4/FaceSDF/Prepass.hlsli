@@ -28,14 +28,20 @@ cbuffer FaceSdfProfile : register(b8)
 
 Texture2D<float4> FaceSdfTexture : register(t67);
 
-bool EvaluateFaceSdf(float2 uv, float3 forwardView, float3 rightView, float3 upView, float3 sunDirectionView, out float factor)
+bool EvaluateFaceSdf(
+	float2 uv,
+	float3 forwardView,
+	float3 rightView,
+	float3 upView,
+	float3 sunDirectionView,
+	float viewDeterminant,
+	out float factor)
 {
 	factor = 1.0;
 	if (FaceSdfParameters.x < 0.5 ||
 		any(!isfinite(float4(forwardView, 1.0))) || any(!isfinite(float4(rightView, 1.0))) ||
 		any(!isfinite(float4(upView, 1.0))) || any(!isfinite(float4(sunDirectionView, 1.0))))
 		return false;
-	const float viewDeterminant = dot(cross(WorldToView_row0.xyz, WorldToView_row1.xyz), WorldToView_row2.xyz);
 	if (!isfinite(viewDeterminant) || abs(viewDeterminant) < 1.0e-4)
 		return false;
 	const float viewParity = viewDeterminant < 0.0 ? -1.0 : 1.0;
