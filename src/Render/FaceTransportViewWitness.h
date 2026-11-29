@@ -2,6 +2,9 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <d3d11.h>
 #include <winrt/base.h>
 
@@ -59,7 +62,7 @@ namespace cs::engine::face_transport
 		D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
 		a_view->GetDesc(&desc);
 		if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || desc.Texture2D.MostDetailedMip != 0 ||
-			(desc.Texture2D.MipLevels != 1 && desc.Texture2D.MipLevels != UINT_MAX))
+			(desc.Texture2D.MipLevels != 1 && desc.Texture2D.MipLevels != (std::numeric_limits<UINT>::max)()))
 			return {};
 		return SingleTextureIdentity(a_view, a_width, a_height);
 	}
@@ -87,7 +90,10 @@ namespace cs::engine::face_transport
 		RasterMapping result;
 		if (!a_context)
 			return result;
-		UINT count = 1;
+		UINT count = 0;
+		a_context->RSGetViewports(&count, nullptr);
+		if (count != 1)
+			return result;
 		a_context->RSGetViewports(&count, &result.viewport);
 		const auto& vp = result.viewport;
 		if (count != 1 || !std::isfinite(vp.TopLeftX) || !std::isfinite(vp.TopLeftY) ||
@@ -103,7 +109,10 @@ namespace cs::engine::face_transport
 			result.scissorEnabled = desc.ScissorEnable != FALSE;
 		}
 		if (result.scissorEnabled) {
-			count = 1;
+			count = 0;
+			a_context->RSGetScissorRects(&count, nullptr);
+			if (count != 1)
+				return result;
 			a_context->RSGetScissorRects(&count, &result.scissor);
 			if (count != 1 || result.scissor.left >= result.scissor.right || result.scissor.top >= result.scissor.bottom)
 				return result;

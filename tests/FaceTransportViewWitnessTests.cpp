@@ -1,0 +1,133 @@
+#include "Render/FaceTransportViewWitness.h"
+
+#ifdef NDEBUG
+#	undef NDEBUG
+#endif
+
+#include <cassert>
+
+namespace
+{
+	using namespace cs::engine::face_transport;
+	constexpr UINT kExtent = 32;
+
+	struct Color
+	{
+		winrt::com_ptr<ID3D11Texture2D> texture;
+		winrt::com_ptr<ID3D11RenderTargetView> rtv;
+		winrt::com_ptr<ID3D11ShaderResourceView> srv;
+	};
+
+	Color CreateColor(ID3D11Device* a_device)
+	{
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = kExtent;
+		desc.Height = kExtent;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		desc.SampleDesc.Count = 1;
+		desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		Color color;
+		assert(SUCCEEDED(a_device->CreateTexture2D(&desc, nullptr, color.texture.put())));
+		assert(SUCCEEDED(a_device->CreateRenderTargetView(color.texture.get(), nullptr, color.rtv.put())));
+		assert(SUCCEEDED(a_device->CreateShaderResourceView(color.texture.get(), nullptr, color.srv.put())));
+		return color;
+	}
+}
+
+int main()
+{
+	using namespace cs::engine::face_transport;
+	winrt::com_ptr<ID3D11Device> device;
+	winrt::com_ptr<ID3D11DeviceContext> context;
+	assert(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+		D3D11_SDK_VERSION, device.put(), nullptr, context.put())));
+
+	const auto albedo = CreateColor(device.get());
+	const auto normal = CreateColor(device.get());
+	const auto material = CreateColor(device.get());
+	const auto payload = CreateColor(device.get());
+	const auto unrelated = CreateColor(device.get());
+
+	D3D11_TEXTURE2D_DESC depthDesc{};
+	depthDesc.Width = kExtent;
+	depthDesc.Height = kExtent;
+	depthDesc.MipLevels = 1;
+	depthDesc.ArraySize = 1;
+	depthDesc.Format = DXGI_FORMAT_R24G8_TYPELESS;
+	depthDesc.SampleDesc.Count = 1;
+	depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+	winrt::com_ptr<ID3D11Texture2D> depth;
+	assert(SUCCEEDED(device->CreateTexture2D(&depthDesc, nullptr, depth.put())));
+	D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+	dsvDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+	dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+	winrt::com_ptr<ID3D11DepthStencilView> dsv;
+	assert(SUCCEEDED(device->CreateDepthStencilView(depth.get(), &dsvDesc, dsv.put())));
+	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+	srvDesc.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+	srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+	srvDesc.Texture2D.MipLevels = 1;
+	winrt::com_ptr<ID3D11ShaderResourceView> depthSrv;
+	assert(SUCCEEDED(device->CreateShaderResourceView(depth.get(), &srvDesc, depthSrv.put())));
+
+	D3D11_BUFFER_DESC cbDesc{};
+	cbDesc.ByteWidth = 256;
+	cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	winrt::com_ptr<ID3D11Buffer> cb;
+	assert(SUCCEEDED(device->CreateBuffer(&cbDesc, nullptr, cb.put())));
+	auto* bound = cb.get();
+	context->PSSetConstantBuffers(12, 1, &bound);
+
+	const D3D11_VIEWPORT vp{ 0, 0, static_cast<float>(kExtent), static_cast<float>(kExtent), 0, 1 };
+	context->RSSetViewports(1, &vp);
+	const std::array<ID3D11RenderTargetView*, 7> outputs{ albedo.rtv.get(), normal.rtv.get(), material.rtv.get(), nullptr, nullptr, nullptr, payload.rtv.get() };
+	context->OMSetRenderTargets(static_cast<UINT>(outputs.size()), outputs.data(), dsv.get());
+	const auto producer = ReadProducerWitness(context.get(), kExtent, kExtent, 3);
+	assert(producer.Valid());
+
+	context->OMSetRenderTargets(0, nullptr, nullptr);
+	const std::array<ID3D11ShaderResourceView*, 4> inputs{ albedo.srv.get(), normal.srv.get(), material.srv.get(), depthSrv.get() };
+	context->PSSetShaderResources(0, static_cast<UINT>(inputs.size()), inputs.data());
+	auto* rt6 = payload.srv.get();
+	context->PSSetShaderResources(66, 1, &rt6);
+	const auto consumer = ReadConsumerWitness(context.get(), kExtent, kExtent, 3);
+	assert(producer.Matches(consumer));
+	assert(!producer.Matches(ReadConsumerWitness(context.get(), kExtent, kExtent, 4)));
+	assert(!ReadConsumerWitness(context.get(), kExtent + 1, kExtent, 3).Valid());
+
+	auto* wrong = unrelated.srv.get();
+	context->PSSetShaderResources(66, 1, &wrong);
+	assert(!producer.Matches(ReadConsumerWitness(context.get(), kExtent, kExtent, 3)));
+	context->PSSetShaderResources(66, 1, &rt6);
+
+	auto smaller = vp;
+	smaller.Width -= 1;
+	context->RSSetViewports(1, &smaller);
+	assert(!producer.Matches(ReadConsumerWitness(context.get(), kExtent, kExtent, 3)));
+	const std::array<D3D11_VIEWPORT, 2> multiple{ vp, smaller };
+	context->RSSetViewports(static_cast<UINT>(multiple.size()), multiple.data());
+	assert(!ReadRasterMapping(context.get()).valid);
+	context->RSSetViewports(1, &vp);
+
+	D3D11_RASTERIZER_DESC rasterDesc{};
+	rasterDesc.FillMode = D3D11_FILL_SOLID;
+	rasterDesc.CullMode = D3D11_CULL_NONE;
+	rasterDesc.DepthClipEnable = TRUE;
+	rasterDesc.ScissorEnable = TRUE;
+	winrt::com_ptr<ID3D11RasterizerState> raster;
+	assert(SUCCEEDED(device->CreateRasterizerState(&rasterDesc, raster.put())));
+	context->RSSetState(raster.get());
+	const D3D11_RECT scissor{ 0, 0, static_cast<LONG>(kExtent), static_cast<LONG>(kExtent) };
+	context->RSSetScissorRects(1, &scissor);
+	assert(!producer.Matches(ReadConsumerWitness(context.get(), kExtent, kExtent, 3)));
+	context->RSSetState(nullptr);
+
+	// Deliberately document the limit: a mutable CB identity still matches
+	// after content changes. This witness cannot authorize final lighting.
+	std::array<float, 64> changed{};
+	changed[0] = 2;
+	context->UpdateSubresource(cb.get(), 0, nullptr, changed.data(), 0, 0);
+	assert(producer.Matches(ReadConsumerWitness(context.get(), kExtent, kExtent, 3)));
+}
