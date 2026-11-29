@@ -19,6 +19,7 @@ int main()
 	using cs::engine::face_transport::RegisterContributorContract;
 	using cs::engine::face_transport::RequiresObservedWriterVeto;
 	using cs::engine::face_transport::RequiresRegistration;
+	using cs::engine::face_transport::ShouldObserveImmediateWriter;
 
 	const auto disabled = GetRegistrationPlan(false);
 	assert(!disabled.shaderBindings && !disabled.sharedTargetContributor);
@@ -127,6 +128,14 @@ int main()
 	assert(!CanConsume(true, true, false, true, true, true));  // SharedData pointer is not a view token.
 	assert(CanConsume(true, true, true, true, true, true));
 
+	// Only a normal immediate graphics flush contributes an observation.
+	assert(ShouldObserveImmediateWriter(false, false, false));
+	for (const bool outputOnly : { false, true }) {
+		for (const bool compute : { false, true }) {
+			for (const bool recordRoute : { false, true })
+				assert(ShouldObserveImmediateWriter(outputOnly, compute, recordRoute) == !(outputOnly || compute || recordRoute));
+		}
+	}
 	// Unknown, non-prepass and missing-output draws veto only active transport.
 	for (const bool writing : { false, true }) {
 		for (const bool recognized : { false, true }) {

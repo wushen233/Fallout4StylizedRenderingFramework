@@ -281,7 +281,7 @@ namespace cs::engine
 		RE::BSGraphics::PixelShader* pixel = nullptr;
 	};
 	void DispatchInjectionsForBoundPixelShader(
-		ID3D11DeviceContext* a_context, bool a_exactRecordDraw = false) noexcept;
+		ID3D11DeviceContext* a_context, bool a_observeWriter = false) noexcept;
 	NativeGraphicsShaderBinding ResolveNativeGraphicsShaderBinding(
 		RE::BSShader* a_shader,
 		std::uint32_t a_vertexShaderId,

@@ -2506,17 +2506,18 @@ namespace cs::engine
 	}
 
 	void DispatchInjectionsForBoundPixelShader(
-		ID3D11DeviceContext* a_context, bool a_exactRecordDraw) noexcept
+		ID3D11DeviceContext* a_context, bool a_observeWriter) noexcept
 	{
 		const auto* bound = FindBoundPixelBinding();
-		// Observe the exact record draw even when replacement dispatch cannot run.
-		// This is a negative-only check; a recognized variant is not writer proof.
-		if (a_exactRecordDraw && GetParallaxFaceTransportWritingRTV(a_context)) {
+		// Observe record draws and immediate graphics flushes even when replacement
+		// dispatch cannot run. Recognition is not positive writer proof.
+		if (a_observeWriter && GetParallaxFaceTransportWritingRTV(a_context)) {
 			const bool recognizedPrepass = bound && bound->target == ShaderInjectionTarget::kDeferredPrepass;
-			const bool hasPayloadOutput = recognizedPrepass &&
-			                              (bound->pixelVariant->effectiveDefines.contains("FACE_SDF") ||
-				                              bound->pixelVariant->effectiveDefines.contains("FACE_TRANSPORT_RGBA8") ||
-				                              bound->pixelVariant->effectiveDefines.contains("EXTENDED_MATERIALS"));
+			bool hasPayloadOutput = false;
+			if (recognizedPrepass) {
+				const auto& defines = bound->pixelVariant->effectiveDefines;
+				hasPayloadOutput = defines.contains("FACE_SDF") || defines.contains("FACE_TRANSPORT_RGBA8") || defines.contains("EXTENDED_MATERIALS");
+			}
 			if (face_transport::RequiresObservedWriterVeto(true, recognizedPrepass, hasPayloadOutput))
 				NotifyParallaxFaceTransportUnsupportedWriter();
 		}

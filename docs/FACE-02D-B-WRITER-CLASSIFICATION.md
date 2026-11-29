@@ -11,8 +11,10 @@ not positive writer proof; no proof flags are promoted.
 
 ## Outstanding evidence
 
-- Immediate/instanced/dynamic/particle routes and non-draw flushes are not
-  certified by these exact record anchors.
+- Immediate/instanced/dynamic/particle routes have conservative graphics-flush
+  observations after R1, but their flush-to-draw correspondence is not proven.
+  Output-only and compute flushes are excluded; exact record draws retain
+  their own final anchor.
 - Effective PS identity, actual MRT binding, G/B write masks, blend equations,
   depth/stencil, raster coverage and G-buffer ownership must still be verified.
 - Native and plugin writers outside the observed anchors, resource clears,
@@ -22,5 +24,16 @@ not positive writer proof; no proof flags are promoted.
 - The synthetic FACE_TRANSPORT_RGBA8 marker is not a real Face SDF sample.
 - Absence of an observed veto cannot establish coverage. Both existing positive
   View and writer proof gates remain false.
+
+## R1 — immediate graphics flush observation
+
+At the existing SetDirtyStates hook, after the engine flush, the same
+negative-only predicate now runs for normal graphics flushes within a tracked
+immediate draw route. It runs even if no replacement binding exists. It does
+not run for output-only flushes, compute flushes, or record-route flushes.
+The pre-existing dispatch behavior remains unchanged. False vetoes are
+conservative and may reduce future eligibility; missing flushes and native
+direct-device work are not proven covered. No positive coverage assertion
+follows from these observations.
 
 No new engine hooks, device-state queries, lighting activation or deployment.

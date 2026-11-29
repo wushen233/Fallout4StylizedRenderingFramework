@@ -173,6 +173,13 @@ namespace cs::engine::face_transport
 		       a_contextMatches && a_bindingAttempted && a_bindingConfirmed;
 	}
 
+	// A graphics flush inside an immediate route is a conservative observation,
+	// not an exact draw witness. Record draws have their own final anchor.
+	constexpr bool ShouldObserveImmediateWriter(bool a_outputStateOnly, bool a_compute, bool a_recordRoute) noexcept
+	{
+		return !a_outputStateOnly && !a_compute && !a_recordRoute;
+	}
+
 	// A recognized shader is only a candidate, not proof of OM or writer coverage.
 	constexpr bool RequiresObservedWriterVeto(bool a_transportWriting, bool a_recognizedPrepass, bool a_hasPayloadOutput) noexcept
 	{

@@ -4,6 +4,7 @@
 #include "Render/Engine.h"
 #include "Render/EngineCallSite.h"
 #include "Render/FaceTransportColorInvalidation.h"
+#include "Render/FaceTransportPublicationContract.h"
 #include "Render/FrameProfiler.h"
 #include "Render/HookRegistry.h"
 #include "Render/PrepassExtraTargets.h"
@@ -429,7 +430,8 @@ namespace cs::engine
 				if (dispatches) {
 					auto* rendererData = RE::BSGraphics::GetRendererData();
 					auto* context = rendererData ? reinterpret_cast<ID3D11DeviceContext*>(rendererData->context) : nullptr;
-					DispatchInjectionsForBoundPixelShader(context);
+					const bool observeWriter = face_transport::ShouldObserveImmediateWriter(a_outputStateOnly, a_compute, t_drawRoute == DrawRoute::kCommandBufferRecord);
+					DispatchInjectionsForBoundPixelShader(context, observeWriter);
 				}
 			}
 			static inline REL::Relocation<decltype(&RE::BSGraphics::SetDirtyStates)> func;
