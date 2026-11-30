@@ -221,6 +221,20 @@ namespace cs::engine::face_transport
 		kLighting
 	};
 
+	// Reasons accumulate for the entire lease. They are diagnostics, not proof.
+	enum class WriterVetoReason : std::uint32_t
+	{
+		kUnspecified = 1u << 0,
+		kMissingReplacement = 1u << 1,
+		kNonPrepass = 1u << 2,
+		kMissingPayloadOutput = 1u << 3,
+		kOutputState = 1u << 4,
+		kTerrainReplay = 1u << 5,
+		kTerrainQueueRejected = 1u << 6,
+		kTerrainExecutionRejected = 1u << 7,
+		kStockReplayFallback = 1u << 8
+	};
+
 	struct PassLifetime
 	{
 		std::uint64_t epoch = 0;
@@ -229,6 +243,7 @@ namespace cs::engine::face_transport
 		std::uint32_t frameSerial = 0;
 		PassPhase phase = PassPhase::kRetired;
 		bool unsupportedWriter = false;
+		std::uint32_t writerVetoReasons = 0;
 
 		void Retire() noexcept
 		{
@@ -236,6 +251,7 @@ namespace cs::engine::face_transport
 			resourceGeneration = 0;
 			publicationId = 0;
 			unsupportedWriter = false;
+			writerVetoReasons = 0;
 		}
 
 		void Begin(std::uint32_t a_frame) noexcept
@@ -248,10 +264,12 @@ namespace cs::engine::face_transport
 			phase = PassPhase::kWriting;
 		}
 
-		void ObserveUnsupportedWriter() noexcept
+		void ObserveUnsupportedWriter(WriterVetoReason a_reason = WriterVetoReason::kUnspecified) noexcept
 		{
-			if (phase != PassPhase::kRetired)
+			if (phase != PassPhase::kRetired) {
 				unsupportedWriter = true;
+				writerVetoReasons |= static_cast<std::uint32_t>(a_reason);
+			}
 		}
 
 		bool Publish(std::uint32_t a_frame, std::uint64_t a_generation, std::uint64_t a_publication) noexcept

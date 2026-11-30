@@ -52,6 +52,7 @@ int main(int a_argc, char** a_argv)
 	const auto albedo = CreateColor(device.get());
 	const auto normal = CreateColor(device.get());
 	const auto material = CreateColor(device.get());
+	const auto auxiliary = CreateColor(device.get());
 	const auto payload = CreateColor(device.get());
 	const auto unrelated = CreateColor(device.get());
 
@@ -87,7 +88,7 @@ int main(int a_argc, char** a_argv)
 
 	const D3D11_VIEWPORT vp{ 0, 0, static_cast<float>(kExtent), static_cast<float>(kExtent), 0, 1 };
 	context->RSSetViewports(1, &vp);
-	const std::array<ID3D11RenderTargetView*, 7> outputs{ albedo.rtv.get(), normal.rtv.get(), material.rtv.get(), nullptr, nullptr, nullptr, payload.rtv.get() };
+	const std::array<ID3D11RenderTargetView*, 7> outputs{ albedo.rtv.get(), normal.rtv.get(), material.rtv.get(), auxiliary.rtv.get(), nullptr, nullptr, payload.rtv.get() };
 	context->OMSetRenderTargets(static_cast<UINT>(outputs.size()), outputs.data(), dsv.get());
 	const auto producer = ReadProducerWitness(context.get(), kExtent, kExtent, 3);
 	assert(producer.Valid());
@@ -99,6 +100,21 @@ int main(int a_argc, char** a_argv)
 	context->PSSetShaderResources(66, 1, &rt6);
 	const auto consumer = ReadConsumerWitness(context.get(), kExtent, kExtent, 3);
 	assert(producer.Matches(consumer));
+	assert(!producer.MatchesDirectionalMRT3Candidate(consumer));
+	auto* auxInput = auxiliary.srv.get();
+	context->PSSetShaderResources(2, 1, &auxInput);
+	const auto mappedConsumer = ReadConsumerWitness(context.get(), kExtent, kExtent, 3);
+	assert(!producer.Matches(mappedConsumer));
+	assert(producer.MatchesDirectionalMRT3Candidate(mappedConsumer));
+	assert(!producer.MatchesDirectionalMRT3Candidate(ReadConsumerWitness(context.get(), kExtent, kExtent, 4)));
+	auto* unrelatedInput = unrelated.srv.get();
+	context->PSSetShaderResources(2, 1, &unrelatedInput);
+	assert(!producer.MatchesDirectionalMRT3Candidate(ReadConsumerWitness(context.get(), kExtent, kExtent, 3)));
+	ID3D11ShaderResourceView* absentInput = nullptr;
+	context->PSSetShaderResources(2, 1, &absentInput);
+	assert(!producer.MatchesDirectionalMRT3Candidate(ReadConsumerWitness(context.get(), kExtent, kExtent, 3)));
+	auto* materialInput = material.srv.get();
+	context->PSSetShaderResources(2, 1, &materialInput);
 	assert(!producer.Matches(ReadConsumerWitness(context.get(), kExtent, kExtent, 4)));
 	assert(!ReadConsumerWitness(context.get(), kExtent + 1, kExtent, 3).Valid());
 

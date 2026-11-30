@@ -618,7 +618,7 @@ namespace cs::engine
 					entry.producerVertexMatrices.Reset();
 					entry.producerPixelMatrices.Reset();
 				}
-			} else if (!entry.producerWitness.Matches(witness)) {
+			} else if (!entry.producerWitness.Matches(witness) || entry.producerWitness.producerMRT3.get() != witness.producerMRT3.get()) {
 				entry.producerWitnessAmbiguous = true;
 			}
 		}
@@ -676,18 +676,18 @@ namespace cs::engine
 				return;
 			const auto result = face_transport::ReadOutputStateWitness(a_context, a_expectedPS, entry.texture->rtv.get());
 			if (result != face_transport::OutputStateWitness::kCandidate)
-				entry.passLifetime.ObserveUnsupportedWriter();
+				entry.passLifetime.ObserveUnsupportedWriter(face_transport::WriterVetoReason::kOutputState);
 			L->info("Face output witness: epoch={} frame={} record={} sample={} result={} coverage_verified=false",
 				entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, budget.total, static_cast<unsigned>(result));
 			return;
 		}
 	}
 
-	void NotifyParallaxFaceTransportUnsupportedWriter() noexcept
+	void NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason a_reason) noexcept
 	{
 		for (auto& entry : g_entries)
 			if (entry.sharedParallax)
-				entry.passLifetime.ObserveUnsupportedWriter();
+				entry.passLifetime.ObserveUnsupportedWriter(a_reason);
 	}
 
 	bool ValidateParallaxFaceTransportConsumerView(
@@ -731,6 +731,15 @@ namespace cs::engine
 		// constant-buffer contents match. Do not promote this witness to a View proof.
 		if (g_witnessLogSamples < 4) {
 			++g_witnessLogSamples;
+			const auto& producer = found->producerWitness;
+			const auto resourceMatches = [&](std::size_t a_index) {
+				return producer.resources[a_index] && consumerWitness.resources[a_index] && producer.resources[a_index].get() == consumerWitness.resources[a_index].get();
+			};
+			L->info("Face witness attribution: epoch={} producer_valid={} consumer_valid={} b12_match={} raster_match={} mrt0_t0={} mrt1_t1={} mrt2_t2={} mrt3_t2={} depth_t3={} rt6_t66={} directional_mrt3_candidate={} writer_veto_mask={:#x}",
+				found->passLifetime.epoch, producer.Valid(), consumerWitness.Valid(), producer.perFrame.get() == consumerWitness.perFrame.get(),
+				producer.mapping.Matches(consumerWitness.mapping), resourceMatches(0), resourceMatches(1), resourceMatches(2),
+				producer.producerMRT3 && producer.producerMRT3.get() == consumerWitness.resources[2].get(), resourceMatches(3), resourceMatches(4),
+				producer.MatchesDirectionalMRT3Candidate(consumerWitness), found->passLifetime.writerVetoReasons);
 			L->info("Face transport witness: epoch={} frame={} publication={} resource_raster_match={} shared_data_match={} light_match={} unsupported_writer={} vertex_matrix_snapshot={} pixel_matrix_snapshot={} matrix_values_verified=false",
 				found->passLifetime.epoch, found->frameSerial, found->publicationId, resourceAndRasterMatch,
 				viewMatches, lightMatches, found->passLifetime.unsupportedWriter,

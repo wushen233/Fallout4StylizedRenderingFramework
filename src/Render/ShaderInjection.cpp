@@ -2519,9 +2519,14 @@ namespace cs::engine
 				const auto& defines = bound->pixelVariant->effectiveDefines;
 				hasPayloadOutput = defines.contains("FACE_SDF") || defines.contains("FACE_TRANSPORT_RGBA8") || defines.contains("EXTENDED_MATERIALS");
 			}
-			if (face_transport::RequiresObservedWriterVeto(true, recognizedPrepass, hasPayloadOutput))
-				NotifyParallaxFaceTransportUnsupportedWriter();
-			else if (bound->replaced.pixel)
+			if (face_transport::RequiresObservedWriterVeto(true, recognizedPrepass, hasPayloadOutput)) {
+				auto reason = face_transport::WriterVetoReason::kMissingPayloadOutput;
+				if (!bound)
+					reason = face_transport::WriterVetoReason::kMissingReplacement;
+				else if (!recognizedPrepass)
+					reason = face_transport::WriterVetoReason::kNonPrepass;
+				NotifyParallaxFaceTransportUnsupportedWriter(reason);
+			} else if (bound->replaced.pixel)
 				expectedWriterPS = reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
 		}
 		if (bound) {

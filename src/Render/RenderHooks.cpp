@@ -414,7 +414,7 @@ namespace cs::engine
 			if (invalidation.context) {
 				const bool executed = face_transport::ExecuteColorInvalidation(invalidation, [&]() noexcept { (a_context->*Draw)(a_args...); });
 				if (!executed)
-					NotifyParallaxFaceTransportUnsupportedWriter();
+					NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason::kTerrainExecutionRejected);
 			}
 		}
 
@@ -634,7 +634,7 @@ namespace cs::engine
 							hold.replay(hold.held);
 						})) {
 						// A failed or skipped feature callback may bypass its writer veto.
-						NotifyParallaxFaceTransportUnsupportedWriter();
+						NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason::kStockReplayFallback);
 						render::RunRenderCallback(nullptr, "Stock prepass replay", [&] {
 							for (const auto& bucket : hold.held)
 								ReplayHeldPrepassBucket(bucket);

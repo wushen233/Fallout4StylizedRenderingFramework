@@ -21,6 +21,10 @@ namespace cs
 
 namespace cs::engine
 {
+	namespace face_transport
+	{
+		enum class WriterVetoReason : std::uint32_t;
+	}
 	struct ShaderReplacementRegistration;
 
 	// A feature-owned target the deferred prepass writes beside the G-buffer.
@@ -85,7 +89,7 @@ namespace cs::engine
 	// earlier publication's snapshot.
 	[[nodiscard]] ID3D11ShaderResourceView* GetParallaxFaceTransportMatrixWitness(ID3D11DeviceContext* a_context, bool a_vertex, bool a_lighting) noexcept;
 	// An unsupported writer vetoes its current pass without disabling the writer.
-	void NotifyParallaxFaceTransportUnsupportedWriter() noexcept;
+	void NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason a_reason) noexcept;
 	[[nodiscard]] ID3D11RenderTargetView* GetParallaxFaceTransportWritingRTV(ID3D11DeviceContext* a_context) noexcept;
 	// Bounded, negative-only diagnostic after feature bindings are complete.
 	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw) noexcept;

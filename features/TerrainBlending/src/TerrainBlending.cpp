@@ -6,6 +6,7 @@
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/FaceTransportColorInvalidation.h"
+#include "Render/FaceTransportPublicationContract.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameBuffer.h"
 #include "Render/FrameProfiler.h"
@@ -309,7 +310,7 @@ namespace cs::features
 		// markers. Veto this pass, including the stock replay fallback, until
 		// complete per-pixel invalidation has been implemented and verified.
 		if (passes != 0)
-			cs::engine::NotifyParallaxFaceTransportUnsupportedWriter();
+			cs::engine::NotifyParallaxFaceTransportUnsupportedWriter(cs::engine::face_transport::WriterVetoReason::kTerrainReplay);
 
 		auto* context = cs::engine::GetImmediateContext();
 		if (!context || !CopyObjectDepth(context)) {
@@ -362,7 +363,7 @@ namespace cs::features
 					.colorConstants = constants
 				};
 				if (!engine::QueueTerrainColorInvalidation(request))
-					engine::NotifyParallaxFaceTransportUnsupportedWriter();
+					engine::NotifyParallaxFaceTransportUnsupportedWriter(engine::face_transport::WriterVetoReason::kTerrainQueueRejected);
 			}
 		}
 		(pass == kOpaque ? _opaqueDraws : pass == kColor ? _colorDraws :

@@ -183,15 +183,20 @@ int main()
 	pass.Begin(10);  // A new prepass in the same graphics frame is distinct.
 	assert(pass.epoch == firstEpoch + 1);
 	pass.ObserveUnsupportedWriter();
+	pass.ObserveUnsupportedWriter(cs::engine::face_transport::WriterVetoReason::kTerrainReplay);
+	pass.ObserveUnsupportedWriter(cs::engine::face_transport::WriterVetoReason::kTerrainReplay);
+	assert(pass.writerVetoReasons == 33);
 	assert(pass.Publish(10, 7, 2));
 	assert(pass.EnterLighting(10));
 	assert(pass.unsupportedWriter);
+	assert(pass.writerVetoReasons == 33);
 	assert(!pass.Matches(10, firstEpoch, 7, 2));
 	assert(!CanConsume(true, true, true, true, !pass.unsupportedWriter, true));
 	pass.Retire();
 	assert(!pass.Matches(10, firstEpoch + 1, 7, 2));
 	pass.Begin(11);
 	assert(!pass.unsupportedWriter);
+	assert(pass.writerVetoReasons == 0);
 	assert(!pass.Publish(10, 7, 3));
 	pass.Begin(11);
 	assert(!pass.Publish(11, 0, 3));

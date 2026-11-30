@@ -210,8 +210,9 @@ namespace cs::engine::face_transport
 
 	struct ViewWitness
 	{
-		// DFPrepass SV_Target0/1/2 -> DFLight t0/1/2, plus depth t3 and RT6 t66.
+		// Legacy positional witness. Keep MRT3 separately for explicit mapping diagnostics.
 		std::array<ResourceIdentity, 5> resources;
+		ResourceIdentity producerMRT3;
 		winrt::com_ptr<ID3D11Buffer> perFrame;
 		RasterMapping mapping;
 		std::uint64_t epoch = 0;
@@ -222,6 +223,20 @@ namespace cs::engine::face_transport
 				return false;
 			for (const auto& identity : resources)
 				if (!identity)
+					return false;
+			return true;
+		}
+
+		// Capture EID 11461 -> 21779 (OG dev.2057) observed MRT3 -> t2.
+		// This candidate is diagnostic only, not a general engine mapping contract.
+		[[nodiscard]] bool MatchesDirectionalMRT3Candidate(const ViewWitness& a_other) const noexcept
+		{
+			if (!Valid() || !a_other.Valid() || epoch != a_other.epoch ||
+				perFrame.get() != a_other.perFrame.get() || !mapping.Matches(a_other.mapping) ||
+				!producerMRT3 || producerMRT3.get() == resources[2].get() || producerMRT3.get() != a_other.resources[2].get())
+				return false;
+			for (const std::size_t i : { 0u, 1u, 3u, 4u })
+				if (resources[i].get() != a_other.resources[i].get())
 					return false;
 			return true;
 		}
@@ -247,6 +262,7 @@ namespace cs::engine::face_transport
 		a_context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), depth.put());
 		for (std::size_t i = 0; i < 3; ++i)
 			result.resources[i] = RenderTargetIdentity(targets[i], a_width, a_height);
+		result.producerMRT3 = RenderTargetIdentity(targets[3], a_width, a_height);
 		result.resources[3] = DepthIdentity(depth.get(), a_width, a_height);
 		result.resources[4] = RenderTargetIdentity(targets[6], a_width, a_height);
 		for (auto* target : targets)
