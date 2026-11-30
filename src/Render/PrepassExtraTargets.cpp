@@ -724,11 +724,11 @@ namespace cs::engine
 			if (!budget.TryAcquire(entry.passLifetime.epoch))
 				return;
 			const face_transport::ViewWitness unknownProducer{};
-			const auto scope = face_transport::ReadWriterScope(a_context, known ? entry.producerWitness : unknownProducer, entry.texture->rtv.get());
+			const auto scope = face_transport::ReadWriterScope(a_context, known ? entry.producerWitness : unknownProducer, entry.texture->rtv.get(), entry.texture->desc.Width, entry.texture->desc.Height);
 			const auto* target = GetShaderInjectionTarget(static_cast<ShaderInjectionTarget>(a_target));
-			L->info("Face nonprepass witness: epoch={} frame={} record={} target={} pixel_id={:#x} producer_known={} rtvs={:#x} overlap={:#x} depth_bound={} depth_overlap={} payload_bound={} identities_complete={} coverage_verified=false",
+			L->info("Face nonprepass witness: epoch={} frame={} record={} target={} pixel_id={:#x} producer_known={} rtvs={:#x} overlap={:#x} depth_bound={} depth_overlap={} payload_bound={} identities_complete={} target0_is_albedo={} exact_depth={} exact_payload_slot6={} coverage_verified=false",
 				entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, target ? target->name : "unknown", a_pixelId, scope.producerKnown,
-				scope.boundRTVs, scope.overlappingRTVs, scope.depthBound, scope.depthOverlap, scope.payloadBound, scope.identitiesComplete);
+				scope.boundRTVs, scope.overlappingRTVs, scope.depthBound, scope.depthOverlap, scope.payloadBound, scope.identitiesComplete, scope.target0IsAlbedo, scope.exactDepth, scope.exactPayloadSlot6);
 			const auto om = face_transport::ReadWriterOMState(a_context, a_expectedPS);
 			L->info("Face nonprepass OM: epoch={} frame={} record={} pixel_id={:#x} ps_match={} independent_blend={} alpha_to_coverage={} sample_mask={:#x} write_masks={:#x} blend_slots={:#x} logic_slots={:#x} rt0_src={} rt0_dst={} rt0_op={} depth_bound={} depth_enabled={} depth_write_enabled={} depth_read_only={} depth_func={} stencil_enabled={} stencil_write_mask={:#x} coverage_verified=false",
 				entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, a_pixelId, om.pixelMatches, om.independentBlend, om.alphaToCoverage,

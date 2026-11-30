@@ -92,10 +92,33 @@ int main(int a_argc, char** a_argv)
 	context->OMSetRenderTargets(static_cast<UINT>(outputs.size()), outputs.data(), dsv.get());
 	const auto producer = ReadProducerWitness(context.get(), kExtent, kExtent, 3);
 	assert(producer.Valid());
-	const auto writerScope = ReadWriterScope(context.get(), producer, payload.rtv.get());
+	const auto writerScope = ReadWriterScope(context.get(), producer, payload.rtv.get(), kExtent, kExtent);
 	assert(writerScope.producerKnown && writerScope.identitiesComplete);
 	assert(writerScope.boundRTVs == 0x4f && writerScope.overlappingRTVs == 0x4f);
 	assert(writerScope.depthBound && writerScope.depthOverlap && writerScope.payloadBound);
+	assert(writerScope.target0IsAlbedo && writerScope.exactDepth && writerScope.exactPayloadSlot6);
+	auto swappedOutputs = outputs;
+	std::swap(swappedOutputs[0], swappedOutputs[1]);
+	context->OMSetRenderTargets(static_cast<UINT>(swappedOutputs.size()), swappedOutputs.data(), dsv.get());
+	const auto swappedScope = ReadWriterScope(context.get(), producer, payload.rtv.get(), kExtent, kExtent);
+	assert(swappedScope.overlappingRTVs == writerScope.overlappingRTVs && !swappedScope.target0IsAlbedo);
+	assert(swappedScope.exactDepth && swappedScope.exactPayloadSlot6);
+	auto movedPayloadOutputs = outputs;
+	std::swap(movedPayloadOutputs[5], movedPayloadOutputs[6]);
+	context->OMSetRenderTargets(static_cast<UINT>(movedPayloadOutputs.size()), movedPayloadOutputs.data(), dsv.get());
+	const auto movedPayloadScope = ReadWriterScope(context.get(), producer, payload.rtv.get(), kExtent, kExtent);
+	assert(movedPayloadScope.payloadBound && !movedPayloadScope.exactPayloadSlot6);
+	context->OMSetRenderTargets(static_cast<UINT>(outputs.size()), outputs.data(), nullptr);
+	const auto noDepthScope = ReadWriterScope(context.get(), producer, payload.rtv.get(), kExtent, kExtent);
+	assert(!noDepthScope.exactDepth && noDepthScope.target0IsAlbedo);
+	context->OMSetRenderTargets(static_cast<UINT>(outputs.size()), outputs.data(), dsv.get());
+	const auto wrongExtentScope = ReadWriterScope(context.get(), producer, payload.rtv.get(), kExtent + 1, kExtent);
+	assert(wrongExtentScope.overlappingRTVs == writerScope.overlappingRTVs);
+	assert(!wrongExtentScope.target0IsAlbedo && !wrongExtentScope.exactDepth && !wrongExtentScope.exactPayloadSlot6);
+	auto aliasedProducer = producer;
+	aliasedProducer.resources[1] = producer.resources[0];
+	const auto aliasScope = ReadWriterScope(context.get(), aliasedProducer, payload.rtv.get(), kExtent, kExtent);
+	assert(aliasScope.producerKnown && !aliasScope.target0IsAlbedo && !aliasScope.exactDepth && !aliasScope.exactPayloadSlot6);
 	const auto defaultOM = ReadWriterOMState(context.get(), nullptr);
 	assert(!defaultOM.pixelMatches && !defaultOM.independentBlend && defaultOM.writeMasks == 0xFFFFFFFFu);
 	assert(defaultOM.blendSlots == 0 && defaultOM.logicSlots == 0 && defaultOM.depthWriteEnabled);
@@ -129,9 +152,10 @@ int main(int a_argc, char** a_argv)
 	assert(maskedOM.rt0DstBlend == D3D11_BLEND_ONE && maskedOM.depthFunc == D3D11_COMPARISON_LESS_EQUAL);
 	context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
 	context->OMSetDepthStencilState(nullptr, 0);
-	const auto unknownScope = ReadWriterScope(context.get(), {}, payload.rtv.get());
+	const auto unknownScope = ReadWriterScope(context.get(), {}, payload.rtv.get(), kExtent, kExtent);
 	assert(!unknownScope.producerKnown && unknownScope.payloadBound);
 	assert(unknownScope.overlappingRTVs == 0 && !unknownScope.depthOverlap);
+	assert(!unknownScope.target0IsAlbedo && !unknownScope.exactDepth && !unknownScope.exactPayloadSlot6);
 
 	context->OMSetRenderTargets(0, nullptr, nullptr);
 	const std::array<ID3D11ShaderResourceView*, 4> inputs{ albedo.srv.get(), normal.srv.get(), material.srv.get(), depthSrv.get() };
@@ -156,7 +180,7 @@ int main(int a_argc, char** a_argv)
 			}
 		}
 	}
-	const auto noOutputs = ReadWriterScope(context.get(), producer, payload.rtv.get());
+	const auto noOutputs = ReadWriterScope(context.get(), producer, payload.rtv.get(), kExtent, kExtent);
 	assert(noOutputs.producerKnown && noOutputs.identitiesComplete && noOutputs.boundRTVs == 0);
 	assert(!noOutputs.depthBound && !noOutputs.payloadBound);
 	assert(!producer.MatchesDirectionalMRT3Candidate(ReadConsumerWitness(context.get(), kExtent, kExtent, 4)));

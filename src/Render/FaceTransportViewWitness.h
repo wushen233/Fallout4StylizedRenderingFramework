@@ -279,9 +279,12 @@ namespace cs::engine::face_transport
 		bool depthOverlap = false;
 		bool payloadBound = false;
 		bool identitiesComplete = true;
+		bool target0IsAlbedo = false;
+		bool exactDepth = false;
+		bool exactPayloadSlot6 = false;
 	};
 
-	inline WriterScope ReadWriterScope(ID3D11DeviceContext* a_context, const ViewWitness& a_producer, ID3D11RenderTargetView* a_payload) noexcept
+	inline WriterScope ReadWriterScope(ID3D11DeviceContext* a_context, const ViewWitness& a_producer, ID3D11RenderTargetView* a_payload, UINT a_width, UINT a_height) noexcept
 	{
 		WriterScope result;
 		if (!a_context || !a_payload) {
@@ -297,7 +300,19 @@ namespace cs::engine::face_transport
 			return resource ? resource.try_as<IUnknown>() : ResourceIdentity{};
 		};
 		const auto payload = identity(a_payload);
+		const auto exactPayload = RenderTargetIdentity(a_payload, a_width, a_height);
 		result.identitiesComplete = static_cast<bool>(payload);
+		// Loose overlap remains diagnostic. Positional identities additionally
+		// require distinct producer roles and the supported single subresource.
+		bool distinctRoles = result.producerKnown;
+		const std::array<const IUnknown*, 6> roles{
+			a_producer.resources[0].get(), a_producer.resources[1].get(), a_producer.resources[2].get(),
+			a_producer.resources[3].get(), a_producer.resources[4].get(), a_producer.producerMRT3.get()
+		};
+		for (std::size_t i = 0; i < roles.size(); ++i)
+			for (std::size_t j = i + 1; j < roles.size(); ++j)
+				if (!roles[i] || roles[i] == roles[j])
+					distinctRoles = false;
 		std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targets{};
 		winrt::com_ptr<ID3D11DepthStencilView> depth;
 		a_context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), depth.put());
@@ -306,6 +321,13 @@ namespace cs::engine::face_transport
 				continue;
 			result.boundRTVs |= 1u << i;
 			const auto resource = identity(targets[i]);
+			if (distinctRoles && (i == 0 || i == 6)) {
+				const auto exact = RenderTargetIdentity(targets[i], a_width, a_height);
+				if (i == 0)
+					result.target0IsAlbedo = exact && exact.get() == a_producer.resources[0].get();
+				else
+					result.exactPayloadSlot6 = exact && exactPayload && exact.get() == exactPayload.get() && exact.get() == a_producer.resources[4].get();
+			}
 			targets[i]->Release();
 			if (!resource) {
 				result.identitiesComplete = false;
@@ -326,6 +348,8 @@ namespace cs::engine::face_transport
 			const auto resource = identity(depth.get());
 			result.identitiesComplete = result.identitiesComplete && static_cast<bool>(resource);
 			result.depthOverlap = result.producerKnown && resource && resource.get() == a_producer.resources[3].get();
+			const auto exact = DepthIdentity(depth.get(), a_width, a_height);
+			result.exactDepth = distinctRoles && exact && exact.get() == a_producer.resources[3].get();
 		}
 		return result;
 	}

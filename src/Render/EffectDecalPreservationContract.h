@@ -48,11 +48,12 @@ namespace cs::engine::face_transport
 	// and absence of other-stage side effects must be established independently.
 	// Do not use a flush-only observation or this predicate to clear a veto.
 	inline bool IsEffectDecalPreservationCandidate(
-		bool a_exactDraw, bool a_colorOnlySignature, bool a_target0IsAlbedo, bool a_noOtherStageSideEffects,
+		bool a_exactDraw, bool a_colorOnlySignature, bool a_noOtherStageSideEffects,
 		const WriterScope& a_scope, const WriterOMState& a_om) noexcept
 	{
-		return a_exactDraw && a_colorOnlySignature && a_target0IsAlbedo && a_noOtherStageSideEffects &&
+		return a_exactDraw && a_colorOnlySignature && a_noOtherStageSideEffects &&
 		       a_scope.producerKnown && a_scope.identitiesComplete && a_scope.payloadBound &&
+		       a_scope.target0IsAlbedo && a_scope.exactDepth && a_scope.exactPayloadSlot6 &&
 		       (a_scope.overlappingRTVs & 1u) != 0 && a_scope.depthBound && a_scope.depthOverlap &&
 		       a_om.pixelMatches && a_om.depthBound && a_om.depthEnabled && !a_om.depthWriteEnabled &&
 		       a_om.depthFunc == D3D11_COMPARISON_LESS_EQUAL && !a_om.stencilEnabled &&
