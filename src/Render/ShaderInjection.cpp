@@ -2511,6 +2511,7 @@ namespace cs::engine
 		const auto* bound = FindBoundPixelBinding();
 		ID3D11PixelShader* expectedWriterPS = nullptr;
 		bool observeNonPrepass = false;
+		ID3D11PixelShader* nonPrepassPS = nullptr;
 		std::uint8_t nonPrepassTarget = 0;
 		std::uint32_t nonPrepassPixelId = 0;
 		// Observe record draws and immediate graphics flushes even when replacement
@@ -2530,6 +2531,8 @@ namespace cs::engine
 					reason = face_transport::WriterVetoReason::kNonPrepass;
 					observeNonPrepass = true;
 					nonPrepassTarget = static_cast<std::uint8_t>(bound->target);
+					if (bound->replaced.pixel)
+						nonPrepassPS = reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
 					nonPrepassPixelId = bound->pixelId;
 				}
 				NotifyParallaxFaceTransportUnsupportedWriter(reason);
@@ -2544,7 +2547,7 @@ namespace cs::engine
 		}
 		// Terrain and other feature callbacks can change OM state. Observe last.
 		if (observeNonPrepass)
-			ObserveParallaxFaceTransportNonPrepass(a_context, nonPrepassTarget, nonPrepassPixelId, a_recordDraw);
+			ObserveParallaxFaceTransportNonPrepass(a_context, nonPrepassPS, nonPrepassTarget, nonPrepassPixelId, a_recordDraw);
 		if (expectedWriterPS)
 			ObserveParallaxFaceTransportOutputState(a_context, expectedWriterPS, a_recordDraw, matchedFace.Matched());
 	}

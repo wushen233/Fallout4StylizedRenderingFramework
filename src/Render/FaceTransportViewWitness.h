@@ -330,6 +330,94 @@ namespace cs::engine::face_transport
 		return result;
 	}
 
+	// Read-only OM state at the observation boundary. No signature or draw
+	// coverage claim is made by these fields, even with matching PS identity.
+	struct WriterOMState
+	{
+		bool pixelMatches = false;
+		bool independentBlend = false;
+		bool alphaToCoverage = false;
+		std::uint32_t sampleMask = 0;
+		std::uint32_t writeMasks = 0;
+		std::uint32_t blendSlots = 0;
+		std::uint32_t logicSlots = 0;
+		bool depthBound = false;
+		bool depthEnabled = false;
+		bool depthWriteEnabled = false;
+		bool depthReadOnly = false;
+		bool stencilEnabled = false;
+		std::uint32_t stencilWriteMask = 0;
+		std::uint32_t depthFunc = 0;
+		std::uint32_t rt0SrcBlend = 0;
+		std::uint32_t rt0DstBlend = 0;
+		std::uint32_t rt0BlendOp = 0;
+	};
+
+	inline WriterOMState ReadWriterOMState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS) noexcept
+	{
+		WriterOMState result;
+		if (!a_context || a_context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
+			return result;
+		winrt::com_ptr<ID3D11PixelShader> pixel;
+		UINT classes = 0;
+		a_context->PSGetShader(pixel.put(), nullptr, &classes);
+		result.pixelMatches = a_expectedPS && pixel.get() == a_expectedPS && classes == 0;
+		winrt::com_ptr<ID3D11BlendState> blend;
+		a_context->OMGetBlendState(blend.put(), nullptr, &result.sampleMask);
+		D3D11_BLEND_DESC desc{};
+		if (blend)
+			blend->GetDesc(&desc);
+		else {
+			desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+			desc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+			desc.RenderTarget[0].DestBlend = D3D11_BLEND_ZERO;
+			desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+		}
+		result.independentBlend = desc.IndependentBlendEnable != FALSE;
+		result.alphaToCoverage = desc.AlphaToCoverageEnable != FALSE;
+		result.rt0SrcBlend = static_cast<std::uint32_t>(desc.RenderTarget[0].SrcBlend);
+		result.rt0DstBlend = static_cast<std::uint32_t>(desc.RenderTarget[0].DestBlend);
+		result.rt0BlendOp = static_cast<std::uint32_t>(desc.RenderTarget[0].BlendOp);
+		D3D11_BLEND_DESC1 desc1{};
+		if (blend) {
+			if (const auto extended = blend.try_as<ID3D11BlendState1>())
+				extended->GetDesc1(&desc1);
+		}
+		for (UINT i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) {
+			const UINT slot = result.independentBlend ? i : 0u;
+			result.writeMasks |= (static_cast<std::uint32_t>(desc.RenderTarget[slot].RenderTargetWriteMask) & 0xFu) << (4u * i);
+			if (desc.RenderTarget[slot].BlendEnable)
+				result.blendSlots |= 1u << i;
+			if (desc1.RenderTarget[slot].LogicOpEnable)
+				result.logicSlots |= 1u << i;
+		}
+		winrt::com_ptr<ID3D11DepthStencilView> dsv;
+		a_context->OMGetRenderTargets(0, nullptr, dsv.put());
+		result.depthBound = static_cast<bool>(dsv);
+		if (dsv) {
+			D3D11_DEPTH_STENCIL_VIEW_DESC view{};
+			dsv->GetDesc(&view);
+			result.depthReadOnly = (view.Flags & D3D11_DSV_READ_ONLY_DEPTH) != 0;
+		}
+		winrt::com_ptr<ID3D11DepthStencilState> depth;
+		a_context->OMGetDepthStencilState(depth.put(), nullptr);
+		D3D11_DEPTH_STENCIL_DESC depthDesc{};
+		if (depth)
+			depth->GetDesc(&depthDesc);
+		else {
+			depthDesc.DepthEnable = TRUE;
+			depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+			depthDesc.DepthFunc = D3D11_COMPARISON_LESS;
+			depthDesc.StencilWriteMask = D3D11_DEFAULT_STENCIL_WRITE_MASK;
+		}
+		result.depthEnabled = depthDesc.DepthEnable != FALSE;
+		result.depthWriteEnabled = result.depthBound && result.depthEnabled && !result.depthReadOnly && depthDesc.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL;
+		result.stencilEnabled = depthDesc.StencilEnable != FALSE;
+		result.stencilWriteMask = depthDesc.StencilWriteMask;
+		result.depthFunc = static_cast<std::uint32_t>(depthDesc.DepthFunc);
+		return result;
+	}
+
 	inline ViewWitness ReadProducerWitness(ID3D11DeviceContext* a_context, UINT a_width, UINT a_height, std::uint64_t a_epoch) noexcept
 	{
 		ViewWitness result;

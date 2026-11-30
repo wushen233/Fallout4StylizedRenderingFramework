@@ -268,6 +268,16 @@ namespace
 	{
 		const auto family = a_row.source.Family();
 		const auto compiled = CompileStage(family, a_shaderRoot, AllContributions(a_featuresOn), a_runtime);
+		// Observed Effect decal IDs: verify the actual compiled output signature,
+		// not merely the HLSL struct or the number of bound render targets.
+		if (family.target == cs::engine::ShaderInjectionTarget::kEffect && family.stage == cs::engine::ShaderStage::kPixel &&
+			(family.descriptor == 0x10000405U || family.descriptor == 0x10000425U)) {
+			const auto outputs = ReflectSignature(compiled.bytecode, false);
+			Require(outputs.size() == 1 && std::get<0>(outputs.front()) == 0 &&
+					std::get<1>(outputs.front()) == "SV_Target" && std::get<2>(outputs.front()) == 0 &&
+					std::get<3>(outputs.front()) == 0xFU,
+				"Observed Effect decal must expose only RGBA SV_Target0");
+		}
 		if (a_featuresOn) {
 			// One fullscreen debug view is selected at a time, beside every other feature.
 			for (const auto& contribution : cs::shader_test::GetFeatureShaderContributions()) {

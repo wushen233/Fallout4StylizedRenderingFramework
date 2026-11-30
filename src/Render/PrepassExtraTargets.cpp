@@ -710,7 +710,7 @@ namespace cs::engine
 		}
 	}
 
-	void ObserveParallaxFaceTransportNonPrepass(ID3D11DeviceContext* a_context, std::uint8_t a_target, std::uint32_t a_pixelId, bool a_recordDraw) noexcept
+	void ObserveParallaxFaceTransportNonPrepass(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, std::uint8_t a_target, std::uint32_t a_pixelId, bool a_recordDraw) noexcept
 	{
 		if (!a_context || a_context != GetImmediateContext())
 			return;
@@ -728,6 +728,11 @@ namespace cs::engine
 			L->info("Face nonprepass witness: epoch={} frame={} record={} target={} pixel_id={:#x} producer_known={} rtvs={:#x} overlap={:#x} depth_bound={} depth_overlap={} payload_bound={} identities_complete={} coverage_verified=false",
 				entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, target ? target->name : "unknown", a_pixelId, scope.producerKnown,
 				scope.boundRTVs, scope.overlappingRTVs, scope.depthBound, scope.depthOverlap, scope.payloadBound, scope.identitiesComplete);
+			const auto om = face_transport::ReadWriterOMState(a_context, a_expectedPS);
+			L->info("Face nonprepass OM: epoch={} frame={} record={} pixel_id={:#x} ps_match={} independent_blend={} alpha_to_coverage={} sample_mask={:#x} write_masks={:#x} blend_slots={:#x} logic_slots={:#x} rt0_src={} rt0_dst={} rt0_op={} depth_bound={} depth_enabled={} depth_write_enabled={} depth_read_only={} depth_func={} stencil_enabled={} stencil_write_mask={:#x} coverage_verified=false",
+				entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, a_pixelId, om.pixelMatches, om.independentBlend, om.alphaToCoverage,
+				om.sampleMask, om.writeMasks, om.blendSlots, om.logicSlots, om.rt0SrcBlend, om.rt0DstBlend, om.rt0BlendOp,
+				om.depthBound, om.depthEnabled, om.depthWriteEnabled, om.depthReadOnly, om.depthFunc, om.stencilEnabled, om.stencilWriteMask);
 			return;
 		}
 	}
