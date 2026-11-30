@@ -124,7 +124,8 @@ namespace
 			const float marker[4]{ 1, 0.5f, 1, 1 };
 			for (std::size_t i = 0; i < colors.size(); ++i) {
 				const float other[4]{ 0.125f * static_cast<float>(i), 0.25f, 0.75f, 1 };
-				a_context->ClearRenderTargetView(targets[i], i == 0 ? albedo : i == 6 ? marker : other);
+				const auto* clearColor = i == 6 ? marker : other;
+				a_context->ClearRenderTargetView(targets[i], i == 0 ? albedo : clearColor);
 			}
 			a_context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0.75f, 77);
 			std::array<std::array<std::uint32_t, kWidth * kHeight>, 8> before{};
