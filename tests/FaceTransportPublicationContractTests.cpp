@@ -146,6 +146,42 @@ int main()
 	assert(immediateBudget.TryAcquire(5));
 	assert(immediateBudget.total == 3);
 
+	// Exhausting ordinary samples cannot consume the matched-profile budgets.
+	using cs::engine::face_transport::MatchedFaceDispatchScope;
+	using cs::engine::face_transport::OutputWitnessBudgetIndex;
+	std::array<cs::engine::face_transport::OutputWitnessBudget, 4> budgets{};
+	for (std::uint64_t epoch = 1; epoch <= 8; ++epoch) {
+		for (const bool record : { false, true }) {
+			auto& budget = budgets[OutputWitnessBudgetIndex(record, false)];
+			assert(budget.TryAcquire(epoch));
+			assert(budget.TryAcquire(epoch));
+		}
+	}
+	for (const bool record : { false, true }) {
+		assert(!budgets[OutputWitnessBudgetIndex(record, false)].TryAcquire(100));
+		assert(budgets[OutputWitnessBudgetIndex(record, true)].TryAcquire(100));
+	}
+	const int context = 1;
+	const int otherContext = 2;
+	{
+		MatchedFaceDispatchScope outer(&context);
+		MatchedFaceDispatchScope::Mark(&otherContext);
+		assert(!outer.Matched());
+		{
+			MatchedFaceDispatchScope nested(&context);
+			MatchedFaceDispatchScope::Mark(&context);
+			assert(nested.Matched());
+		}
+		assert(!outer.Matched());
+		MatchedFaceDispatchScope::Mark(&context);
+		assert(outer.Matched());
+	}
+	{
+		MatchedFaceDispatchScope disabled(nullptr);
+		MatchedFaceDispatchScope::Mark(&context);
+		assert(!disabled.Matched());
+	}
+
 	// Only a normal immediate graphics flush contributes an observation.
 	assert(ShouldObserveImmediateWriter(false, false, false));
 	for (const bool outputOnly : { false, true }) {
@@ -186,7 +222,17 @@ int main()
 	pass.ObserveUnsupportedWriter(cs::engine::face_transport::WriterVetoReason::kTerrainReplay);
 	pass.ObserveUnsupportedWriter(cs::engine::face_transport::WriterVetoReason::kTerrainReplay);
 	assert(pass.writerVetoReasons == 33);
+	using cs::engine::face_transport::TerrainEvent;
+	pass.ObserveTerrainEvent(TerrainEvent::kReplay);
+	pass.ObserveTerrainEvent(TerrainEvent::kColorCallback);
+	pass.ObserveTerrainEvent(TerrainEvent::kColorCallback);
+	pass.ObserveTerrainEvent(TerrainEvent::kQueueWrongRoute);
+	assert(pass.TerrainCount(TerrainEvent::kColorCallback) == 2);
+	assert(pass.TerrainCount(TerrainEvent::kQueueWrongRoute) == 1);
+	assert(pass.TerrainCount(TerrainEvent::kExecuted) == 0);
 	assert(pass.Publish(10, 7, 2));
+	pass.ObserveTerrainEvent(TerrainEvent::kExecuted);
+	assert(pass.TerrainCount(TerrainEvent::kExecuted) == 0);
 	assert(pass.EnterLighting(10));
 	assert(pass.unsupportedWriter);
 	assert(pass.writerVetoReasons == 33);
@@ -197,6 +243,8 @@ int main()
 	pass.Begin(11);
 	assert(!pass.unsupportedWriter);
 	assert(pass.writerVetoReasons == 0);
+	assert(pass.TerrainCount(TerrainEvent::kReplay) == 0);
+	assert(pass.TerrainCount(TerrainEvent::kColorCallback) == 0);
 	assert(!pass.Publish(10, 7, 3));
 	pass.Begin(11);
 	assert(!pass.Publish(11, 0, 3));

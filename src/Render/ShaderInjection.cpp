@@ -2529,6 +2529,7 @@ namespace cs::engine
 			} else if (bound->replaced.pixel)
 				expectedWriterPS = reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
 		}
+		face_transport::MatchedFaceDispatchScope matchedFace(expectedWriterPS ? a_context : nullptr);
 		if (bound) {
 			const auto* variant = bound->pixelVariant.get();
 			const ActiveVariantScope scope(variant);
@@ -2536,7 +2537,7 @@ namespace cs::engine
 		}
 		// Terrain and other feature callbacks can change OM state. Observe last.
 		if (expectedWriterPS)
-			ObserveParallaxFaceTransportOutputState(a_context, expectedWriterPS, a_recordDraw);
+			ObserveParallaxFaceTransportOutputState(a_context, expectedWriterPS, a_recordDraw, matchedFace.Matched());
 	}
 
 	bool ActiveShaderInjectionVariantHasDefine(

@@ -413,6 +413,7 @@ namespace cs::engine
 			(a_context->*Draw)(a_args...);
 			if (invalidation.context) {
 				const bool executed = face_transport::ExecuteColorInvalidation(invalidation, [&]() noexcept { (a_context->*Draw)(a_args...); });
+				ObserveParallaxFaceTransportTerrainEvent(executed ? face_transport::TerrainEvent::kExecuted : face_transport::TerrainEvent::kExecutionRejected);
 				if (!executed)
 					NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason::kTerrainExecutionRejected);
 			}
@@ -1235,9 +1236,21 @@ namespace cs::engine
 
 	bool QueueTerrainColorInvalidation(const face_transport::ColorInvalidationRequest& a_request) noexcept
 	{
-		if (t_drawRoute != DrawRoute::kCommandBufferRecord || !t_colorInvalidationRequest || t_colorInvalidationRequest->context)
+		using face_transport::TerrainEvent;
+		if (t_drawRoute != DrawRoute::kCommandBufferRecord) {
+			ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueueWrongRoute);
 			return false;
+		}
+		if (!t_colorInvalidationRequest) {
+			ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueueNoScope);
+			return false;
+		}
+		if (t_colorInvalidationRequest->context) {
+			ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueueOccupied);
+			return false;
+		}
 		*t_colorInvalidationRequest = a_request;
+		ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueued);
 		return true;
 	}
 

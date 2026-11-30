@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 
@@ -205,6 +207,41 @@ namespace cs::engine::face_transport
 		}
 	};
 
+	// A profile selection is scoped to one dispatch, including nested dispatches.
+	// The selection is CPU evidence only; sample actual output after callbacks.
+	class MatchedFaceDispatchScope
+	{
+	public:
+		explicit MatchedFaceDispatchScope(const void* a_context) noexcept :
+			_previous(s_current), _context(a_context)
+		{
+			s_current = this;
+		}
+
+		~MatchedFaceDispatchScope() noexcept { s_current = _previous; }
+		MatchedFaceDispatchScope(const MatchedFaceDispatchScope&) = delete;
+		MatchedFaceDispatchScope& operator=(const MatchedFaceDispatchScope&) = delete;
+
+		static void Mark(const void* a_context) noexcept
+		{
+			if (s_current && a_context && s_current->_context == a_context)
+				s_current->_matched = true;
+		}
+
+		[[nodiscard]] bool Matched() const noexcept { return _matched; }
+
+	private:
+		inline static thread_local MatchedFaceDispatchScope* s_current = nullptr;
+		MatchedFaceDispatchScope* _previous;
+		const void* _context;
+		bool _matched = false;
+	};
+
+	constexpr std::size_t OutputWitnessBudgetIndex(bool a_record, bool a_matched) noexcept
+	{
+		return (a_record ? 1u : 0u) + (a_matched ? 2u : 0u);
+	}
+
 	// A recognized shader is only a candidate, not proof of OM or writer coverage.
 	constexpr bool RequiresObservedWriterVeto(bool a_transportWriting, bool a_recognizedPrepass, bool a_hasPayloadOutput) noexcept
 	{
@@ -235,6 +272,24 @@ namespace cs::engine::face_transport
 		kStockReplayFallback = 1u << 8
 	};
 
+	enum class TerrainEvent : std::size_t
+	{
+		kReplay,
+		kDepthCopyReady,
+		kDepthCopyFallback,
+		kOpaqueCallback,
+		kColorCallback,
+		kDataCallback,
+		kNoTarget,
+		kQueueWrongRoute,
+		kQueueNoScope,
+		kQueueOccupied,
+		kQueued,
+		kExecuted,
+		kExecutionRejected,
+		kCount
+	};
+
 	struct PassLifetime
 	{
 		std::uint64_t epoch = 0;
@@ -244,6 +299,23 @@ namespace cs::engine::face_transport
 		PassPhase phase = PassPhase::kRetired;
 		bool unsupportedWriter = false;
 		std::uint32_t writerVetoReasons = 0;
+		std::array<std::uint32_t, static_cast<std::size_t>(TerrainEvent::kCount)> terrainEvents{};
+
+		void ObserveTerrainEvent(TerrainEvent a_event) noexcept
+		{
+			const auto index = static_cast<std::size_t>(a_event);
+			if (phase != PassPhase::kWriting || index >= terrainEvents.size())
+				return;
+			auto& count = terrainEvents[index];
+			if (count != (std::numeric_limits<std::uint32_t>::max)())
+				++count;
+		}
+
+		[[nodiscard]] std::uint32_t TerrainCount(TerrainEvent a_event) const noexcept
+		{
+			const auto index = static_cast<std::size_t>(a_event);
+			return index < terrainEvents.size() ? terrainEvents[index] : 0;
+		}
 
 		void Retire() noexcept
 		{
@@ -252,6 +324,7 @@ namespace cs::engine::face_transport
 			publicationId = 0;
 			unsupportedWriter = false;
 			writerVetoReasons = 0;
+			terrainEvents = {};
 		}
 
 		void Begin(std::uint32_t a_frame) noexcept

@@ -309,16 +309,21 @@ namespace cs::features
 		// The current Color/Data/Opaque masks do not invalidate all stale SDF
 		// markers. Veto this pass, including the stock replay fallback, until
 		// complete per-pixel invalidation has been implemented and verified.
-		if (passes != 0)
+		using engine::face_transport::TerrainEvent;
+		if (passes != 0) {
+			engine::ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kReplay);
 			cs::engine::NotifyParallaxFaceTransportUnsupportedWriter(cs::engine::face_transport::WriterVetoReason::kTerrainReplay);
+		}
 
 		auto* context = cs::engine::GetImmediateContext();
 		if (!context || !CopyObjectDepth(context)) {
+			engine::ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kDepthCopyFallback);
 			// Falls back to the stock opaque landscape draw.
 			_unblendedReplays.fetch_add(1, std::memory_order_relaxed);
 			DrawHeld(a_buckets, kStock);
 			return;
 		}
+		engine::ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kDepthCopyReady);
 		const REX::TScopeExit clear{ [context]() noexcept {
 			ID3D11ShaderResourceView* noView = nullptr;
 			ID3D11Buffer* noBuffer = nullptr;
@@ -342,6 +347,13 @@ namespace cs::features
 		const auto pass = g_replay.replaying;
 		if (pass == kStock)
 			return;
+		using engine::face_transport::TerrainEvent;
+		auto event = TerrainEvent::kDataCallback;
+		if (pass == kOpaque)
+			event = TerrainEvent::kOpaqueCallback;
+		else if (pass == kColor)
+			event = TerrainEvent::kColorCallback;
+		engine::ObserveParallaxFaceTransportTerrainEvent(event);
 		auto* depth = g_replay.depthSRV.get();
 		auto* constants = g_replay.passBuffer[pass].get();
 		cs::engine::BindInjectionShaderResources(a_context, cs::render::kTerrainBlendingObjectDepthSlot, 1, &depth);
@@ -364,7 +376,8 @@ namespace cs::features
 				};
 				if (!engine::QueueTerrainColorInvalidation(request))
 					engine::NotifyParallaxFaceTransportUnsupportedWriter(engine::face_transport::WriterVetoReason::kTerrainQueueRejected);
-			}
+			} else
+				engine::ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kNoTarget);
 		}
 		(pass == kOpaque ? _opaqueDraws : pass == kColor ? _colorDraws :
 														   _dataDraws)

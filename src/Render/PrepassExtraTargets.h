@@ -24,6 +24,7 @@ namespace cs::engine
 	namespace face_transport
 	{
 		enum class WriterVetoReason : std::uint32_t;
+		enum class TerrainEvent : std::size_t;
 	}
 	struct ShaderReplacementRegistration;
 
@@ -92,7 +93,8 @@ namespace cs::engine
 	void NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason a_reason) noexcept;
 	[[nodiscard]] ID3D11RenderTargetView* GetParallaxFaceTransportWritingRTV(ID3D11DeviceContext* a_context) noexcept;
 	// Bounded, negative-only diagnostic after feature bindings are complete.
-	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw) noexcept;
+	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw, bool a_matchedFace) noexcept;
+	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept;
 	[[nodiscard]] bool ValidateParallaxFaceTransportConsumerView(
 		ID3D11DeviceContext* a_context, std::uint64_t* a_resourceGeneration, std::uint64_t* a_publicationId) noexcept;
 	// Plugs the target bind into a feature's kDeferredPrepass registration.

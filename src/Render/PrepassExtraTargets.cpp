@@ -92,8 +92,8 @@ namespace cs::engine
 		bool g_lightingLifecycleAttempted = false;
 		bool g_lightingLifecycleHooked = false;
 		std::uint32_t g_witnessLogSamples = 0;
-		// Separate process-lifetime budgets for exact records and immediate flushes.
-		std::array<face_transport::OutputWitnessBudget, 2> g_outputWitnessBudgets{};
+		// Separate budgets for ordinary and profile-selected draws on each route.
+		std::array<face_transport::OutputWitnessBudget, 4> g_outputWitnessBudgets{};
 
 		void BeginFaceTransportLighting()
 		{
@@ -596,6 +596,7 @@ namespace cs::engine
 	{
 		if (!g_lightingLifecycleHooked || !a_context || a_context != GetImmediateContext())
 			return;
+		face_transport::MatchedFaceDispatchScope::Mark(a_context);
 		for (auto& entry : g_entries) {
 			if (!entry.sharedParallax || !entry.ready || !entry.writing || !entry.texture ||
 				entry.passLifetime.phase != face_transport::PassPhase::kWriting || entry.producerWitnessAmbiguous)
@@ -661,11 +662,11 @@ namespace cs::engine
 		return nullptr;
 	}
 
-	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw) noexcept
+	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw, bool a_matchedFace) noexcept
 	{
 		if (!a_context || a_context != GetImmediateContext())
 			return;
-		auto& budget = g_outputWitnessBudgets[a_recordDraw ? 1 : 0];
+		auto& budget = g_outputWitnessBudgets[face_transport::OutputWitnessBudgetIndex(a_recordDraw, a_matchedFace)];
 		if (budget.total >= face_transport::OutputWitnessBudget::kTotalLimit)
 			return;
 		for (auto& entry : g_entries) {
@@ -677,10 +678,17 @@ namespace cs::engine
 			const auto result = face_transport::ReadOutputStateWitness(a_context, a_expectedPS, entry.texture->rtv.get());
 			if (result != face_transport::OutputStateWitness::kCandidate)
 				entry.passLifetime.ObserveUnsupportedWriter(face_transport::WriterVetoReason::kOutputState);
-			L->info("Face output witness: epoch={} frame={} record={} sample={} result={} coverage_verified=false",
-				entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, budget.total, static_cast<unsigned>(result));
+			L->info("Face output witness: epoch={} frame={} record={} matched_face={} sample={} result={} coverage_verified=false",
+				entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, a_matchedFace, budget.total, static_cast<unsigned>(result));
 			return;
 		}
+	}
+
+	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept
+	{
+		for (auto& entry : g_entries)
+			if (entry.sharedParallax && entry.requestRGBA8)
+				entry.passLifetime.ObserveTerrainEvent(a_event);
 	}
 
 	void NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason a_reason) noexcept
@@ -740,6 +748,13 @@ namespace cs::engine
 				producer.mapping.Matches(consumerWitness.mapping), resourceMatches(0), resourceMatches(1), resourceMatches(2),
 				producer.producerMRT3 && producer.producerMRT3.get() == consumerWitness.resources[2].get(), resourceMatches(3), resourceMatches(4),
 				producer.MatchesDirectionalMRT3Candidate(consumerWitness), found->passLifetime.writerVetoReasons);
+			using face_transport::TerrainEvent;
+			const auto& pass = found->passLifetime;
+			L->info("Face terrain attribution: epoch={} replay={} depth_ready={} depth_fallback={} opaque_cb={} color_cb={} data_cb={} no_target={} queue_wrong_route={} queue_no_scope={} queue_occupied={} queued={} executed={} execution_rejected={}",
+				pass.epoch, pass.TerrainCount(TerrainEvent::kReplay), pass.TerrainCount(TerrainEvent::kDepthCopyReady), pass.TerrainCount(TerrainEvent::kDepthCopyFallback),
+				pass.TerrainCount(TerrainEvent::kOpaqueCallback), pass.TerrainCount(TerrainEvent::kColorCallback), pass.TerrainCount(TerrainEvent::kDataCallback),
+				pass.TerrainCount(TerrainEvent::kNoTarget), pass.TerrainCount(TerrainEvent::kQueueWrongRoute), pass.TerrainCount(TerrainEvent::kQueueNoScope),
+				pass.TerrainCount(TerrainEvent::kQueueOccupied), pass.TerrainCount(TerrainEvent::kQueued), pass.TerrainCount(TerrainEvent::kExecuted), pass.TerrainCount(TerrainEvent::kExecutionRejected));
 			L->info("Face transport witness: epoch={} frame={} publication={} resource_raster_match={} shared_data_match={} light_match={} unsupported_writer={} vertex_matrix_snapshot={} pixel_matrix_snapshot={} matrix_values_verified=false",
 				found->passLifetime.epoch, found->frameSerial, found->publicationId, resourceAndRasterMatch,
 				viewMatches, lightMatches, found->passLifetime.unsupportedWriter,
