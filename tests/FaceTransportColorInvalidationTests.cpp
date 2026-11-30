@@ -1,3 +1,4 @@
+#include "Render/EffectDecalPreservationContract.h"
 #include "Render/FaceTransportColorInvalidation.h"
 #include "Render/FaceTransportOutputStateWitness.h"
 
@@ -46,6 +47,159 @@ namespace
 		assert(SUCCEEDED(a_device->CreateShaderResourceView(target.texture.get(), nullptr, target.srv.put())));
 		return target;
 	}
+	// E3: actual WARP draws with the observed shared RGB blend states.
+	// Synthetic shaders and textures, not a replay of the engine Effect shader.
+	void VerifyEffectDecalPreservation(ID3D11Device* a_device, ID3D11DeviceContext* a_context, ID3D11VertexShader* a_vs)
+	{
+		const auto colorCode = Compile("float4 main() : SV_Target0 { return float4(0.5,0.5,0.5,0.5); }", "ps_5_0");
+		const auto payloadCode = Compile("struct O { float4 color : SV_Target0; float4 marker : SV_Target6; }; O main() { O o; o.color=float4(0.5,0.5,0.5,0.5); o.marker=float4(0,0,0,1); return o; }", "ps_5_0");
+		const auto depthCode = Compile("struct O { float4 color : SV_Target0; float depth : SV_Depth; }; O main() { O o; o.color=1; o.depth=0.1; return o; }", "ps_5_0");
+		const auto uavCode = Compile("RWTexture2D<float4> dst : register(u1); float4 main() : SV_Target0 { dst[uint2(0,0)]=1; return 1; }", "ps_5_0");
+		const auto colorOnly = [](ID3DBlob* a_code) {
+			return HasColorOnlyPixelSignature(a_code->GetBufferPointer(), a_code->GetBufferSize());
+		};
+		assert(colorOnly(colorCode.get()));
+		assert(!colorOnly(payloadCode.get()) && !colorOnly(depthCode.get()) && !colorOnly(uavCode.get()));
+		assert(!HasColorOnlyPixelSignature(nullptr, 0));
+		winrt::com_ptr<ID3D11PixelShader> colorPS;
+		winrt::com_ptr<ID3D11PixelShader> payloadPS;
+		assert(SUCCEEDED(a_device->CreatePixelShader(colorCode->GetBufferPointer(), colorCode->GetBufferSize(), nullptr, colorPS.put())));
+		assert(SUCCEEDED(a_device->CreatePixelShader(payloadCode->GetBufferPointer(), payloadCode->GetBufferSize(), nullptr, payloadPS.put())));
+
+		std::array<Target, 8> colors;
+		std::array<ID3D11RenderTargetView*, 8> targets{};
+		for (std::size_t i = 0; i < colors.size(); ++i) {
+			colors[i] = MakeTarget(a_device);
+			targets[i] = colors[i].rtv.get();
+		}
+		D3D11_TEXTURE2D_DESC depthDesc{};
+		depthDesc.Width = kWidth;
+		depthDesc.Height = kHeight;
+		depthDesc.MipLevels = 1;
+		depthDesc.ArraySize = 1;
+		depthDesc.Format = DXGI_FORMAT_R24G8_TYPELESS;
+		depthDesc.SampleDesc.Count = 1;
+		depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+		winrt::com_ptr<ID3D11Texture2D> depth;
+		assert(SUCCEEDED(a_device->CreateTexture2D(&depthDesc, nullptr, depth.put())));
+		D3D11_DEPTH_STENCIL_VIEW_DESC viewDesc{};
+		viewDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+		viewDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+		winrt::com_ptr<ID3D11DepthStencilView> dsv;
+		assert(SUCCEEDED(a_device->CreateDepthStencilView(depth.get(), &viewDesc, dsv.put())));
+
+		// Snapshot every texel, including the packed depth/stencil resource.
+		const auto read = [&](ID3D11Texture2D* a_texture) {
+			D3D11_TEXTURE2D_DESC desc{};
+			a_texture->GetDesc(&desc);
+			desc.Usage = D3D11_USAGE_STAGING;
+			desc.BindFlags = 0;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			winrt::com_ptr<ID3D11Texture2D> staging;
+			assert(SUCCEEDED(a_device->CreateTexture2D(&desc, nullptr, staging.put())));
+			a_context->CopyResource(staging.get(), a_texture);
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			assert(SUCCEEDED(a_context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped)));
+			std::array<std::uint32_t, kWidth * kHeight> pixels{};
+			for (UINT y = 0; y < kHeight; ++y)
+				std::memcpy(pixels.data() + y * kWidth, static_cast<const unsigned char*>(mapped.pData) + y * mapped.RowPitch, kWidth * sizeof(std::uint32_t));
+			a_context->Unmap(staging.get(), 0);
+			return pixels;
+		};
+		D3D11_BUFFER_DESC cbDesc{};
+		cbDesc.ByteWidth = 256;
+		cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		winrt::com_ptr<ID3D11Buffer> cb;
+		assert(SUCCEEDED(a_device->CreateBuffer(&cbDesc, nullptr, cb.put())));
+		auto* buffer = cb.get();
+		a_context->PSSetConstantBuffers(12, 1, &buffer);
+		a_context->VSSetShader(a_vs, nullptr, 0);
+		a_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		const D3D11_VIEWPORT vp{ 0, 0, static_cast<float>(kWidth), static_cast<float>(kHeight), 0, 1 };
+		a_context->RSSetViewports(1, &vp);
+
+		const auto exercise = [&](D3D11_BLEND a_dest, bool a_writeDepth, bool a_writePayload) {
+			a_context->OMSetRenderTargets(0, nullptr, nullptr);
+			const float albedo[4]{ 0.25f, 0.25f, 0.25f, 1 };
+			const float marker[4]{ 1, 0.5f, 1, 1 };
+			for (std::size_t i = 0; i < colors.size(); ++i) {
+				const float other[4]{ 0.125f * static_cast<float>(i), 0.25f, 0.75f, 1 };
+				a_context->ClearRenderTargetView(targets[i], i == 0 ? albedo : i == 6 ? marker : other);
+			}
+			a_context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0.75f, 77);
+			std::array<std::array<std::uint32_t, kWidth * kHeight>, 8> before{};
+			for (std::size_t i = 0; i < colors.size(); ++i)
+				before[i] = read(colors[i].texture.get());
+			const auto beforeDepth = read(depth.get());
+
+			D3D11_BLEND_DESC blendDesc{};
+			auto& target = blendDesc.RenderTarget[0];
+			target.BlendEnable = TRUE;
+			target.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+			target.DestBlend = a_dest;
+			target.BlendOp = D3D11_BLEND_OP_ADD;
+			target.SrcBlendAlpha = D3D11_BLEND_ONE;
+			target.DestBlendAlpha = D3D11_BLEND_ZERO;
+			target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+			target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+			winrt::com_ptr<ID3D11BlendState> blend;
+			assert(SUCCEEDED(a_device->CreateBlendState(&blendDesc, blend.put())));
+			D3D11_DEPTH_STENCIL_DESC dsDesc{};
+			dsDesc.DepthEnable = TRUE;
+			dsDesc.DepthWriteMask = a_writeDepth ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+			dsDesc.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+			winrt::com_ptr<ID3D11DepthStencilState> ds;
+			assert(SUCCEEDED(a_device->CreateDepthStencilState(&dsDesc, ds.put())));
+			a_context->OMSetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), dsv.get());
+			a_context->OMSetBlendState(blend.get(), nullptr, 0xFFFFFFFFu);
+			a_context->OMSetDepthStencilState(ds.get(), 0);
+			auto* ps = a_writePayload ? payloadPS.get() : colorPS.get();
+			a_context->PSSetShader(ps, nullptr, 0);
+
+			const auto producer = ReadProducerWitness(a_context, kWidth, kHeight, 1);
+			assert(producer.Valid());
+			const auto scope = ReadWriterScope(a_context, producer, colors[6].rtv.get());
+			const auto om = ReadWriterOMState(a_context, ps);
+			const bool signature = colorOnly(a_writePayload ? payloadCode.get() : colorCode.get());
+			const bool expected = !a_writeDepth && !a_writePayload;
+			assert(IsEffectDecalPreservationCandidate(true, signature, true, true, scope, om) == expected);
+			assert(!IsEffectDecalPreservationCandidate(false, signature, true, true, scope, om));
+			assert(!IsEffectDecalPreservationCandidate(true, false, true, true, scope, om));
+			assert(!IsEffectDecalPreservationCandidate(true, signature, false, true, scope, om));
+			assert(!IsEffectDecalPreservationCandidate(true, signature, true, false, scope, om));
+			auto rejectedOM = om;
+			rejectedOM.pixelMatches = false;
+			assert(!IsEffectDecalPreservationCandidate(true, signature, true, true, scope, rejectedOM));
+			rejectedOM = om;
+			rejectedOM.stencilEnabled = true;
+			assert(!IsEffectDecalPreservationCandidate(true, signature, true, true, scope, rejectedOM));
+			rejectedOM = om;
+			rejectedOM.logicSlots = 1;
+			assert(!IsEffectDecalPreservationCandidate(true, signature, true, true, scope, rejectedOM));
+			a_context->Draw(3, 0);
+			a_context->OMSetRenderTargets(0, nullptr, nullptr);
+			const auto afterAlbedo = read(colors[0].texture.get());
+			for (const auto pixel : afterAlbedo) {
+				const auto expectedRGB = a_dest == D3D11_BLEND_ONE ? 128 : 96;
+				for (unsigned shift : { 0u, 8u, 16u }) {
+					const auto channel = static_cast<int>((pixel >> shift) & 0xFFu);
+					assert(channel >= expectedRGB - 1 && channel <= expectedRGB + 1);
+				}
+				assert((pixel >> 24) == 255u);
+			}
+			assert(afterAlbedo != before[0]);
+			for (std::size_t i = 1; i < colors.size(); ++i) {
+				const auto after = read(colors[i].texture.get());
+				assert((after == before[i]) == !(i == 6 && a_writePayload));
+			}
+			assert((read(depth.get()) == beforeDepth) == !a_writeDepth);
+		};
+		exercise(D3D11_BLEND_INV_SRC_ALPHA, false, false);
+		exercise(D3D11_BLEND_ONE, false, false);
+		exercise(D3D11_BLEND_INV_SRC_ALPHA, true, false);
+		exercise(D3D11_BLEND_INV_SRC_ALPHA, false, true);
+	}
+
 }
 
 int main()
@@ -245,4 +399,5 @@ int main()
 	verifyWriter(blend.get(), OutputStateWitness::kCandidate, 255, 0);
 	verifyWriter(maskedBlend.get(), OutputStateWitness::kWriteMask, 0, 255);
 	verifyWriter(preserveBlend.get(), OutputStateWitness::kBlendEnabled, 255, 255);
+	VerifyEffectDecalPreservation(device.get(), context.get(), vs.get());
 }
