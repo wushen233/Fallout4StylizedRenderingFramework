@@ -1,4 +1,5 @@
 #include "Render/EffectDecalPreservationContract.h"
+#include "Render/EffectDecalShaderMetadata.h"
 #include "Render/FaceTransportColorInvalidation.h"
 #include "Render/FaceTransportOutputStateWitness.h"
 
@@ -65,6 +66,20 @@ namespace
 		winrt::com_ptr<ID3D11PixelShader> payloadPS;
 		assert(SUCCEEDED(a_device->CreatePixelShader(colorCode->GetBufferPointer(), colorCode->GetBufferSize(), nullptr, colorPS.put())));
 		assert(SUCCEEDED(a_device->CreatePixelShader(payloadCode->GetBufferPointer(), payloadCode->GetBufferSize(), nullptr, payloadPS.put())));
+		assert(ReadEffectPixelSignature(nullptr) == EffectPixelSignature::kUnknown);
+		assert(ReadEffectPixelSignature(colorPS.get()) == EffectPixelSignature::kUnknown);
+		assert(ReadEffectPixelSignature(payloadPS.get()) == EffectPixelSignature::kUnknown);
+		assert(AttachEffectPixelSignature(colorPS.get(), colorCode->GetBufferPointer(), colorCode->GetBufferSize()));
+		assert(AttachEffectPixelSignature(payloadPS.get(), payloadCode->GetBufferPointer(), payloadCode->GetBufferSize()));
+		assert(ReadEffectPixelSignature(colorPS.get()) == EffectPixelSignature::kColorOnly);
+		assert(ReadEffectPixelSignature(payloadPS.get()) == EffectPixelSignature::kRejected);
+		const std::uint32_t invalidSignature = 99;
+		assert(SUCCEEDED(payloadPS->SetPrivateData(kEffectPixelSignatureKey, sizeof(invalidSignature), &invalidSignature)));
+		assert(ReadEffectPixelSignature(payloadPS.get()) == EffectPixelSignature::kUnknown);
+		const unsigned char shortSignature = 2;
+		assert(SUCCEEDED(payloadPS->SetPrivateData(kEffectPixelSignatureKey, sizeof(shortSignature), &shortSignature)));
+		assert(ReadEffectPixelSignature(payloadPS.get()) == EffectPixelSignature::kUnknown);
+		assert(AttachEffectPixelSignature(payloadPS.get(), payloadCode->GetBufferPointer(), payloadCode->GetBufferSize()));
 
 		std::array<Target, 8> colors;
 		std::array<ID3D11RenderTargetView*, 8> targets{};
@@ -161,7 +176,7 @@ namespace
 			assert(producer.Valid());
 			const auto scope = ReadWriterScope(a_context, producer, colors[6].rtv.get());
 			const auto om = ReadWriterOMState(a_context, ps);
-			const bool signature = colorOnly(a_writePayload ? payloadCode.get() : colorCode.get());
+			const bool signature = ReadEffectPixelSignature(ps) == EffectPixelSignature::kColorOnly;
 			const bool expected = !a_writeDepth && !a_writePayload;
 			assert(IsEffectDecalPreservationCandidate(true, signature, true, true, scope, om) == expected);
 			assert(!IsEffectDecalPreservationCandidate(false, signature, true, true, scope, om));

@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "LogThrottle.h"
 #include "Render/Engine.h"
+#include "Render/EffectDecalShaderMetadata.h"
 #include "Render/FaceTransportOutputStateWitness.h"
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/FaceTransportViewWitness.h"
@@ -733,6 +734,11 @@ namespace cs::engine
 				entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, a_pixelId, om.pixelMatches, om.independentBlend, om.alphaToCoverage,
 				om.sampleMask, om.writeMasks, om.blendSlots, om.logicSlots, om.rt0SrcBlend, om.rt0DstBlend, om.rt0BlendOp,
 				om.depthBound, om.depthEnabled, om.depthWriteEnabled, om.depthReadOnly, om.depthFunc, om.stencilEnabled, om.stencilWriteMask);
+			if (static_cast<ShaderInjectionTarget>(a_target) == ShaderInjectionTarget::kEffect) {
+				const auto signature = om.pixelMatches ? face_transport::ReadEffectPixelSignature(a_expectedPS) : face_transport::EffectPixelSignature::kUnknown;
+				L->info("Face effect signature: epoch={} frame={} record={} pixel_id={:#x} ps_match={} signature={} coverage_verified=false",
+					entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, a_pixelId, om.pixelMatches, static_cast<unsigned>(signature));
+			}
 			return;
 		}
 	}
