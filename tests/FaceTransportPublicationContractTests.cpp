@@ -177,9 +177,9 @@ int main()
 		assert(outer.Matched());
 	}
 	{
-		MatchedFaceDispatchScope disabled(nullptr);
+		MatchedFaceDispatchScope disabledScope(nullptr);
 		MatchedFaceDispatchScope::Mark(&context);
-		assert(!disabled.Matched());
+		assert(!disabledScope.Matched());
 	}
 
 	// Only a normal immediate graphics flush contributes an observation.
