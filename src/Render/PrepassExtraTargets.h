@@ -95,6 +95,7 @@ namespace cs::engine
 	// Bounded, negative-only diagnostic after feature bindings are complete.
 	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw, bool a_matchedFace) noexcept;
 	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept;
+	void ObserveParallaxFaceTransportNonPrepass(ID3D11DeviceContext* a_context, std::uint8_t a_target, std::uint32_t a_pixelId, bool a_recordDraw) noexcept;
 	[[nodiscard]] bool ValidateParallaxFaceTransportConsumerView(
 		ID3D11DeviceContext* a_context, std::uint64_t* a_resourceGeneration, std::uint64_t* a_publicationId) noexcept;
 	// Plugs the target bind into a feature's kDeferredPrepass registration.

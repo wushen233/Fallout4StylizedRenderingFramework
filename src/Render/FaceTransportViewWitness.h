@@ -208,6 +208,17 @@ namespace cs::engine::face_transport
 		std::uint64_t _epoch = 0;
 	};
 
+	enum class DirectionalResourceMapping : std::uint8_t
+	{
+		kUnknown,
+		kOGMRT3
+	};
+
+	constexpr DirectionalResourceMapping SelectDirectionalResourceMapping(bool a_og, bool a_directional, bool a_shadowOnly) noexcept
+	{
+		return a_og && a_directional && !a_shadowOnly ? DirectionalResourceMapping::kOGMRT3 : DirectionalResourceMapping::kUnknown;
+	}
+
 	struct ViewWitness
 	{
 		// Legacy positional witness. Keep MRT3 separately for explicit mapping diagnostics.
@@ -241,6 +252,11 @@ namespace cs::engine::face_transport
 			return true;
 		}
 
+		[[nodiscard]] bool MatchesDirectional(const ViewWitness& a_other, DirectionalResourceMapping a_mapping) const noexcept
+		{
+			return a_mapping == DirectionalResourceMapping::kOGMRT3 && MatchesDirectionalMRT3Candidate(a_other);
+		}
+
 		[[nodiscard]] bool Matches(const ViewWitness& a_other) const noexcept
 		{
 			if (!Valid() || !a_other.Valid() || epoch != a_other.epoch ||
@@ -252,6 +268,67 @@ namespace cs::engine::face_transport
 			return true;
 		}
 	};
+
+	// Diagnostic only: bound outputs, not a claim that pixels were written.
+	struct WriterScope
+	{
+		std::uint32_t boundRTVs = 0;
+		std::uint32_t overlappingRTVs = 0;
+		bool producerKnown = false;
+		bool depthBound = false;
+		bool depthOverlap = false;
+		bool payloadBound = false;
+		bool identitiesComplete = true;
+	};
+
+	inline WriterScope ReadWriterScope(ID3D11DeviceContext* a_context, const ViewWitness& a_producer, ID3D11RenderTargetView* a_payload) noexcept
+	{
+		WriterScope result;
+		if (!a_context || !a_payload) {
+			result.identitiesComplete = false;
+			return result;
+		}
+		result.producerKnown = a_producer.Valid() && static_cast<bool>(a_producer.producerMRT3);
+		const auto identity = [](ID3D11View* a_view) noexcept -> ResourceIdentity {
+			if (!a_view)
+				return {};
+			winrt::com_ptr<ID3D11Resource> resource;
+			a_view->GetResource(resource.put());
+			return resource ? resource.try_as<IUnknown>() : ResourceIdentity{};
+		};
+		const auto payload = identity(a_payload);
+		result.identitiesComplete = static_cast<bool>(payload);
+		std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targets{};
+		winrt::com_ptr<ID3D11DepthStencilView> depth;
+		a_context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), depth.put());
+		for (std::size_t i = 0; i < targets.size(); ++i) {
+			if (!targets[i])
+				continue;
+			result.boundRTVs |= 1u << i;
+			const auto resource = identity(targets[i]);
+			targets[i]->Release();
+			if (!resource) {
+				result.identitiesComplete = false;
+				continue;
+			}
+			if (payload && resource.get() == payload.get())
+				result.payloadBound = true;
+			if (result.producerKnown) {
+				bool overlap = resource.get() == a_producer.producerMRT3.get();
+				for (const auto& producerResource : a_producer.resources)
+					overlap = overlap || resource.get() == producerResource.get();
+				if (overlap)
+					result.overlappingRTVs |= 1u << i;
+			}
+		}
+		result.depthBound = static_cast<bool>(depth);
+		if (depth) {
+			const auto resource = identity(depth.get());
+			result.identitiesComplete = result.identitiesComplete && static_cast<bool>(resource);
+			result.depthOverlap = result.producerKnown && resource && resource.get() == a_producer.resources[3].get();
+		}
+		return result;
+	}
 
 	inline ViewWitness ReadProducerWitness(ID3D11DeviceContext* a_context, UINT a_width, UINT a_height, std::uint64_t a_epoch) noexcept
 	{

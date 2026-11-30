@@ -224,8 +224,13 @@ namespace cs::features
 
 	bool TerrainBlending::HoldsTechnique(std::uint32_t a_technique) const noexcept
 	{
-		return (a_technique & kLandscape) != 0 && (a_technique & kLodLandscape) == 0 &&
-		       IsOperational();
+		using engine::face_transport::TerrainEvent;
+		engine::ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kHoldChecked);
+		if ((a_technique & kLandscape) == 0 || (a_technique & kLodLandscape) != 0)
+			return false;
+		const bool operational = IsOperational();
+		engine::ObserveParallaxFaceTransportTerrainEvent(operational ? TerrainEvent::kLandscapeEligible : TerrainEvent::kLandscapeNotOperational);
+		return operational;
 	}
 
 	ID3D11VertexShader* TerrainBlending::SelectZPrepassShader(const RE::BSGeometry& a_geometry) noexcept

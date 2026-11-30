@@ -92,6 +92,13 @@ int main(int a_argc, char** a_argv)
 	context->OMSetRenderTargets(static_cast<UINT>(outputs.size()), outputs.data(), dsv.get());
 	const auto producer = ReadProducerWitness(context.get(), kExtent, kExtent, 3);
 	assert(producer.Valid());
+	const auto writerScope = ReadWriterScope(context.get(), producer, payload.rtv.get());
+	assert(writerScope.producerKnown && writerScope.identitiesComplete);
+	assert(writerScope.boundRTVs == 0x4f && writerScope.overlappingRTVs == 0x4f);
+	assert(writerScope.depthBound && writerScope.depthOverlap && writerScope.payloadBound);
+	const auto unknownScope = ReadWriterScope(context.get(), {}, payload.rtv.get());
+	assert(!unknownScope.producerKnown && unknownScope.payloadBound);
+	assert(unknownScope.overlappingRTVs == 0 && !unknownScope.depthOverlap);
 
 	context->OMSetRenderTargets(0, nullptr, nullptr);
 	const std::array<ID3D11ShaderResourceView*, 4> inputs{ albedo.srv.get(), normal.srv.get(), material.srv.get(), depthSrv.get() };
@@ -106,6 +113,19 @@ int main(int a_argc, char** a_argv)
 	const auto mappedConsumer = ReadConsumerWitness(context.get(), kExtent, kExtent, 3);
 	assert(!producer.Matches(mappedConsumer));
 	assert(producer.MatchesDirectionalMRT3Candidate(mappedConsumer));
+	assert(producer.MatchesDirectional(mappedConsumer, SelectDirectionalResourceMapping(true, true, false)));
+	assert(!producer.MatchesDirectional(consumer, SelectDirectionalResourceMapping(true, true, false)));
+	for (const bool og : { false, true }) {
+		for (const bool directional : { false, true }) {
+			for (const bool shadowOnly : { false, true }) {
+				const auto contract = SelectDirectionalResourceMapping(og, directional, shadowOnly);
+				assert(producer.MatchesDirectional(mappedConsumer, contract) == (og && directional && !shadowOnly));
+			}
+		}
+	}
+	const auto noOutputs = ReadWriterScope(context.get(), producer, payload.rtv.get());
+	assert(noOutputs.producerKnown && noOutputs.identitiesComplete && noOutputs.boundRTVs == 0);
+	assert(!noOutputs.depthBound && !noOutputs.payloadBound);
 	assert(!producer.MatchesDirectionalMRT3Candidate(ReadConsumerWitness(context.get(), kExtent, kExtent, 4)));
 	auto* unrelatedInput = unrelated.srv.get();
 	context->PSSetShaderResources(2, 1, &unrelatedInput);

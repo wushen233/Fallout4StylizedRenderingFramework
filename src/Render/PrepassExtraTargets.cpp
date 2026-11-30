@@ -94,6 +94,8 @@ namespace cs::engine
 		std::uint32_t g_witnessLogSamples = 0;
 		// Separate budgets for ordinary and profile-selected draws on each route.
 		std::array<face_transport::OutputWitnessBudget, 4> g_outputWitnessBudgets{};
+		std::array<face_transport::OutputWitnessBudget, 4> g_nonPrepassBudgets{};
+		std::array<std::uint32_t, 3> g_terrainLogSamples{};
 
 		void BeginFaceTransportLighting()
 		{
@@ -381,8 +383,32 @@ namespace cs::engine
 			});
 		}
 
+		void LogTerrainEntry(const Entry& a_entry)
+		{
+			using face_transport::TerrainEvent;
+			const auto& pass = a_entry.passLifetime;
+			if (!a_entry.sharedParallax || !a_entry.requestRGBA8 || pass.phase != face_transport::PassPhase::kWriting)
+				return;
+			const auto replay = pass.TerrainCount(TerrainEvent::kReplay);
+			const auto eligible = pass.TerrainCount(TerrainEvent::kLandscapeEligible);
+			const auto unavailable = pass.TerrainCount(TerrainEvent::kLandscapeNotOperational);
+			const std::size_t bucket = replay ? 2u : (eligible || unavailable ? 1u : 0u);
+			if (g_terrainLogSamples[bucket] >= 4)
+				return;
+			++g_terrainLogSamples[bucket];
+			L->info("Face terrain boundary: epoch={} frame={} world_batch={} world_bucket={} hold_checked={} landscape_eligible={} landscape_not_operational={} held={} decal_boundary={} replay={} depth_ready={} depth_fallback={} opaque_cb={} color_cb={} data_cb={} no_target={} queue_wrong_route={} queue_no_scope={} queue_occupied={} queued={} executed={} execution_rejected={}",
+				pass.epoch, a_entry.frameSerial, pass.TerrainCount(TerrainEvent::kWorldBatch), pass.TerrainCount(TerrainEvent::kWorldBucket),
+				pass.TerrainCount(TerrainEvent::kHoldChecked), eligible, unavailable, pass.TerrainCount(TerrainEvent::kHeld), pass.TerrainCount(TerrainEvent::kDecalBoundary),
+				replay, pass.TerrainCount(TerrainEvent::kDepthCopyReady), pass.TerrainCount(TerrainEvent::kDepthCopyFallback),
+				pass.TerrainCount(TerrainEvent::kOpaqueCallback), pass.TerrainCount(TerrainEvent::kColorCallback), pass.TerrainCount(TerrainEvent::kDataCallback),
+				pass.TerrainCount(TerrainEvent::kNoTarget), pass.TerrainCount(TerrainEvent::kQueueWrongRoute), pass.TerrainCount(TerrainEvent::kQueueNoScope),
+				pass.TerrainCount(TerrainEvent::kQueueOccupied), pass.TerrainCount(TerrainEvent::kQueued), pass.TerrainCount(TerrainEvent::kExecuted), pass.TerrainCount(TerrainEvent::kExecutionRejected));
+		}
+
 		void PublishTargets()
 		{
+			for (const auto& entry : g_entries)
+				LogTerrainEntry(entry);
 			auto* context = GetImmediateContext();
 			const auto count = ReadyRenderTargetCount();
 			if (!context || count == 0) {
@@ -684,6 +710,28 @@ namespace cs::engine
 		}
 	}
 
+	void ObserveParallaxFaceTransportNonPrepass(ID3D11DeviceContext* a_context, std::uint8_t a_target, std::uint32_t a_pixelId, bool a_recordDraw) noexcept
+	{
+		if (!a_context || a_context != GetImmediateContext())
+			return;
+		for (const auto& entry : g_entries) {
+			if (!entry.sharedParallax || !entry.ready || !entry.writing || !entry.texture || entry.rgbaFallback ||
+				entry.target.format != DXGI_FORMAT_R8G8B8A8_UNORM || entry.passLifetime.phase != face_transport::PassPhase::kWriting)
+				continue;
+			const bool known = entry.producerWitnessSeen && !entry.producerWitnessAmbiguous;
+			auto& budget = g_nonPrepassBudgets[face_transport::OutputWitnessBudgetIndex(a_recordDraw, known)];
+			if (!budget.TryAcquire(entry.passLifetime.epoch))
+				return;
+			const face_transport::ViewWitness unknownProducer{};
+			const auto scope = face_transport::ReadWriterScope(a_context, known ? entry.producerWitness : unknownProducer, entry.texture->rtv.get());
+			const auto* target = GetShaderInjectionTarget(static_cast<ShaderInjectionTarget>(a_target));
+			L->info("Face nonprepass witness: epoch={} frame={} record={} target={} pixel_id={:#x} producer_known={} rtvs={:#x} overlap={:#x} depth_bound={} depth_overlap={} payload_bound={} identities_complete={} coverage_verified=false",
+				entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, target ? target->name : "unknown", a_pixelId, scope.producerKnown,
+				scope.boundRTVs, scope.overlappingRTVs, scope.depthBound, scope.depthOverlap, scope.payloadBound, scope.identitiesComplete);
+			return;
+		}
+	}
+
 	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept
 	{
 		for (auto& entry : g_entries)
@@ -734,7 +782,11 @@ namespace cs::engine
 
 		const auto& desc = found->texture->desc;
 		const auto consumerWitness = face_transport::ReadConsumerWitness(a_context, desc.Width, desc.Height, found->passLifetime.epoch);
-		const bool resourceAndRasterMatch = found->producerWitness.Matches(consumerWitness);
+		const auto mapping = face_transport::SelectDirectionalResourceMapping(
+			REX::FModule::IsRuntimeOG(),
+			ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kBsdfLight, "DIRECTIONAL"),
+			ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kBsdfLight, "SHADOW_ONLY"));
+		const bool resourceAndRasterMatch = found->producerWitness.MatchesDirectional(consumerWitness, mapping);
 		// The b12 COM identity is observational, not evidence that the mutable
 		// constant-buffer contents match. Do not promote this witness to a View proof.
 		if (g_witnessLogSamples < 4) {
@@ -743,11 +795,11 @@ namespace cs::engine
 			const auto resourceMatches = [&](std::size_t a_index) {
 				return producer.resources[a_index] && consumerWitness.resources[a_index] && producer.resources[a_index].get() == consumerWitness.resources[a_index].get();
 			};
-			L->info("Face witness attribution: epoch={} producer_valid={} consumer_valid={} b12_match={} raster_match={} mrt0_t0={} mrt1_t1={} mrt2_t2={} mrt3_t2={} depth_t3={} rt6_t66={} directional_mrt3_candidate={} writer_veto_mask={:#x}",
+			L->info("Face witness attribution: epoch={} producer_valid={} consumer_valid={} b12_match={} raster_match={} mrt0_t0={} mrt1_t1={} mrt2_t2={} mrt3_t2={} depth_t3={} rt6_t66={} directional_mrt3_candidate={} mapping_contract={} writer_veto_mask={:#x}",
 				found->passLifetime.epoch, producer.Valid(), consumerWitness.Valid(), producer.perFrame.get() == consumerWitness.perFrame.get(),
 				producer.mapping.Matches(consumerWitness.mapping), resourceMatches(0), resourceMatches(1), resourceMatches(2),
 				producer.producerMRT3 && producer.producerMRT3.get() == consumerWitness.resources[2].get(), resourceMatches(3), resourceMatches(4),
-				producer.MatchesDirectionalMRT3Candidate(consumerWitness), found->passLifetime.writerVetoReasons);
+				producer.MatchesDirectionalMRT3Candidate(consumerWitness), static_cast<unsigned>(mapping), found->passLifetime.writerVetoReasons);
 			using face_transport::TerrainEvent;
 			const auto& pass = found->passLifetime;
 			L->info("Face terrain attribution: epoch={} replay={} depth_ready={} depth_fallback={} opaque_cb={} color_cb={} data_cb={} no_target={} queue_wrong_route={} queue_no_scope={} queue_occupied={} queued={} executed={} execution_rejected={}",

@@ -596,6 +596,7 @@ namespace cs::engine
 				for (auto& hold : g_prepassHolds)
 					hold.held.clear();
 				ScopedRenderPhase phase(g_insideWorldPrepassBatch);
+				ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent::kWorldBatch);
 				func(a_accumulator, a_shaderType, a_alpha, a_group);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -607,11 +608,13 @@ namespace cs::engine
 			static bool thunk(RE::BSBatchRenderer* a_renderer, RE::BSRenderPass* a_head, std::uint32_t a_technique, bool a_alpha)
 			{
 				if (g_insideWorldPrepassBatch) {
+					ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent::kWorldBucket);
 					for (auto& hold : g_prepassHolds) {
 						if (hold.owner && !hold.owner->IsHealthy())
 							continue;
 						if (hold.predicate(a_technique)) {
 							hold.held.push_back({ a_renderer, a_head, a_technique, a_alpha });
+							ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent::kHeld);
 							return false;
 						}
 					}
@@ -626,6 +629,7 @@ namespace cs::engine
 			static void thunk(RE::BSShaderAccumulator* a_accumulator)
 			{
 				// Decal-group G-buffer must exist first; its Z-prepass depth is already set.
+				ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent::kDecalBoundary);
 				func(a_accumulator);
 				for (auto& hold : g_prepassHolds) {
 					if (hold.held.empty())

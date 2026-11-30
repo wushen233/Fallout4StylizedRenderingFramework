@@ -287,6 +287,13 @@ namespace cs::engine::face_transport
 		kQueued,
 		kExecuted,
 		kExecutionRejected,
+		kWorldBatch,
+		kWorldBucket,
+		kHoldChecked,
+		kLandscapeEligible,
+		kLandscapeNotOperational,
+		kHeld,
+		kDecalBoundary,
 		kCount
 	};
 
