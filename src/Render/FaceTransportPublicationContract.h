@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 namespace cs::engine::face_transport
 {
@@ -271,6 +272,45 @@ namespace cs::engine::face_transport
 		kTerrainExecutionRejected = 1u << 7,
 		kStockReplayFallback = 1u << 8
 	};
+
+	// Classification is not proof of the final GPU writer. Keep the veto
+	// independent of bounded diagnostic sampling and of callback dispatch.
+	enum class WriterObservationKind : std::uint8_t
+	{
+		kNone,
+		kMissingReplacement,
+		kNonPrepass,
+		kMissingPayloadOutput,
+		kPrepassCandidate
+	};
+
+	constexpr WriterObservationKind ClassifyWriterObservation(bool a_transportWriting, bool a_bound,
+		bool a_recognizedPrepass, bool a_hasPayloadOutput) noexcept
+	{
+		if (!a_transportWriting)
+			return WriterObservationKind::kNone;
+		if (!a_bound)
+			return WriterObservationKind::kMissingReplacement;
+		if (!a_recognizedPrepass)
+			return WriterObservationKind::kNonPrepass;
+		return a_hasPayloadOutput ? WriterObservationKind::kPrepassCandidate : WriterObservationKind::kMissingPayloadOutput;
+	}
+
+	constexpr std::optional<WriterVetoReason> WriterObservationVeto(WriterObservationKind a_kind) noexcept
+	{
+		switch (a_kind) {
+		case WriterObservationKind::kNone:
+		case WriterObservationKind::kPrepassCandidate:
+			return std::nullopt;
+		case WriterObservationKind::kMissingReplacement:
+			return WriterVetoReason::kMissingReplacement;
+		case WriterObservationKind::kNonPrepass:
+			return WriterVetoReason::kNonPrepass;
+		case WriterObservationKind::kMissingPayloadOutput:
+			return WriterVetoReason::kMissingPayloadOutput;
+		}
+		return WriterVetoReason::kUnspecified;
+	}
 
 	enum class TerrainEvent : std::size_t
 	{

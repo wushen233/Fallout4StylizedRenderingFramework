@@ -21,6 +21,38 @@ int main()
 	using cs::engine::face_transport::RequiresRegistration;
 	using cs::engine::face_transport::ShouldObserveImmediateWriter;
 
+	// Exhaustive classification including contradictory input combinations.
+	// In the actual caller recognizedPrepass implies bound. Missing binding
+	// must nevertheless remain conservative if a future caller violates that.
+	{
+		using cs::engine::face_transport::ClassifyWriterObservation;
+		using cs::engine::face_transport::WriterObservationKind;
+		using cs::engine::face_transport::WriterObservationVeto;
+		using cs::engine::face_transport::WriterVetoReason;
+		for (const bool writing : { false, true }) {
+			for (const bool bound : { false, true }) {
+				for (const bool recognized : { false, true }) {
+					for (const bool payload : { false, true }) {
+						const auto kind = ClassifyWriterObservation(writing, bound, recognized, payload);
+						const auto veto = WriterObservationVeto(kind);
+						if (!writing) {
+							assert(kind == WriterObservationKind::kNone && !veto);
+						} else if (!bound) {
+							assert(kind == WriterObservationKind::kMissingReplacement && veto == WriterVetoReason::kMissingReplacement);
+						} else if (!recognized) {
+							assert(kind == WriterObservationKind::kNonPrepass && veto == WriterVetoReason::kNonPrepass);
+						} else if (!payload) {
+							assert(kind == WriterObservationKind::kMissingPayloadOutput && veto == WriterVetoReason::kMissingPayloadOutput);
+						} else {
+							assert(kind == WriterObservationKind::kPrepassCandidate && !veto);
+						}
+					}
+				}
+			}
+		}
+		assert(WriterObservationVeto(static_cast<WriterObservationKind>(255)) == WriterVetoReason::kUnspecified);
+	}
+
 	const auto disabled = GetRegistrationPlan(false);
 	assert(!disabled.shaderBindings && !disabled.sharedTargetContributor);
 	assert(!RequiresRegistration(disabled));

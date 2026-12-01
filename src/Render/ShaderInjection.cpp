@@ -2505,51 +2505,71 @@ namespace cs::engine
 		}
 	}
 
+	namespace
+	{
+		// Borrowed metadata valid within the original synchronous dispatch.
+		// Future exact-site transport must own the PS reference and bind it to
+		// one route/flush/RT6 epoch; this type alone is not a delayed token.
+		struct WriterObservation
+		{
+			face_transport::WriterObservationKind kind{};
+			ID3D11PixelShader* expectedPS{};
+			std::uint8_t target{};
+			std::uint32_t pixelId{};
+		};
+
+		WriterObservation CaptureWriterObservation(ID3D11DeviceContext* a_context, const ResolvedBinding* a_bound, bool a_observeWriter) noexcept
+		{
+			if (!a_observeWriter || !GetParallaxFaceTransportWritingRTV(a_context))
+				return {};
+			const bool recognizedPrepass = a_bound && a_bound->target == ShaderInjectionTarget::kDeferredPrepass;
+			bool hasPayloadOutput = false;
+			if (recognizedPrepass) {
+				const auto& defines = a_bound->pixelVariant->effectiveDefines;
+				hasPayloadOutput = defines.contains("FACE_SDF") || defines.contains("FACE_TRANSPORT_RGBA8") || defines.contains("EXTENDED_MATERIALS");
+			}
+			WriterObservation result;
+			result.kind = face_transport::ClassifyWriterObservation(true, a_bound != nullptr, recognizedPrepass, hasPayloadOutput);
+			using Kind = face_transport::WriterObservationKind;
+			if (result.kind == Kind::kNonPrepass || result.kind == Kind::kPrepassCandidate) {
+				if (a_bound->replaced.pixel)
+					result.expectedPS = reinterpret_cast<ID3D11PixelShader*>(a_bound->replaced.pixel->shader);
+				result.target = static_cast<std::uint8_t>(a_bound->target);
+				result.pixelId = a_bound->pixelId;
+			}
+			// Always record a conservative veto BEFORE callbacks, including when
+			// bounded sampling is exhausted or no replacement can dispatch.
+			if (const auto reason = face_transport::WriterObservationVeto(result.kind))
+				NotifyParallaxFaceTransportUnsupportedWriter(*reason);
+			return result;
+		}
+
+		// No feature callbacks, bindings or extra Draw calls in this observer.
+		// The current caller still invokes it at the original flush/record point.
+		void ObserveWriter(ID3D11DeviceContext* a_context, const WriterObservation& a_writer, bool a_recordDraw, bool a_matchedFace) noexcept
+		{
+			using Kind = face_transport::WriterObservationKind;
+			if (a_writer.kind == Kind::kNonPrepass)
+				ObserveParallaxFaceTransportNonPrepass(a_context, a_writer.expectedPS, a_writer.target, a_writer.pixelId, a_recordDraw);
+			if (a_writer.kind == Kind::kPrepassCandidate && a_writer.expectedPS)
+				ObserveParallaxFaceTransportOutputState(a_context, a_writer.expectedPS, a_recordDraw, a_matchedFace);
+		}
+	}
+
 	void DispatchInjectionsForBoundPixelShader(
 		ID3D11DeviceContext* a_context, bool a_observeWriter, bool a_recordDraw) noexcept
 	{
 		const auto* bound = FindBoundPixelBinding();
-		ID3D11PixelShader* expectedWriterPS = nullptr;
-		bool observeNonPrepass = false;
-		ID3D11PixelShader* nonPrepassPS = nullptr;
-		std::uint8_t nonPrepassTarget = 0;
-		std::uint32_t nonPrepassPixelId = 0;
-		// Observe record draws and immediate graphics flushes even when replacement
-		// dispatch cannot run. Recognition is not positive writer proof.
-		if (a_observeWriter && GetParallaxFaceTransportWritingRTV(a_context)) {
-			const bool recognizedPrepass = bound && bound->target == ShaderInjectionTarget::kDeferredPrepass;
-			bool hasPayloadOutput = false;
-			if (recognizedPrepass) {
-				const auto& defines = bound->pixelVariant->effectiveDefines;
-				hasPayloadOutput = defines.contains("FACE_SDF") || defines.contains("FACE_TRANSPORT_RGBA8") || defines.contains("EXTENDED_MATERIALS");
-			}
-			if (face_transport::RequiresObservedWriterVeto(true, recognizedPrepass, hasPayloadOutput)) {
-				auto reason = face_transport::WriterVetoReason::kMissingPayloadOutput;
-				if (!bound)
-					reason = face_transport::WriterVetoReason::kMissingReplacement;
-				else if (!recognizedPrepass) {
-					reason = face_transport::WriterVetoReason::kNonPrepass;
-					observeNonPrepass = true;
-					nonPrepassTarget = static_cast<std::uint8_t>(bound->target);
-					if (bound->replaced.pixel)
-						nonPrepassPS = reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
-					nonPrepassPixelId = bound->pixelId;
-				}
-				NotifyParallaxFaceTransportUnsupportedWriter(reason);
-			} else if (bound->replaced.pixel)
-				expectedWriterPS = reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
-		}
-		face_transport::MatchedFaceDispatchScope matchedFace(expectedWriterPS ? a_context : nullptr);
+		const auto writer = CaptureWriterObservation(a_context, bound, a_observeWriter);
+		const bool prepassCandidate = writer.kind == face_transport::WriterObservationKind::kPrepassCandidate;
+		face_transport::MatchedFaceDispatchScope matchedFace(prepassCandidate && writer.expectedPS ? a_context : nullptr);
 		if (bound) {
 			const auto* variant = bound->pixelVariant.get();
 			const ActiveVariantScope scope(variant);
 			DispatchTarget(*bound->published, a_context, variant->samplers.load(std::memory_order_relaxed));
 		}
 		// Terrain and other feature callbacks can change OM state. Observe last.
-		if (observeNonPrepass)
-			ObserveParallaxFaceTransportNonPrepass(a_context, nonPrepassPS, nonPrepassTarget, nonPrepassPixelId, a_recordDraw);
-		if (expectedWriterPS)
-			ObserveParallaxFaceTransportOutputState(a_context, expectedWriterPS, a_recordDraw, matchedFace.Matched());
+		ObserveWriter(a_context, writer, a_recordDraw, matchedFace.Matched());
 	}
 
 	bool ActiveShaderInjectionVariantHasDefine(
