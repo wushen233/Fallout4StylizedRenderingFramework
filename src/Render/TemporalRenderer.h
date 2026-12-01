@@ -82,7 +82,7 @@ namespace cs::render
 		struct JitterCB
 		{
 			float2 jitter;
-			float2 pad0;
+			float2 trueSamplingDim;
 		};
 
 		struct UpscalingDataCB
@@ -286,6 +286,7 @@ namespace cs::render
 			RE::BSGraphics::State* a_state,
 			UpscaleMethod a_method);
 		void PublishDynamicResolution();
+		void ReleaseRenderScale();
 		FeatureDebugTexture GetRenderSubrectDebugTexture() const;
 		FeatureDebugTexture GetProxyDebugTexture() const;
 		FeatureDebugTexture GetMotionVectorsDebugTexture() const;
@@ -479,6 +480,7 @@ namespace cs::render
 		std::atomic_bool _srPublishedToFramebuffer{ false };
 		bool _superResolutionSubmissionUnsafe = false;
 		bool _providerPublicationOutputReady = false;
+		std::uint64_t _pendingOutputFence = 0;
 		std::atomic_bool _providerOutputDebugAllocated{ false };
 		std::atomic_uint32_t _providerOutputDebugWidth{ 0 };
 		std::atomic_uint32_t _providerOutputDebugHeight{ 0 };
