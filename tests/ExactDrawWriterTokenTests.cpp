@@ -254,6 +254,49 @@ namespace
 		}
 	}
 
+	void TestFlushEntry()
+	{
+		{
+			Scope scope(ImmediateRoute::kDynamic);
+			assert(Scope::RegisterFlush(true));
+			assert(Arm() && scope.Attempted());
+			Scope::InvalidateCaptured();
+			assert(scope.State() == TokenState::kRejected);
+		}
+		{
+			Scope scope(ImmediateRoute::kDynamic);
+			assert(Scope::RegisterFlush(true));
+			assert(!Scope::RegisterFlush(true));
+			assert(!Arm() && !scope.Attempted());
+		}
+		{
+			Scope scope(ImmediateRoute::kDynamic);
+			assert(!Scope::RegisterFlush(false));
+			assert(!Scope::RegisterFlush(true));
+			assert(!Arm());
+		}
+		{
+			Scope scope(ImmediateRoute::kDynamic);
+			assert(Scope::RegisterFlush(true));
+			Scope::InvalidateCaptured();
+			assert(Arm());
+			assert(!Scope::RegisterFlush(false));
+			assert(scope.State() == TokenState::kRejected && scope.Attempted());
+		}
+		{
+			Scope scope(ImmediateRoute::kDynamic);
+			assert(Scope::RegisterFlush(true));
+			const auto ticket = Scope::BeginFlush(kLease);
+			assert(ticket);
+			Scope::InvalidateCaptured();
+			assert(!Scope::FinishFlush(*ticket, MakeToken()));
+		}
+		{
+			Scope scope(ImmediateRoute::kNone);
+			assert(!Scope::RegisterFlush(true));
+		}
+	}
+
 	void TestTickets()
 	{
 		FlushTicket stale{};
@@ -380,6 +423,7 @@ int main()
 	TestRoutes();
 	TestIdentity();
 	TestLifecycle();
+	TestFlushEntry();
 	TestTickets();
 	TestOwnershipAndClassification();
 }

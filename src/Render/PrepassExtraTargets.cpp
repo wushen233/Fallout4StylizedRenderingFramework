@@ -4,6 +4,7 @@
 #include "LogThrottle.h"
 #include "Render/EffectDecalShaderMetadata.h"
 #include "Render/Engine.h"
+#include "Render/ExactDrawWriterRuntime.h"
 #include "Render/FaceTransportOutputStateWitness.h"
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/FaceTransportViewWitness.h"
@@ -20,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -93,6 +95,8 @@ namespace cs::engine
 		bool g_hooked = false;
 		bool g_lightingLifecycleAttempted = false;
 		bool g_lightingLifecycleHooked = false;
+		// Admission filter, not a substitute for render-owner serialization.
+		std::atomic<DWORD> g_exactWriterOwner{};
 		std::uint32_t g_witnessLogSamples = 0;
 		// Separate budgets for ordinary and profile-selected draws on each route.
 		std::array<face_transport::OutputWitnessBudget, 4> g_outputWitnessBudgets{};
@@ -101,6 +105,7 @@ namespace cs::engine
 
 		void BeginFaceTransportLighting()
 		{
+			g_exactWriterOwner.store(0, std::memory_order_release);
 			const auto* graphics = GetGraphicsState();
 			for (auto& entry : g_entries) {
 				if (!entry.sharedParallax)
@@ -113,6 +118,7 @@ namespace cs::engine
 
 		void RetireFaceTransportLighting()
 		{
+			g_exactWriterOwner.store(0, std::memory_order_release);
 			for (auto& entry : g_entries) {
 				if (!entry.sharedParallax)
 					continue;
@@ -186,6 +192,7 @@ namespace cs::engine
 
 		void BeginPrepass()
 		{
+			g_exactWriterOwner.store(0, std::memory_order_release);
 			const auto* graphics = GetGraphicsState();
 			const auto frameSerial = graphics ? graphics->frameCount : 0;
 			for (auto& entry : g_entries) {
@@ -280,6 +287,7 @@ namespace cs::engine
 				if (entry.sharedParallax && !entry.producerActive)
 					entry.veto = PrepassExtraTargetPublication::Veto::kNoActiveProducer;
 			}
+			g_exactWriterOwner.store(GetCurrentThreadId(), std::memory_order_release);
 			PublishDiagnosticSnapshots();
 		}
 
@@ -414,6 +422,7 @@ namespace cs::engine
 
 		void PublishTargets()
 		{
+			g_exactWriterOwner.store(0, std::memory_order_release);
 			// Close before any publication work, including early failure paths.
 			for (auto& entry : g_entries)
 				entry.exactWriterLeaseOpen = false;
@@ -701,6 +710,8 @@ namespace cs::engine
 	std::optional<face_transport::exact_draw::WritingLease> GetExactDrawWritingLease(ID3D11DeviceContext* a_context) noexcept
 	{
 		using namespace face_transport::exact_draw;
+		if (g_exactWriterOwner.load(std::memory_order_acquire) != GetCurrentThreadId())
+			return std::nullopt;
 		if (!g_lightingLifecycleHooked || !a_context || a_context != GetImmediateContext())
 			return std::nullopt;
 		const auto* graphics = GetGraphicsState();

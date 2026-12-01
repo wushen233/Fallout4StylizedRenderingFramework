@@ -116,6 +116,32 @@ namespace cs::engine::face_transport::exact_draw
 		WriterTokenScope& operator=(WriterTokenScope&&) = delete;
 
 		[[nodiscard]] TokenState State() const noexcept { return _state; }
+		[[nodiscard]] bool Attempted() const noexcept { return _ticket.serial != 0; }
+
+		static ImmediateRoute CurrentRoute() noexcept
+		{
+			return s_current ? s_current->_route : ImmediateRoute::kNone;
+		}
+
+		// Count every native flush, including ones that dispatch no callbacks.
+		static bool RegisterFlush(bool a_eligible) noexcept
+		{
+			auto* scope = s_current;
+			if (!scope)
+				return false;
+			if (scope->_flushEntered || scope->_state != TokenState::kEmpty || !a_eligible || !IsImmediateRoute(scope->_route)) {
+				scope->Reject();
+				return false;
+			}
+			scope->_flushEntered = true;
+			return true;
+		}
+
+		static void InvalidateCaptured() noexcept
+		{
+			if (s_current && (s_current->_state == TokenState::kCapturing || s_current->_state == TokenState::kReady))
+				s_current->Reject();
+		}
 
 		// Call once before feature callbacks in an eligible graphics flush.
 		// A second flush or an invalid lease poisons the entire invocation.
@@ -226,6 +252,7 @@ namespace cs::engine::face_transport::exact_draw
 		TokenState _state{};
 		WritingLease _lease{};
 		FlushTicket _ticket{};
+		bool _flushEntered{};
 		std::optional<Token> _pending;
 	};
 }

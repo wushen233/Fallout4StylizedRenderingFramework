@@ -4,6 +4,7 @@
 #include "Render/Engine.h"
 #include "Render/EngineCallSite.h"
 #include "Render/ExactDrawRuntimePreflight.h"
+#include "Render/ExactDrawWriterRuntime.h"
 #include "Render/FaceTransportColorInvalidation.h"
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/FrameProfiler.h"
@@ -302,6 +303,28 @@ namespace cs::engine
 			kCommandBufferRecord
 		};
 
+		using face_transport::exact_draw::ImmediateRoute;
+		using face_transport::exact_draw::RuntimeWriterScope;
+		constexpr ImmediateRoute ExactRoute(DrawRoute a_route) noexcept
+		{
+			switch (a_route) {
+			case DrawRoute::kTriShape:
+				return ImmediateRoute::kTriShape;
+			case DrawRoute::kTriShapeIndexed:
+				return ImmediateRoute::kIndexed;
+			case DrawRoute::kTriShapeLargeIndices:
+				return ImmediateRoute::kLargeIndices;
+			case DrawRoute::kInstancedTriShape:
+				return ImmediateRoute::kInstanced;
+			case DrawRoute::kDynamicTriShape:
+				return ImmediateRoute::kDynamic;
+			case DrawRoute::kParticleShaderTriShape:
+				return ImmediateRoute::kParticle;
+			default:
+				return ImmediateRoute::kNone;
+			}
+		}
+
 		thread_local DrawRoute t_drawRoute = DrawRoute::kNone;
 		thread_local face_transport::ColorInvalidationRequest* t_colorInvalidationRequest = nullptr;
 		struct CommandBufferReplayDrawState
@@ -357,18 +380,26 @@ namespace cs::engine
 		{
 		public:
 			explicit DrawRouteScope(DrawRoute a_route) noexcept :
-				_previous(std::exchange(t_drawRoute, a_route))
+				_previous(std::exchange(t_drawRoute, a_route)), _writer(ExactRoute(a_route))
 			{
 				if (const auto* state = GetGraphicsState())
 					BeginShaderInjectionFrame(state->frameCount);
 			}
-			~DrawRouteScope() { t_drawRoute = _previous; }
+			~DrawRouteScope()
+			{
+				if (_writer.Attempted()) {
+					L->info("Face exact draw shadow: route={} state={} installed=false coverage_verified=false",
+						static_cast<unsigned>(ExactRoute(t_drawRoute)), static_cast<unsigned>(_writer.State()));
+				}
+				t_drawRoute = _previous;
+			}
 
 			DrawRouteScope(const DrawRouteScope&) = delete;
 			DrawRouteScope& operator=(const DrawRouteScope&) = delete;
 
 		private:
 			DrawRoute _previous;
+			RuntimeWriterScope _writer;
 			// The vertex capture scope must outlive the actual draw, just like the pixel scope.
 			ScopedShaderInjectionBindings _vertexBindings{ ShaderStage::kVertex };
 			ScopedPixelShaderInjectionBindings _bindings;
@@ -425,6 +456,8 @@ namespace cs::engine
 			static void thunk(bool a_outputStateOnly, bool a_compute)
 			{
 				const bool dispatches = g_deferredDrawAnchorInstalled && t_drawRoute != DrawRoute::kNone && t_drawRoute != DrawRoute::kCommandBuffer;
+				const bool observeWriter = face_transport::ShouldObserveImmediateWriter(a_outputStateOnly, a_compute, t_drawRoute == DrawRoute::kCommandBufferRecord);
+				const bool captureExact = RuntimeWriterScope::RegisterFlush(dispatches && observeWriter);
 				const ScopedEngineDrawFlush flush(a_outputStateOnly, a_compute, dispatches);
 				func(a_outputStateOnly, a_compute);
 				if (g_drawProfilingInstalled && !a_outputStateOnly && !a_compute)
@@ -432,8 +465,7 @@ namespace cs::engine
 				if (dispatches) {
 					auto* rendererData = RE::BSGraphics::GetRendererData();
 					auto* context = rendererData ? reinterpret_cast<ID3D11DeviceContext*>(rendererData->context) : nullptr;
-					const bool observeWriter = face_transport::ShouldObserveImmediateWriter(a_outputStateOnly, a_compute, t_drawRoute == DrawRoute::kCommandBufferRecord);
-					DispatchInjectionsForBoundPixelShader(context, observeWriter);
+					DispatchInjectionsForBoundPixelShader(context, observeWriter, false, captureExact);
 				}
 			}
 			static inline REL::Relocation<decltype(&RE::BSGraphics::SetDirtyStates)> func;

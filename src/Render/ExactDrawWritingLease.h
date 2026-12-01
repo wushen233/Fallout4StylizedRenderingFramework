@@ -6,7 +6,7 @@ namespace cs::engine::face_transport::exact_draw
 {
 	// Identity of a live writing pass, not a COM identity/OM verification.
 	// The provider obtains this from the actual current RT6 entry
-	// and return no lease for a retired, published, or fallback resource.
+	// and returns no lease for a retired, published, or fallback resource.
 	struct WritingLease
 	{
 		const void* context{};
