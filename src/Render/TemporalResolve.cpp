@@ -226,12 +226,13 @@ namespace cs::render
 				providerResult.code == render::temporal::ProviderResultCode::kSkipped;
 			_providerPublicationOutputReady =
 				providerResult.publicationOutputReady;
+			_pendingOutputFence = upscaled ? providerResult.outputFence : 0;
 			_superResolutionSubmissionUnsafe =
 				providerResult.failureDomain ==
 					render::temporal::FailureDomain::kTransport ||
 				(providerResult.workState ==
 						render::temporal::ProviderWorkState::kSubmitted &&
-					!providerResult.outputDependencyEstablished);
+					providerResult.outputFence == 0);
 			if (!upscaled &&
 				providerResult.failureDomain ==
 					render::temporal::FailureDomain::kTransport) {
@@ -359,6 +360,7 @@ namespace cs::render
 		_spatialFallbackThisFrame.store(false, std::memory_order_release);
 		_superResolutionSubmissionUnsafe = false;
 		_providerPublicationOutputReady = false;
+		_pendingOutputFence = 0;
 		// Keep the last completed resolve result stable across vfunc queries within
 		// the frame.
 		const auto finish = [this](bool a_resolved,
@@ -427,6 +429,13 @@ namespace cs::render
 			return finish(true, false);
 		}
 
+		// Runs under the D3D12 upscale; nothing here reads the provider output.
+		UpscaleChainInputs();
+		if (!render::TemporalPipeline::Get().WaitForSuperResolutionOutput(
+				std::exchange(_pendingOutputFence, 0))) {
+			return finish(false);
+		}
+
 		const auto method = GetUpscaleMethod();
 		bool published = false;
 		if (method == UpscaleMethod::kFSR3 ||
@@ -445,7 +454,6 @@ namespace cs::render
 		if (published) {
 			render::TemporalPipeline::Get().SuperResolutionPolicy().Succeeded();
 			render::TemporalPipeline::Get().ConsumeSuperResolutionReset(true);
-			UpscaleChainInputs();
 			return finish(true, true);
 		}
 		if (!ApplySpatialFallback(sceneColor.get(), sceneColorDesc, renderWidth,
@@ -460,7 +468,6 @@ namespace cs::render
 		_spatialFallbacks.fetch_add(1, std::memory_order_relaxed);
 		_spatialFallbackThisFrame.store(true, std::memory_order_release);
 		NoteSuperResolutionFailure();
-		UpscaleChainInputs();
 		return finish(true, false);
 	}
 
@@ -624,15 +631,18 @@ namespace cs::render
 		ID3D11SamplerState* samplers[] = { cs::render::GetLinearClampSampler() };
 		a_context->PSSetSamplers(0, ARRAYSIZE(samplers), samplers);
 
+		const auto [renderWidth, renderHeight] = GetRenderSize();
 		JitterCB jitterData{};
 		jitterData.jitter = jitter;
+		jitterData.trueSamplingDim = { static_cast<float>(renderWidth), static_cast<float>(renderHeight) };
 		jitterCB->Update(jitterData);
 		auto bufferArray = jitterCB->CB();
 		a_context->PSSetConstantBuffers(0, 1, &bufferArray);
 
+		// Depth-stencil copies must cover the whole subresource.
 		a_context->CopyResource(sceneDepthCopy->resource.get(), depthTexture);
 		a_context->OMSetDepthStencilState(upscaleDepthStencilState.get(), 0x00);
-		a_context->CopyResource(refractionNormalsCopy->resource.get(), refractionNormalsTexture);
+		CopyRenderRegion(a_context, refractionNormalsCopy->resource.get(), refractionNormalsTexture, renderWidth, renderHeight);
 
 		ID3D11ShaderResourceView* srvs[] = { refractionNormalsCopy->srv.get(),
 			sceneDepthCopy->srv.get() };
@@ -688,8 +698,8 @@ namespace cs::render
 		auto constants = upscalingDataCB->CB();
 		a_context->PSSetConstantBuffers(0, 1, &constants);
 
-		a_context->CopyResource(motionVectorSourceCopy->resource.get(), motionTexture);
-		a_context->CopyResource(pipboyMaskCopy->resource.get(), maskTexture);
+		CopyRenderRegion(a_context, motionVectorSourceCopy->resource.get(), motionTexture, renderWidth, renderHeight);
+		CopyRenderRegion(a_context, pipboyMaskCopy->resource.get(), maskTexture, renderWidth, renderHeight);
 		ID3D11ShaderResourceView* srvs[] = { motionVectorSourceCopy->srv.get(),
 			pipboyMaskCopy->srv.get(), vats ? vatsSourceSRV : pipboyMaskCopy->srv.get() };
 		a_context->PSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
@@ -738,9 +748,7 @@ namespace cs::render
 
 		if (external && upscaled) {
 			// The chain, UI and native TAA now run full-extent without jitter.
-			cs::engine::DropRenderScale();
-			// The engine bakes the render ratio into its dynamic triangle UVs.
-			_chainTriangle.Apply();
+			ReleaseRenderScale();
 			// Only the chain's VATS effect reads logical 15.
 			if (_vatsMaskUpscaled) {
 				_vatsMaskSwap.Apply(kVatsMaskTarget, vatsMaskFull->resource.get(),
