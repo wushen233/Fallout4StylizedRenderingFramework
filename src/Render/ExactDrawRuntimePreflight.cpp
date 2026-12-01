@@ -80,7 +80,7 @@ namespace cs::engine::face_transport::exact_draw
 		const RuntimeVersion runtime{ version[0], version[1], version[2], version[3] };
 		const auto anchors = SelectAnchors(runtime);
 		if (anchors.empty()) {
-			L->info("Exact draw preflight: runtime={} unsupported_version=true install_permitted=false", version);
+			L->info("Exact draw preflight: runtime={} unsupported_version=true install_permitted=false", version.string());
 			return;
 		}
 		const auto base = module.GetBaseAddress();
@@ -104,10 +104,9 @@ namespace cs::engine::face_transport::exact_draw
 					if (protectionMatches) {
 						std::array<std::uint8_t, 9> bytes{};
 						SIZE_T read{};
-						const bool readable = ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address), bytes.data(), anchor.windowSize, &read) &&
-						                      read == anchor.windowSize;
+						const bool readable = ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address), bytes.data(), anchor.windowSize, &read) != 0;
 						const auto window = std::span<const std::uint8_t>(bytes).first(anchor.windowSize);
-						bytesMatch = readable && std::ranges::equal(window, anchor.Window());
+						bytesMatch = readable && read == anchor.windowSize && std::ranges::equal(window, anchor.Window());
 					}
 				}
 			}
@@ -126,6 +125,6 @@ namespace cs::engine::face_transport::exact_draw
 		const bool cfgKnown = GetProcessMitigationPolicy(process, ProcessControlFlowGuardPolicy, &cfg, sizeof(cfg)) != 0;
 		const bool shadowKnown = GetProcessMitigationPolicy(process, ProcessUserShadowStackPolicy, &shadowStack, sizeof(shadowStack)) != 0;
 		L->info("Exact draw preflight: runtime={} matched={}/{} dynamic_known={} dynamic_flags={:#x} cfg_known={} cfg_flags={:#x} shadow_stack_known={} shadow_stack_flags={:#x} quiescence_verified=false install_permitted=false",
-			version, passed, anchors.size(), dynamicKnown, dynamicCode.Flags, cfgKnown, cfg.Flags, shadowKnown, shadowStack.Flags);
+			version.string(), passed, anchors.size(), dynamicKnown, dynamicCode.Flags, cfgKnown, cfg.Flags, shadowKnown, shadowStack.Flags);
 	}
 }
