@@ -1,5 +1,6 @@
 #include "Render/EffectDecalPreservationContract.h"
 #include "Render/EffectDecalShaderMetadata.h"
+#include "Render/ExactDrawCOMBoundary.h"
 #include "Render/ExactDrawWriterToken.h"
 #include "Render/FaceTransportColorInvalidation.h"
 #include "Render/FaceTransportOutputStateWitness.h"
@@ -449,5 +450,52 @@ int main()
 	verifyWriter(blend.get(), OutputStateWitness::kCandidate, 255, 0);
 	verifyWriter(maskedBlend.get(), OutputStateWitness::kWriteMask, 0, 255);
 	verifyWriter(preserveBlend.get(), OutputStateWitness::kBlendEnabled, 255, 255);
+	// Exercise the captured ABI predecessors against real WARP rendering.
+	// No WARP object or global vtable is modified by this fixture.
+	{
+		using namespace exact_draw;
+		const auto originals = ReadCOMDrawTargets(context.get());
+		assert(originals.Valid());
+		assert(!ReadCOMDrawTargets(nullptr).Valid());
+		const std::array<UINT, 4> indices{ 99, 1, 2, 3 };
+		D3D11_BUFFER_DESC indexDesc{};
+		indexDesc.ByteWidth = sizeof(indices);
+		indexDesc.Usage = D3D11_USAGE_IMMUTABLE;
+		indexDesc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+		D3D11_SUBRESOURCE_DATA indexData{};
+		indexData.pSysMem = indices.data();
+		winrt::com_ptr<ID3D11Buffer> indexBuffer;
+		assert(SUCCEEDED(device->CreateBuffer(&indexDesc, &indexData, indexBuffer.put())));
+		context->IASetIndexBuffer(indexBuffer.get(), DXGI_FORMAT_R32_UINT, 0);
+		for (const auto method : { Method::kDraw, Method::kDrawIndexed, Method::kDrawIndexedInstanced }) {
+			context->ClearRenderTargetView(marker.rtv.get(), white);
+			context->OMSetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), dsv.get());
+			context->PSSetShader(invalidatePS.get(), nullptr, 0);
+			context->OMSetDepthStencilState(invalidationDepth.get(), 0);
+			context->OMSetBlendState(blend.get(), originalBlendFactor, 0xFFFFFFFFu);
+			unsigned observed = 0;
+			const auto observe = [&](ID3D11DeviceContext* a_context, std::uintptr_t a_target, std::uintptr_t a_caller, Method a_method) noexcept {
+				assert(a_context == context.get() && a_target && a_caller == 0x1234 && a_method == method);
+				assert(ReadOutputStateWitness(a_context, invalidatePS.get(), marker.rtv.get()) == OutputStateWitness::kCandidate);
+				++observed;
+			};
+			switch (method) {
+			case Method::kDraw:
+				ForwardCOMDraw(originals.draw, context.get(), 0x1234, 3, 0, observe);
+				break;
+			case Method::kDrawIndexed:
+				ForwardCOMDrawIndexed(originals.indexed, context.get(), 0x1234, 3, 1, -1, observe);
+				break;
+			case Method::kDrawIndexedInstanced:
+				ForwardCOMDrawIndexedInstanced(originals.instanced, context.get(), 0x1234, 3, 1, 1, -1, 7, observe);
+				break;
+			}
+			assert(observed == 1);
+			context->OMSetRenderTargets(0, nullptr, nullptr);
+			verify(marker.texture.get(), true, 255, 0);
+		}
+		context->IASetIndexBuffer(nullptr, DXGI_FORMAT_R32_UINT, 0);
+		assert(ReadCOMDrawTargets(context.get()).table == originals.table);
+	}
 	VerifyEffectDecalPreservation(device.get(), context.get(), vs.get());
 }

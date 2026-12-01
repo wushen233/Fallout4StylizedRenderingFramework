@@ -1,0 +1,73 @@
+#pragma once
+
+#include "Render/ExactDrawAnchorContract.h"
+
+#include <d3d11.h>
+
+namespace cs::engine::face_transport::exact_draw
+{
+	// The ID3D11DeviceContext ABI prefix is stable across its derived interfaces.
+	// These three slots are NOT evidence of the complete object vtable extent.
+	using DrawIndexedTarget = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, INT);
+	using DrawTarget = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT);
+	using DrawIndexedInstancedTarget = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, UINT, INT, UINT);
+
+	struct COMDrawTargets
+	{
+		std::uintptr_t table{};
+		DrawIndexedTarget indexed{};
+		DrawTarget draw{};
+		DrawIndexedInstancedTarget instanced{};
+
+		bool Valid() const noexcept { return table && indexed && draw && instanced; }
+	};
+
+	// Point-in-time read only; caller owns a live Context reference. Does not
+	// certify table ownership, target lifetime, or safe publication of a hook.
+	inline COMDrawTargets ReadCOMDrawTargets(ID3D11DeviceContext* a_context) noexcept
+	{
+		if (!a_context)
+			return {};
+		const auto read = [](std::uintptr_t a_address, auto& a_out) noexcept {
+			SIZE_T bytes{};
+			return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(a_address), &a_out, sizeof(a_out), &bytes) && bytes == sizeof(a_out);
+		};
+		COMDrawTargets targets;
+		if (!read(reinterpret_cast<std::uintptr_t>(a_context), targets.table) || !targets.table ||
+			targets.table > UINTPTR_MAX - 21 * sizeof(std::uintptr_t))
+			return {};
+		if (!read(targets.table + 12 * sizeof(std::uintptr_t), targets.indexed) ||
+			!read(targets.table + 13 * sizeof(std::uintptr_t), targets.draw) ||
+			!read(targets.table + 20 * sizeof(std::uintptr_t), targets.instanced))
+			return {};
+		return targets.Valid() ? targets : COMDrawTargets{};
+	}
+
+	// Direct entry thunk must capture the caller before invoking these helpers.
+	// The original target is a typed, already captured predecessor, never a
+	// fresh virtual dispatch after observation. The caller must guarantee it
+	// remains callable; invalid/null targets must not be published as hooks.
+	template <class Observer>
+	void ForwardCOMDrawIndexed(DrawIndexedTarget a_original, ID3D11DeviceContext* a_context, std::uintptr_t a_caller,
+		UINT a_count, UINT a_start, INT a_base, Observer&& a_observe) noexcept
+	{
+		a_observe(a_context, reinterpret_cast<std::uintptr_t>(a_original), a_caller, Method::kDrawIndexed);
+		a_original(a_context, a_count, a_start, a_base);
+	}
+
+	template <class Observer>
+	void ForwardCOMDraw(DrawTarget a_original, ID3D11DeviceContext* a_context, std::uintptr_t a_caller,
+		UINT a_count, UINT a_start, Observer&& a_observe) noexcept
+	{
+		a_observe(a_context, reinterpret_cast<std::uintptr_t>(a_original), a_caller, Method::kDraw);
+		a_original(a_context, a_count, a_start);
+	}
+
+	template <class Observer>
+	void ForwardCOMDrawIndexedInstanced(DrawIndexedInstancedTarget a_original, ID3D11DeviceContext* a_context, std::uintptr_t a_caller,
+		UINT a_count, UINT a_instances, UINT a_start, INT a_base, UINT a_startInstance, Observer&& a_observe) noexcept
+	{
+		a_observe(a_context, reinterpret_cast<std::uintptr_t>(a_original), a_caller, Method::kDrawIndexedInstanced);
+		a_original(a_context, a_count, a_instances, a_start, a_base, a_startInstance);
+	}
+}
