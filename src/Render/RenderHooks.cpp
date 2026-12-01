@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "Render/Engine.h"
 #include "Render/EngineCallSite.h"
+#include "Render/ExactDrawRuntimePreflight.h"
 #include "Render/FaceTransportColorInvalidation.h"
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/FrameProfiler.h"
@@ -1123,6 +1124,15 @@ namespace cs::engine
 			}
 			g_deferredDrawAnchorInstalled = true;
 			L->info("Hooks installed on engine draw routes and SetDirtyStates (deferred draw anchor)");
+			// One startup-only diagnostic after existing route IDs have resolved.
+			// Failure must not change feature activation or the original hooks.
+			try {
+				face_transport::exact_draw::LogRuntimePreflight();
+			} catch (const std::exception& e) {
+				L->warn("Exact draw preflight failed: {}; install_permitted=false", e.what());
+			} catch (...) {
+				L->warn("Exact draw preflight failed; install_permitted=false");
+			}
 		}
 	}
 
