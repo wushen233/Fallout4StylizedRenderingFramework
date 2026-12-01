@@ -155,7 +155,8 @@ namespace cs::engine::face_transport::exact_draw
 
 	// Data only: replay the verified argument prefix, then JMP [RIP+0] and an
 	// eight-byte target. No scratch register, PUSH, extra CALL or stack change.
-	// The original CALL return address and Win64 stack arguments must survive.
+	// Preserve the caller frame and Win64 stack arguments. A CALL5 returns to
+	// window+5; NOP padding must lead to the original window continuation.
 	// This is NOT a live installer or proof of original COM target ownership.
 	constexpr std::optional<RelayPlan> BuildRelayPlan(RuntimeVersion a_version, Site a_site, std::uint32_t a_functionRva,
 		std::uint16_t a_functionSize, std::span<const std::uint8_t> a_observed, std::uint64_t a_thunk) noexcept
