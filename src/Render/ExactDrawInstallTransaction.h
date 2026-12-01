@@ -17,10 +17,14 @@ namespace cs::engine::face_transport::exact_draw
 
 	enum class InstallResult : std::uint8_t
 	{
-		kRejected,  // No patch write attempted.
-		kInstalled,  // All windows verified. Not writer coverage proof.
-		kRolledBack,  // Every attempted write restored and verified.
-		kUnrecoverable  // Do not resume execution or release relay storage.
+		// No patch write attempted.
+		kRejected,
+		// All windows verified. Not writer coverage proof.
+		kInstalled,
+		// Every attempted write restored and verified.
+		kRolledBack,
+		// Do not resume execution or release relay storage.
+		kUnrecoverable
 	};
 
 	struct InstallReport

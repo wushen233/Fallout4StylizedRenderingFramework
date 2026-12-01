@@ -142,7 +142,8 @@ namespace
 			const auto& prepared = success.prepared[index];
 			const auto patch = BuildEndAlignedCallPatch(a_version, anchor.site, anchor.functionRva, anchor.functionSize, anchor.Window(),
 				kBase + anchor.functionRva + anchor.windowOffset, prepared.relayAddress);
-			assert(patch && success.windows[index] == patch->bytes);
+			assert(patch && std::ranges::equal(std::span<const std::uint8_t>(success.windows[index]).first(anchor.windowSize),
+				std::span<const std::uint8_t>(patch->bytes).first(patch->size)));
 		}
 		// Already-patched windows are rejected without touching them.
 		assert(Install(a_version, success).result == InstallResult::kRejected);
@@ -168,6 +169,15 @@ namespace
 				CheckRollback(a_version, failure, Install(a_version, failure), i);
 			}
 
+			MockBackend beforeWrite(a_version);
+			beforeWrite.failRead = kSiteCount + 2 * i - 1;
+			const auto before = Install(a_version, beforeWrite);
+			if (i == 1) {
+				assert(before.result == InstallResult::kRejected && beforeWrite.writes == 0);
+			} else {
+				CheckRollback(a_version, beforeWrite, before, i - 1);
+			}
+
 			MockBackend readback(a_version);
 			readback.failRead = kSiteCount + 2 * i;
 			CheckRollback(a_version, readback, Install(a_version, readback), i);
@@ -183,6 +193,14 @@ namespace
 			const auto fatal = Install(a_version, rollbackFailure);
 			assert(fatal.result == InstallResult::kUnrecoverable && fatal.attempted == i && fatal.restored == i - 1);
 			assert(rollbackFailure.writes == 2 * i);
+
+			MockBackend rollbackRead(a_version);
+			rollbackRead.failWrite = i;
+			rollbackRead.fault = Fault::kPartial;
+			rollbackRead.failRead = kSiteCount + 2 * i + 1;
+			const auto unverified = Install(a_version, rollbackRead);
+			assert(unverified.result == InstallResult::kUnrecoverable && unverified.attempted == i && unverified.restored == i - 1);
+			CheckRestored(a_version, rollbackRead);
 
 			MockBackend lostLease(a_version);
 			lostLease.failWrite = i;
