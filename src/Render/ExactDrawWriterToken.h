@@ -3,6 +3,7 @@
 #include "Render/ExactDrawAnchorContract.h"
 #include "Render/FaceTransportPublicationContract.h"
 
+#include <atomic>
 #include <type_traits>
 #include <utility>
 
@@ -56,6 +57,28 @@ namespace cs::engine::face_transport::exact_draw
 		}
 	}
 
+	constexpr bool IsImmediateRoute(ImmediateRoute a_route) noexcept
+	{
+		switch (a_route) {
+		case ImmediateRoute::kTriShape:
+		case ImmediateRoute::kIndexed:
+		case ImmediateRoute::kLargeIndices:
+		case ImmediateRoute::kInstanced:
+		case ImmediateRoute::kDynamic:
+		case ImmediateRoute::kParticle:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	// A non-reused correlation ID, not a security capability.
+	struct FlushTicket
+	{
+		std::uint64_t serial{};
+		constexpr bool operator==(const FlushTicket&) const = default;
+	};
+
 	enum class TokenState : std::uint8_t
 	{
 		kEmpty,
@@ -83,7 +106,8 @@ namespace cs::engine::face_transport::exact_draw
 	// Testable correlation contract only. One stack-bound scope per route
 	// invocation, on the same thread. Nested routes (including non-immediate
 	// record routes) invalidate the parent, not merely hide its pending token.
-	// No state escapes to another thread or another invocation.
+	// Scope state is thread-local. Returned tokens must be consumed synchronously
+	// on the originating thread; the caller must not retain them after the draw.
 	// A successful take correlates CPU observations only: it is not a
 	// preservation decision, writer coverage proof, or install permission.
 	template <class ShaderRef>
@@ -110,28 +134,35 @@ namespace cs::engine::face_transport::exact_draw
 
 		// Call once before feature callbacks in an eligible graphics flush.
 		// A second flush or an invalid lease poisons the entire invocation.
-		static bool BeginFlush(WritingLease a_lease) noexcept
+		static std::optional<FlushTicket> BeginFlush(WritingLease a_lease) noexcept
 		{
 			auto* scope = s_current;
 			if (!scope)
-				return false;
-			if (scope->_state != TokenState::kEmpty || scope->_route == ImmediateRoute::kNone || !a_lease.Valid()) {
+				return std::nullopt;
+			if (scope->_state != TokenState::kEmpty || !IsImmediateRoute(scope->_route) || !a_lease.Valid()) {
 				scope->Reject();
-				return false;
+				return std::nullopt;
+			}
+			const auto ticket = NextTicket();
+			if (!ticket.serial) {
+				scope->Reject();
+				return std::nullopt;
 			}
 			scope->_lease = a_lease;
+			scope->_ticket = ticket;
 			scope->_state = TokenState::kCapturing;
-			return true;
+			return ticket;
 		}
 
 		// Call after the one existing callback dispatch. The caller supplies
 		// a fresh writing lease, not a copy of a stale pre-callback identity.
-		static bool FinishFlush(Token a_token) noexcept
+		static bool FinishFlush(FlushTicket a_ticket, Token a_token) noexcept
 		{
 			auto* scope = s_current;
 			if (!scope)
 				return false;
-			if (scope->_state != TokenState::kCapturing || a_token.lease != scope->_lease || !ValidToken(a_token)) {
+			if (scope->_state != TokenState::kCapturing || !a_ticket.serial || a_ticket != scope->_ticket ||
+				a_token.lease != scope->_lease || !ValidToken(a_token)) {
 				scope->Reject();
 				return false;
 			}
@@ -169,6 +200,18 @@ namespace cs::engine::face_transport::exact_draw
 		}
 
 	private:
+		// Shared by threads of this reference type. Saturate instead of
+		// wrapping; a stale ticket can never match a later successful Begin.
+		static FlushTicket NextTicket() noexcept
+		{
+			auto current = s_lastTicket.load(std::memory_order_relaxed);
+			while (current != (std::numeric_limits<std::uint64_t>::max)()) {
+				if (s_lastTicket.compare_exchange_weak(current, current + 1, std::memory_order_relaxed))
+					return { current + 1 };
+			}
+			return {};
+		}
+
 		static bool ValidToken(const Token& a_token) noexcept
 		{
 			const bool hasPS = static_cast<bool>(a_token.expectedPS);
@@ -191,11 +234,13 @@ namespace cs::engine::face_transport::exact_draw
 			_state = TokenState::kRejected;
 		}
 
+		inline static std::atomic<std::uint64_t> s_lastTicket{};
 		inline static thread_local WriterTokenScope* s_current = nullptr;
 		WriterTokenScope* _previous{};
 		ImmediateRoute _route{};
 		TokenState _state{};
 		WritingLease _lease{};
+		FlushTicket _ticket{};
 		std::optional<Token> _pending;
 	};
 }

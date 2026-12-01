@@ -29,7 +29,8 @@ namespace
 
 	bool Arm()
 	{
-		return Scope::BeginFlush(kLease) && Scope::FinishFlush(MakeToken());
+		const auto ticket = Scope::BeginFlush(kLease);
+		return ticket && Scope::FinishFlush(*ticket, MakeToken());
 	}
 
 	void TestRoutes()
@@ -74,8 +75,9 @@ namespace
 		for (const auto& lease : changed) {
 			{
 				Scope scope(ImmediateRoute::kDynamic);
-				assert(Scope::BeginFlush(kLease));
-				assert(!Scope::FinishFlush(MakeToken(lease)));
+				const auto ticket = Scope::BeginFlush(kLease);
+				assert(ticket);
+				assert(!Scope::FinishFlush(*ticket, MakeToken(lease)));
 				assert(scope.State() == TokenState::kRejected);
 			}
 			{
@@ -94,7 +96,7 @@ namespace
 	void TestLifecycle()
 	{
 		assert(!Scope::BeginFlush(kLease));
-		assert(!Scope::FinishFlush(MakeToken()));
+		assert(!Scope::FinishFlush({}, MakeToken()));
 		assert(!Scope::Take(Site::kDynamic, Method::kDrawIndexed, kLease));
 		{
 			Scope scope(ImmediateRoute::kNone);
@@ -102,14 +104,15 @@ namespace
 		}
 		{
 			Scope scope(ImmediateRoute::kDynamic);
-			assert(!Scope::FinishFlush(MakeToken()));
+			assert(!Scope::FinishFlush({}, MakeToken()));
 			assert(!Scope::BeginFlush(kLease));
 		}
 		{
 			Scope scope(ImmediateRoute::kDynamic);
-			assert(Scope::BeginFlush(kLease));
+			const auto ticket = Scope::BeginFlush(kLease);
+			assert(ticket);
 			assert(!Scope::BeginFlush(kLease));
-			assert(!Scope::FinishFlush(MakeToken()));
+			assert(!Scope::FinishFlush(*ticket, MakeToken()));
 		}
 		{
 			Scope scope(ImmediateRoute::kDynamic);
@@ -125,14 +128,15 @@ namespace
 		}
 		{
 			Scope outer(ImmediateRoute::kDynamic);
-			assert(Scope::BeginFlush(kLease));
+			const auto ticket = Scope::BeginFlush(kLease);
+			assert(ticket);
 			{
 				Scope nested(ImmediateRoute::kParticle);
 				assert(Arm());
 				assert(Scope::Take(Site::kParticle, Method::kDrawIndexed, kLease));
 			}
 			assert(outer.State() == TokenState::kRejected);
-			assert(!Scope::FinishFlush(MakeToken()));
+			assert(!Scope::FinishFlush(*ticket, MakeToken()));
 		}
 		{
 			Scope outer(ImmediateRoute::kDynamic);
@@ -166,6 +170,62 @@ namespace
 		}
 	}
 
+	void TestTickets()
+	{
+		FlushTicket stale{};
+		{
+			Scope first(ImmediateRoute::kDynamic);
+			const auto ticket = Scope::BeginFlush(kLease);
+			assert(ticket);
+			stale = *ticket;
+		}
+		{
+			Scope next(ImmediateRoute::kDynamic);
+			const auto ticket = Scope::BeginFlush(kLease);
+			assert(ticket && *ticket != stale);
+			assert(!Scope::FinishFlush(stale, MakeToken()));
+			assert(!Scope::FinishFlush(*ticket, MakeToken()));
+		}
+		{
+			Scope outer(ImmediateRoute::kDynamic);
+			const auto ticket = Scope::BeginFlush(kLease);
+			assert(ticket);
+			std::thread other([ticket] {
+				Scope scope(ImmediateRoute::kDynamic);
+				const auto local = Scope::BeginFlush(kLease);
+				assert(local && *local != *ticket);
+				assert(!Scope::FinishFlush(*ticket, MakeToken()));
+			});
+			other.join();
+			assert(Scope::FinishFlush(*ticket, MakeToken()));
+		}
+		for (const auto route : { ImmediateRoute::kNone, static_cast<ImmediateRoute>(255) }) {
+			Scope scope(route);
+			assert(!Scope::BeginFlush(kLease));
+			assert(scope.State() == TokenState::kRejected);
+		}
+		for (std::size_t i = 0; i < 4; ++i) {
+			auto invalid = kLease;
+			switch (i) {
+			case 0:
+				invalid.context = nullptr;
+				break;
+			case 1:
+				invalid.payloadView = nullptr;
+				break;
+			case 2:
+				invalid.epoch = 0;
+				break;
+			default:
+				invalid.resourceGeneration = 0;
+				break;
+			}
+			Scope scope(ImmediateRoute::kDynamic);
+			assert(!Scope::BeginFlush(invalid));
+			assert(scope.State() == TokenState::kRejected);
+		}
+	}
+
 	void TestOwnershipAndClassification()
 	{
 		std::weak_ptr<int> weak;
@@ -173,8 +233,9 @@ namespace
 			Scope scope(ImmediateRoute::kDynamic);
 			auto shader = std::make_shared<int>(123);
 			weak = shader;
-			assert(Scope::BeginFlush(kLease));
-			assert(Scope::FinishFlush(MakeToken(kLease, std::move(shader))));
+			const auto ticket = Scope::BeginFlush(kLease);
+			assert(ticket);
+			assert(Scope::FinishFlush(*ticket, MakeToken(kLease, std::move(shader))));
 			assert(!weak.expired());
 			{
 				const auto token = Scope::Take(Site::kDynamic, Method::kDrawIndexed, kLease);
@@ -186,8 +247,9 @@ namespace
 			Scope scope(ImmediateRoute::kDynamic);
 			auto shader = std::make_shared<int>(456);
 			weak = shader;
-			assert(Scope::BeginFlush(kLease));
-			assert(Scope::FinishFlush(MakeToken(kLease, std::move(shader))));
+			const auto ticket = Scope::BeginFlush(kLease);
+			assert(ticket);
+			assert(Scope::FinishFlush(*ticket, MakeToken(kLease, std::move(shader))));
 			Scope::Invalidate();
 			assert(weak.expired());
 		}
@@ -203,7 +265,8 @@ namespace
 			for (const bool hasPS : { false, true }) {
 				for (const bool matched : { false, true }) {
 					Scope scope(ImmediateRoute::kDynamic);
-					assert(Scope::BeginFlush(kLease));
+					const auto ticket = Scope::BeginFlush(kLease);
+					assert(ticket);
 					bool expected = false;
 					switch (kind) {
 					case WriterObservationKind::kPrepassCandidate:
@@ -219,7 +282,7 @@ namespace
 					default:
 						break;
 					}
-					assert(Scope::FinishFlush(MakeToken(kLease, hasPS ? std::make_shared<int>(42) : Shader{}, kind, matched)) == expected);
+					assert(Scope::FinishFlush(*ticket, MakeToken(kLease, hasPS ? std::make_shared<int>(42) : Shader{}, kind, matched)) == expected);
 					assert(static_cast<bool>(Scope::Take(Site::kDynamic, Method::kDrawIndexed, kLease)) == expected);
 				}
 			}
@@ -232,5 +295,6 @@ int main()
 	TestRoutes();
 	TestIdentity();
 	TestLifecycle();
+	TestTickets();
 	TestOwnershipAndClassification();
 }
