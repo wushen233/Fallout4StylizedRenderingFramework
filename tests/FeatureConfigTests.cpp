@@ -2,6 +2,7 @@
 #include "CloudShadowsSettings.h"
 #include "DynamicCubemapsSettings.h"
 #include "ExtendedMaterialsSettings.h"
+#include "FaceTransportDiagnosticSettings.h"
 #include "FrameGenerationSettings.h"
 #include "HDRDisplaySettings.h"
 #include "ImageBasedLightingSettings.h"
@@ -62,7 +63,7 @@ namespace
 			std::pair{ "TerrainVariation", MakeSchemaView(terrain_variation::kSchema) },
 			std::pair{ "TerrainBlending", SchemaView{} },
 			std::pair{ "ExtendedMaterials", MakeSchemaView(extended_materials::kSchema) },
-			std::pair{ "FaceTransportDiagnostic", SchemaView{} },
+			std::pair{ "FaceTransportDiagnostic", MakeSchemaView(face_transport_diagnostic::kSchema) },
 			std::pair{ "FaceSDF", SchemaView{} },
 			std::pair{ "MotionVectorFixes", SchemaView{} },
 			std::pair{ "Upscaling", MakeSchemaView(cs::render::temporal::kSchema) },
@@ -75,6 +76,8 @@ namespace
 			std::pair{ "CSEditor", SchemaView{} }
 		};
 		CHECK(features.size() == kAllFeatureKeys.size());
+		for (const auto key : kAllFeatureKeys)
+			CHECK(std::ranges::count_if(features, [key](const auto& a_feature) { return a_feature.first == key; }) == 1);
 		// Mirrors Feature::SupportsEnableToggle and DefaultEnabled.
 		const auto enabledDefault = [](std::string_view a_key) -> std::optional<bool> {
 			for (const auto optOut : { "FaceTransportDiagnostic", "LightLimitFix", "Upscaling", "FrameGeneration", "HDRDisplay", "PerformanceOverlay", "RenderDoc", "Screenshot", "CSEditor" }) {
@@ -221,6 +224,15 @@ namespace
 		const auto faceSdfReloaded = faceSdfReloadedRoot["features"]["FaceSDF"];
 		CHECK(faceSdfReloaded["profiles"].as_array() && faceSdfReloaded["profiles"].as_array()->size() == 1);
 		CHECK(faceSdfReloaded["enabled"].value<bool>() == true);
+
+		// The diagnostic has a restart-only payload setting, not a live enabled toggle.
+		WriteFile(a_path, "[features.FaceTransportDiagnostic]\nload = true\n[features.FaceTransportDiagnostic.settings]\nEnableRGBA8Payload = true\n");
+		CHECK(InitializeAt(a_path, a_registry).error.empty());
+		const auto diagnosticRoot = LoadFile(a_path).table;
+		const auto diagnostic = diagnosticRoot["features"]["FaceTransportDiagnostic"];
+		CHECK(diagnostic["load"].value<bool>() == true);
+		CHECK(diagnostic["settings"]["EnableRGBA8Payload"].value<bool>() == true);
+		CHECK(!diagnostic["enabled"]);
 
 		// Open-map weather tables are the one unowned section that must survive.
 		WriteFile(a_path, "[features.ImageBasedLighting.weather]\nClear = { SkyIBLScale = 2.0 }\nFoggy = { SkyIBLScale = 5.0 }\n");
