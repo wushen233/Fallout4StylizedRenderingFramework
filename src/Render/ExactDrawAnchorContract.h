@@ -176,4 +176,59 @@ namespace cs::engine::face_transport::exact_draw
 			plan.bytes[plan.size++] = static_cast<std::uint8_t>(a_thunk >> (i * 8));
 		return plan;
 	}
+
+	// Data-only reference relay: execute the complete original prefix, then
+	// tail-jump through the exact original memory operand (RAX or R10).
+	// Unlike a fixed observer target, this preserves a previously loaded
+	// vtable even when the object's current vtable is different.
+	constexpr std::optional<RelayPlan> BuildPassThroughRelayPlan(RuntimeVersion a_version, Site a_site, std::uint32_t a_functionRva,
+		std::uint16_t a_functionSize, std::span<const std::uint8_t> a_observed) noexcept
+	{
+		if (!MatchesAnchor(a_version, a_site, a_functionRva, a_functionSize, a_observed))
+			return std::nullopt;
+		const auto* anchor = SelectAnchor(a_version, a_site);
+		RelayPlan plan;
+		for (const auto byte : anchor->Window())
+			plan.bytes[plan.size++] = byte;
+		const auto modrm = anchor->callOffset + (anchor->bytes[anchor->callOffset] == 0x41 ? 2u : 1u);
+		// FF /2 (CALL) becomes FF /4 (JMP); retain REX, base and displacement.
+		plan.bytes[modrm] = static_cast<std::uint8_t>((plan.bytes[modrm] & 0xC7u) | 0x20u);
+		return plan;
+	}
+
+	struct CallPatchPlan
+	{
+		std::array<std::uint8_t, 9> bytes{};
+		std::uint8_t size{};
+	};
+
+	// Place CALL5 at the end, rather than the start, of the full window.
+	// Its return address is then identical to the original call continuation.
+	// This is a byte plan only: caller must prove range, ownership, quiescence,
+	// executable allocation lifetime, and whole-group transactional installation.
+	constexpr std::optional<CallPatchPlan> BuildEndAlignedCallPatch(RuntimeVersion a_version, Site a_site, std::uint32_t a_functionRva,
+		std::uint16_t a_functionSize, std::span<const std::uint8_t> a_observed, std::uint64_t a_windowAddress, std::uint64_t a_relayAddress) noexcept
+	{
+		if (!a_windowAddress || !a_relayAddress || !MatchesAnchor(a_version, a_site, a_functionRva, a_functionSize, a_observed))
+			return std::nullopt;
+		const auto* anchor = SelectAnchor(a_version, a_site);
+		if (a_windowAddress > UINT64_MAX - anchor->windowSize)
+			return std::nullopt;
+		const auto next = a_windowAddress + anchor->windowSize;
+		if (a_relayAddress >= next) {
+			if (a_relayAddress - next > 0x7FFFFFFFULL)
+				return std::nullopt;
+		} else if (next - a_relayAddress > 0x80000000ULL) {
+			return std::nullopt;
+		}
+		CallPatchPlan plan;
+		plan.size = anchor->windowSize;
+		plan.bytes.fill(0x90);
+		const auto call = plan.size - 5u;
+		plan.bytes[call] = 0xE8;
+		const auto displacement = static_cast<std::uint32_t>(a_relayAddress - next);
+		for (std::size_t i = 0; i < 4; ++i)
+			plan.bytes[call + 1 + i] = static_cast<std::uint8_t>(displacement >> (i * 8));
+		return plan;
+	}
 }

@@ -38,6 +38,32 @@ int main()
 			const auto generated = std::span<const std::uint8_t>(plan->bytes).first(plan->size);
 			assert(std::ranges::equal(generated.first(anchor.replaySize), anchor.Window().first(anchor.replaySize)));
 			assert(std::ranges::equal(generated.subspan(anchor.replaySize), tail));
+			const auto pass = BuildPassThroughRelayPlan(version, anchor.site, anchor.functionRva, anchor.functionSize, anchor.Window());
+			assert(pass && pass->size == anchor.windowSize);
+			const auto modrm = anchor.callOffset + (anchor.bytes[anchor.callOffset] == 0x41 ? 2u : 1u);
+			for (std::size_t i = 0; i < anchor.windowSize; ++i) {
+				const auto expected = i == modrm ? ((anchor.bytes[i] & 0xC7u) | 0x20u) : anchor.bytes[i];
+				assert(pass->bytes[i] == expected);
+			}
+			constexpr std::uint64_t address = 0x100000000ULL;
+			const auto next = address + anchor.windowSize;
+			const auto patch = [&](std::uint64_t a_relay) {
+				return BuildEndAlignedCallPatch(version, anchor.site, anchor.functionRva, anchor.functionSize, anchor.Window(), address, a_relay);
+			};
+			for (const auto displacement : { 0x7FFFFFFFu, 0x80000000u, 0u, 0xFFFFFFFFu }) {
+				const auto relayAddress = next + static_cast<std::int32_t>(displacement);
+				const auto call = patch(relayAddress);
+				assert(call && call->size == anchor.windowSize);
+				for (std::size_t i = 0; i < call->size - 5u; ++i)
+					assert(call->bytes[i] == 0x90);
+				assert(call->bytes[call->size - 5u] == 0xE8);
+				for (std::size_t i = 0; i < 4; ++i)
+					assert(call->bytes[call->size - 4u + i] == static_cast<std::uint8_t>(displacement >> (8 * i)));
+			}
+			assert(!patch(next + 0x80000000ULL));
+			assert(!patch(next - 0x80000001ULL));
+			assert(!patch(0));
+			assert(!BuildEndAlignedCallPatch(version, anchor.site, anchor.functionRva, anchor.functionSize, anchor.Window(), UINT64_MAX, target));
 		}
 		assert(!SelectAnchor(version, Site::kCount));
 		assert(!SelectAnchor(version, static_cast<Site>(255)));

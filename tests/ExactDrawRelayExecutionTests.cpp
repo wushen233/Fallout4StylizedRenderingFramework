@@ -27,6 +27,8 @@ namespace
 		std::uint32_t calls{};
 		Method method{};
 		std::array<std::uint32_t, 5> args{};
+		const std::uintptr_t* alternateVtable{};
+		std::uint32_t targetMarker{};
 	};
 
 	static_assert(sizeof(void*) == 8);
@@ -34,6 +36,8 @@ namespace
 	static_assert(offsetof(Capture, returnAddress) == 16);
 	static_assert(offsetof(Capture, flags) == 24);
 	static_assert(offsetof(Capture, continuation) == 32);
+	static_assert(offsetof(Capture, alternateVtable) == 64);
+	static_assert(offsetof(Capture, targetMarker) == 72);
 
 	void CaptureDraw(Capture* a_capture, std::uint32_t a_count, std::uint32_t a_start) noexcept
 	{
@@ -90,13 +94,15 @@ namespace
 
 	// Capture entry state without a stack frame or changing arithmetic flags.
 	// Tail jump to the real typed C++ capture, preserving the six-argument ABI.
-	Bytes BuildEntryProbe(Method a_method)
+	Bytes BuildEntryProbe(Method a_method, std::uint32_t a_marker)
 	{
 		Bytes code{
 			0x48, 0x89, 0x61, 0x08,  // mov [rcx+8],rsp
 			0x4C, 0x8B, 0x1C, 0x24,  // mov r11,[rsp]
 			0x4C, 0x89, 0x59, 0x10   // mov [rcx+16],r11
 		};
+		Append(code, { 0xC7, 0x41, 0x48 });
+		Append32(code, a_marker);
 		// OF, CF, ZF, SF, PF; AF is undefined after XOR and not compared.
 		constexpr std::array<std::uint8_t, 5> conditions{ 0x90, 0x92, 0x94, 0x98, 0x9A };
 		for (std::size_t i = 0; i < conditions.size(); ++i)
@@ -110,6 +116,7 @@ namespace
 	constexpr std::size_t kRedirected = 256;
 	constexpr std::size_t kRelay = 512;
 	constexpr std::size_t kProbe = 576;
+	constexpr std::size_t kAlternateProbe = 640;
 	constexpr std::size_t kUnwind = 768;
 	constexpr std::size_t kPageSize = 4096;
 	constexpr std::uint32_t kContinuation = 0x12345678;
@@ -126,14 +133,15 @@ namespace
 		std::size_t windowOffset{};
 	};
 
-	Caller BuildCaller(RuntimeVersion a_version, const Anchor& a_anchor, std::uint32_t a_input, bool a_redirected)
+	Caller BuildCaller(RuntimeVersion a_version, const Anchor& a_anchor, std::uint32_t a_input, bool a_redirected, bool a_passThrough, std::uintptr_t a_base)
 	{
 		Caller caller;
 		auto& code = caller.code;
 		// Seven-byte prologue, described by the registered UNWIND_INFO.
 		// Save RBP/R14; allocate shadow space and both stack arguments.
 		Append(code, { 0x55, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x38 });
-		Append(code, { 0x48, 0x89, 0x4C, 0x24, 0x30 });  // save context outside shadow space and stack args
+		// Save context outside shadow space and stack args.
+		Append(code, { 0x48, 0x89, 0x4C, 0x24, 0x30 });
 		Append(code, { 0xBD });  // mov ebp,imm32
 		Append32(code, kEbp);
 		Append(code, { 0x41, 0xBE });  // mov r14d,imm32
@@ -155,9 +163,19 @@ namespace
 		} else {
 			Append(code, { 0x49, 0x8B, 0xC2 });  // mov rax,r10
 		}
+		if (a_passThrough) {
+			// Simulate a different current vtable after the engine loaded RAX/R10.
+			Append(code, { 0x4C, 0x8B, 0x59, 0x40 });  // mov r11,[rcx+64]
+			Append(code, { 0x4C, 0x89, 0x19 });  // mov [rcx],r11
+		}
 		Append(code, { 0x44, 0x39, 0xC2 });  // cmp edx,r8d: seed nonzero CF
 		caller.windowOffset = code.size();
-		if (a_redirected) {
+		if (a_redirected && a_passThrough) {
+			const auto patch = BuildEndAlignedCallPatch(a_version, a_anchor.site, a_anchor.functionRva, a_anchor.functionSize,
+				a_anchor.Window(), a_base + kRedirected + caller.windowOffset, a_base + kRelay);
+			assert(patch);
+			code.insert(code.end(), patch->bytes.begin(), patch->bytes.begin() + patch->size);
+		} else if (a_redirected) {
 			Append(code, { 0xE8 });
 			const auto next = kRedirected + code.size() + sizeof(std::uint32_t);
 			assert(kRelay > next);
@@ -166,8 +184,8 @@ namespace
 		} else {
 			code.insert(code.end(), a_anchor.Window().begin(), a_anchor.Window().end());
 		}
-		// Both calls must resume through the original continuation, even though
-		// the redirected CALL's return address is at window+5, before NOPs.
+		// Both calls must resume through the original continuation. The legacy
+		// byte test uses CALL5 first; the pass-through case puts CALL5 last.
 		// RCX is volatile across the typed capture; recover it from our frame.
 		Append(code, { 0x48, 0x8B, 0x4C, 0x24, 0x30 });
 		Append(code, { 0xC7, 0x41, 0x20 });
@@ -207,15 +225,17 @@ namespace
 		return { count, start, kFourth, 0, 0 };
 	}
 
-	void ExecuteCase(RuntimeVersion a_version, const Anchor& a_anchor, std::uint32_t a_input)
+	void ExecuteCase(RuntimeVersion a_version, const Anchor& a_anchor, std::uint32_t a_input, bool a_passThrough)
 	{
 		auto* page = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, kPageSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
 		assert(page);
 		const auto base = reinterpret_cast<std::uintptr_t>(page);
-		const auto original = BuildCaller(a_version, a_anchor, a_input, false);
-		const auto redirected = BuildCaller(a_version, a_anchor, a_input, true);
-		const auto probe = BuildEntryProbe(a_anchor.method);
-		const auto relay = BuildRelayPlan(a_version, a_anchor.site, a_anchor.functionRva, a_anchor.functionSize, a_anchor.Window(), base + kProbe);
+		const auto original = BuildCaller(a_version, a_anchor, a_input, false, a_passThrough, base);
+		const auto redirected = BuildCaller(a_version, a_anchor, a_input, true, a_passThrough, base);
+		const auto probe = BuildEntryProbe(a_anchor.method, 1);
+		const auto alternateProbe = BuildEntryProbe(a_anchor.method, 2);
+		const auto relay = a_passThrough ? BuildPassThroughRelayPlan(a_version, a_anchor.site, a_anchor.functionRva, a_anchor.functionSize, a_anchor.Window()) :
+		                                  BuildRelayPlan(a_version, a_anchor.site, a_anchor.functionRva, a_anchor.functionSize, a_anchor.Window(), base + kProbe);
 		assert(relay);
 		const auto write = [&](std::size_t a_offset, std::span<const std::uint8_t> a_bytes, std::size_t a_limit) {
 			assert(a_offset + a_bytes.size() <= a_limit);
@@ -224,7 +244,8 @@ namespace
 		write(kOriginal, original.code, kRedirected);
 		write(kRedirected, redirected.code, kRelay);
 		write(kRelay, std::span<const std::uint8_t>(relay->bytes).first(relay->size), kProbe);
-		write(kProbe, probe, kUnwind);
+		write(kProbe, probe, kAlternateProbe);
+		write(kAlternateProbe, alternateProbe, kUnwind);
 
 		// Version 1, prologue 7, three unwind codes, no frame register.
 		// UWOP_ALLOC_SMALL 0x38, UWOP_PUSH_NONVOL R14, UWOP_PUSH_NONVOL RBP.
@@ -253,6 +274,10 @@ namespace
 		table[slot] = base + kProbe;
 		Capture reference{ table.data() };
 		Capture observed{ table.data() };
+		auto alternateTable = table;
+		alternateTable[slot] = base + kAlternateProbe;
+		reference.alternateVtable = alternateTable.data();
+		observed.alternateVtable = alternateTable.data();
 		using Entry = void (*)(Capture*);
 		reinterpret_cast<Entry>(base + kOriginal)(&reference);
 		reinterpret_cast<Entry>(base + kRedirected)(&observed);
@@ -263,7 +288,13 @@ namespace
 		assert(observed.flags == reference.flags);
 		assert((reference.entryRsp & 15u) == 8 && (observed.entryRsp & 15u) == 8);
 		assert(reference.returnAddress == base + kOriginal + original.windowOffset + a_anchor.windowSize);
-		assert(observed.returnAddress == base + kRedirected + redirected.windowOffset + 5);
+		const auto returnOffset = a_passThrough ? a_anchor.windowSize : 5u;
+		assert(observed.returnAddress == base + kRedirected + redirected.windowOffset + returnOffset);
+		// Only the four AE MOV RAX,[RCX] windows should read the alternate table.
+		const auto expectedMarker = a_passThrough && a_anchor.bytes[0] == 0x48 ? 2u : 1u;
+		assert(reference.targetMarker == expectedMarker && observed.targetMarker == expectedMarker);
+		if (a_passThrough)
+			assert(reference.vtable == alternateTable.data() && observed.vtable == alternateTable.data());
 		assert(reference.continuation == kContinuation && observed.continuation == kContinuation);
 		assert(RtlDeleteFunctionTable(functions));
 		assert(VirtualFree(page, 0, MEM_RELEASE));
@@ -275,8 +306,10 @@ int main()
 	// Values exercise normal arithmetic and 32-bit wraparound/overflow.
 	for (const auto version : { kOG, kAE }) {
 		for (const auto& anchor : SelectAnchors(version)) {
-			for (const auto input : { 19u, 0x40000001u, 0xFFFFFFFFu })
-				ExecuteCase(version, anchor, input);
+			for (const auto input : { 19u, 0x40000001u, 0xFFFFFFFFu }) {
+				ExecuteCase(version, anchor, input, false);
+				ExecuteCase(version, anchor, input, true);
+			}
 		}
 	}
 }
