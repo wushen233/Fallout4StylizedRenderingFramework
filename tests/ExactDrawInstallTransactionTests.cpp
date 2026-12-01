@@ -142,8 +142,10 @@ namespace
 			const auto& prepared = success.prepared[index];
 			const auto patch = BuildEndAlignedCallPatch(a_version, anchor.site, anchor.functionRva, anchor.functionSize, anchor.Window(),
 				kBase + anchor.functionRva + anchor.windowOffset, prepared.relayAddress);
-			assert(patch && std::ranges::equal(std::span<const std::uint8_t>(success.windows[index]).first(anchor.windowSize),
-				std::span<const std::uint8_t>(patch->bytes).first(patch->size)));
+			assert(patch);
+			const auto observed = std::span<const std::uint8_t>(success.windows[index]).first(anchor.windowSize);
+			const auto expected = std::span<const std::uint8_t>(patch->bytes).first(patch->size);
+			assert(std::ranges::equal(observed, expected));
 		}
 		// Already-patched windows are rejected without touching them.
 		assert(Install(a_version, success).result == InstallResult::kRejected);
