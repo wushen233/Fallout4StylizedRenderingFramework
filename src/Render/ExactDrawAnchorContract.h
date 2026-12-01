@@ -147,6 +147,29 @@ namespace cs::engine::face_transport::exact_draw
 		       std::ranges::equal(anchor->Window(), a_observed);
 	}
 
+	// Candidate COM entry provenance. The return address must be captured at the
+	// direct COM entry, not in a helper or after a forwarding wrapper. The caller
+	// must independently validate live image identity and anchor windows.
+	// This does not establish hook ownership, Context identity or writer coverage.
+	constexpr std::optional<Site> ResolveCOMDrawSite(RuntimeVersion a_version, std::uintptr_t a_imageBase, std::size_t a_imageSize,
+		std::uintptr_t a_returnAddress, Method a_method) noexcept
+	{
+		if (!a_imageBase || !a_imageSize || a_returnAddress < a_imageBase)
+			return std::nullopt;
+		const auto rva = a_returnAddress - a_imageBase;
+		if (rva >= a_imageSize)
+			return std::nullopt;
+		std::optional<Site> site;
+		for (const auto& anchor : SelectAnchors(a_version)) {
+			if (anchor.ResumeRva() != rva)
+				continue;
+			if (site || anchor.method != a_method)
+				return std::nullopt;
+			site = anchor.site;
+		}
+		return site;
+	}
+
 	struct RelayPlan
 	{
 		std::array<std::uint8_t, 20> bytes{};

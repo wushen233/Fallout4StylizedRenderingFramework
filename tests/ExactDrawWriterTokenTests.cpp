@@ -117,6 +117,35 @@ namespace
 		}
 	}
 
+	void TestCOMDrawProvenance()
+	{
+		constexpr std::uintptr_t base = 0x140000000ULL;
+		constexpr std::size_t imageSize = 0x4000000;
+		constexpr std::array methods{ Method::kDrawIndexed, Method::kDraw, Method::kDrawIndexedInstanced };
+		for (const auto version : { kOG, kAE }) {
+			for (const auto& anchor : SelectAnchors(version)) {
+				const auto caller = base + anchor.ResumeRva();
+				for (const auto method : methods) {
+					const auto site = ResolveCOMDrawSite(version, base, imageSize, caller, method);
+					assert(site.has_value() == (method == anchor.method));
+					if (site)
+						assert(*site == anchor.site);
+				}
+				assert(!ResolveCOMDrawSite(version, base, imageSize, caller - 1, anchor.method));
+				assert(!ResolveCOMDrawSite(version, base, imageSize, caller + 1, anchor.method));
+				assert(!ResolveCOMDrawSite(version, base, imageSize, base + anchor.CallRva(), anchor.method));
+				assert(!ResolveCOMDrawSite(version, base, anchor.ResumeRva(), caller, anchor.method));
+				assert(!ResolveCOMDrawSite(version, base, imageSize, base - 1, anchor.method));
+				assert(!ResolveCOMDrawSite(version, 0, imageSize, caller, anchor.method));
+				assert(!ResolveCOMDrawSite(version, base, 0, caller, anchor.method));
+				assert(!ResolveCOMDrawSite(version, base, imageSize, caller, static_cast<Method>(255)));
+				assert(!ResolveCOMDrawSite(RuntimeVersion{ 1, 10, 984, 0 }, base, imageSize, caller, anchor.method));
+				const auto other = version == kOG ? kAE : kOG;
+				assert(!ResolveCOMDrawSite(other, base, imageSize, caller, anchor.method));
+			}
+		}
+	}
+
 	void TestRoutes()
 	{
 		constexpr std::array routes{
@@ -421,6 +450,7 @@ int main()
 {
 	TestWritingLease();
 	TestRoutes();
+	TestCOMDrawProvenance();
 	TestIdentity();
 	TestLifecycle();
 	TestFlushEntry();
