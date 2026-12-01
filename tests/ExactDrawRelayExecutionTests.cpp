@@ -259,8 +259,9 @@ namespace
 		const auto redirected = BuildCaller(a_version, a_anchor, a_input, true, a_passThrough, base);
 		const auto probe = BuildEntryProbe(a_anchor.method, 1);
 		const auto alternateProbe = BuildEntryProbe(a_anchor.method, 2);
-		const auto relay = a_passThrough ? BuildPassThroughRelayPlan(a_version, a_anchor.site, a_anchor.functionRva, a_anchor.functionSize, a_anchor.Window()) :
-		                                  BuildRelayPlan(a_version, a_anchor.site, a_anchor.functionRva, a_anchor.functionSize, a_anchor.Window(), base + kProbe);
+		auto relay = BuildRelayPlan(a_version, a_anchor.site, a_anchor.functionRva, a_anchor.functionSize, a_anchor.Window(), base + kProbe);
+		if (a_passThrough)
+			relay = BuildPassThroughRelayPlan(a_version, a_anchor.site, a_anchor.functionRva, a_anchor.functionSize, a_anchor.Window());
 		assert(relay);
 		assert(!a_observe || a_passThrough);
 		const auto adapter = BuildObserverAdapterPlan(a_version, a_anchor.site, a_anchor.functionRva, a_anchor.functionSize,
