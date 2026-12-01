@@ -133,6 +133,7 @@ namespace
 		// Seven-byte prologue, described by the registered UNWIND_INFO.
 		// Save RBP/R14; allocate shadow space and both stack arguments.
 		Append(code, { 0x55, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x38 });
+		Append(code, { 0x48, 0x89, 0x4C, 0x24, 0x30 });  // save context outside shadow space and stack args
 		Append(code, { 0xBD });  // mov ebp,imm32
 		Append32(code, kEbp);
 		Append(code, { 0x41, 0xBE });  // mov r14d,imm32
@@ -167,6 +168,8 @@ namespace
 		}
 		// Both calls must resume through the original continuation, even though
 		// the redirected CALL's return address is at window+5, before NOPs.
+		// RCX is volatile across the typed capture; recover it from our frame.
+		Append(code, { 0x48, 0x8B, 0x4C, 0x24, 0x30 });
 		Append(code, { 0xC7, 0x41, 0x20 });
 		Append32(code, kContinuation);
 		Append(code, { 0x48, 0x83, 0xC4, 0x38, 0x41, 0x5E, 0x5D, 0xC3 });
