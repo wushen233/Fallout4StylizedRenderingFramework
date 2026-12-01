@@ -5,6 +5,7 @@
 #include "LogThrottle.h"
 #include "Render/Engine.h"
 #include "Render/EngineCallSite.h"
+#include "Render/ExactDrawWriterRuntime.h"
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/ForwardDraw.h"
 #include "Render/NativeShaderFamily.h"
@@ -261,6 +262,7 @@ namespace cs::engine
 
 	void InvalidateShaderInjectionBindings() noexcept
 	{
+		face_transport::exact_draw::RuntimeWriterScope::InvalidateCaptured();
 		InvalidateFrameBindings();
 		ReleaseSamplerOverrides(GetEngineShadowState());
 		t_bound = nullptr;
@@ -268,6 +270,7 @@ namespace cs::engine
 
 	void ClearBoundShaderBinding() noexcept
 	{
+		face_transport::exact_draw::RuntimeWriterScope::InvalidateCaptured();
 		t_bound = nullptr;
 	}
 
@@ -2544,6 +2547,23 @@ namespace cs::engine
 			return result;
 		}
 
+		// Shadow sampling is bounded; a future coverage mode cannot inherit
+		// this budget. No additional feature dispatch or GPU binding.
+		std::optional<face_transport::exact_draw::FlushTicket> BeginExactWriterCapture(ID3D11DeviceContext* a_context) noexcept
+		{
+			using namespace face_transport::exact_draw;
+			const auto route = RuntimeWriterScope::CurrentRoute();
+			if (!IsImmediateRoute(route))
+				return std::nullopt;
+			const auto lease = GetExactDrawWritingLease(a_context);
+			if (!lease)
+				return std::nullopt;
+			thread_local std::array<face_transport::OutputWitnessBudget, 7> budgets{};
+			if (!budgets[static_cast<std::size_t>(route)].TryAcquire(lease->epoch))
+				return std::nullopt;
+			return RuntimeWriterScope::BeginFlush(*lease);
+		}
+
 		// No feature callbacks, bindings or extra Draw calls in this observer.
 		// The current caller still invokes it at the original flush/record point.
 		void ObserveWriter(ID3D11DeviceContext* a_context, const WriterObservation& a_writer, bool a_recordDraw, bool a_matchedFace) noexcept
@@ -2557,10 +2577,15 @@ namespace cs::engine
 	}
 
 	void DispatchInjectionsForBoundPixelShader(
-		ID3D11DeviceContext* a_context, bool a_observeWriter, bool a_recordDraw) noexcept
+		ID3D11DeviceContext* a_context, bool a_observeWriter, bool a_recordDraw, bool a_captureExactWriter) noexcept
 	{
+		using namespace face_transport::exact_draw;
 		const auto* bound = FindBoundPixelBinding();
 		const auto writer = CaptureWriterObservation(a_context, bound, a_observeWriter);
+		const auto ticket = a_captureExactWriter && a_observeWriter && !a_recordDraw ? BeginExactWriterCapture(a_context) : std::nullopt;
+		RuntimeShaderRef owned;
+		if (ticket && writer.expectedPS)
+			owned.copy_from(writer.expectedPS);
 		const bool prepassCandidate = writer.kind == face_transport::WriterObservationKind::kPrepassCandidate;
 		face_transport::MatchedFaceDispatchScope matchedFace(prepassCandidate && writer.expectedPS ? a_context : nullptr);
 		if (bound) {
@@ -2570,6 +2595,32 @@ namespace cs::engine
 		}
 		// Terrain and other feature callbacks can change OM state. Observe last.
 		ObserveWriter(a_context, writer, a_recordDraw, matchedFace.Matched());
+		if (ticket) {
+			const auto fresh = GetExactDrawWritingLease(a_context);
+			if (fresh) {
+				RuntimeWriterScope::FinishFlush(*ticket, { *fresh, writer.kind, std::move(owned), writer.target, writer.pixelId, matchedFace.Matched() });
+			} else {
+				RuntimeWriterScope::Invalidate();
+			}
+		}
+	}
+
+	void face_transport::exact_draw::ObserveExactDraw(void* a_context, std::uintptr_t a_originalTarget, std::uint32_t a_site, std::uint32_t a_method) noexcept
+	{
+		if (!a_originalTarget || a_site >= static_cast<std::uint32_t>(Site::kCount) || a_method > static_cast<std::uint32_t>(Method::kDrawIndexedInstanced)) {
+			RuntimeWriterScope::Invalidate();
+			return;
+		}
+		auto* context = static_cast<ID3D11DeviceContext*>(a_context);
+		const auto lease = GetExactDrawWritingLease(context);
+		if (!lease) {
+			RuntimeWriterScope::Invalidate();
+			return;
+		}
+		const auto site = static_cast<Site>(a_site);
+		const auto token = RuntimeWriterScope::Take(site, static_cast<Method>(a_method), *lease);
+		if (token)
+			ReadExactWriterEvidence(context, site, *token);
 	}
 
 	bool ActiveShaderInjectionVariantHasDefine(

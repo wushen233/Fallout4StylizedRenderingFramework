@@ -179,6 +179,7 @@ namespace
 			const auto om = ReadWriterOMState(a_context, ps);
 			const bool signature = ReadEffectPixelSignature(ps) == EffectPixelSignature::kColorOnly;
 			const bool expected = !a_writeDepth && !a_writePayload;
+			assert(IsEffectDecalOMCandidate(signature, scope, om) == expected);
 			assert(IsEffectDecalPreservationCandidate(true, signature, true, scope, om) == expected);
 			assert(!IsEffectDecalPreservationCandidate(false, signature, true, scope, om));
 			assert(!IsEffectDecalPreservationCandidate(true, false, true, scope, om));

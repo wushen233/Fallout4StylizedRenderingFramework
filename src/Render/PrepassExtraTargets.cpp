@@ -745,6 +745,41 @@ namespace cs::engine
 		return result;
 	}
 
+	// Separate diagnostic samples from the existing flush/record budgets.
+	// This entry has no production call site until installation is verified.
+	void face_transport::exact_draw::ReadExactWriterEvidence(ID3D11DeviceContext* a_context, Site a_site, const RuntimeWriterToken& a_token) noexcept
+	{
+		const auto lease = GetExactDrawWritingLease(a_context);
+		if (!lease || *lease != a_token.lease)
+			return;
+		for (const auto& entry : g_entries) {
+			if (!entry.sharedParallax || !entry.texture || entry.texture->rtv.get() != lease->payloadView)
+				continue;
+			using Kind = face_transport::WriterObservationKind;
+			if (a_token.kind == Kind::kPrepassCandidate) {
+				const auto result = face_transport::ReadOutputStateWitness(a_context, a_token.expectedPS.get(), entry.texture->rtv.get());
+				L->info("Face exact draw prepass: site={} epoch={} frame={} pixel_id={:#x} matched_face={} output={} coverage_verified=false",
+					static_cast<unsigned>(a_site), lease->epoch, lease->frame, a_token.pixelId, a_token.matchedFace, static_cast<unsigned>(result));
+			} else if (a_token.kind == Kind::kNonPrepass) {
+				const bool known = entry.producerWitnessSeen && !entry.producerWitnessAmbiguous;
+				const face_transport::ViewWitness unknownProducer{};
+				const auto scope = face_transport::ReadWriterScope(a_context, known ? entry.producerWitness : unknownProducer,
+					entry.texture->rtv.get(), entry.texture->desc.Width, entry.texture->desc.Height);
+				const auto om = face_transport::ReadWriterOMState(a_context, a_token.expectedPS.get());
+				const bool effect = static_cast<ShaderInjectionTarget>(a_token.target) == ShaderInjectionTarget::kEffect;
+				const auto signature = effect && om.pixelMatches ? face_transport::ReadEffectPixelSignature(a_token.expectedPS.get()) : face_transport::EffectPixelSignature::kUnknown;
+				const bool omCandidate = face_transport::IsEffectDecalOMCandidate(effect && signature == face_transport::EffectPixelSignature::kColorOnly, scope, om);
+				L->info("Face exact draw nonprepass: site={} epoch={} frame={} target={} pixel_id={:#x} ps_match={} producer_known={} identities_complete={} target0_is_albedo={} exact_depth={} exact_payload_slot6={} signature={} om_candidate_only={} other_stage_verified=false coverage_verified=false",
+					static_cast<unsigned>(a_site), lease->epoch, lease->frame, a_token.target, a_token.pixelId, om.pixelMatches,
+					scope.producerKnown, scope.identitiesComplete, scope.target0IsAlbedo, scope.exactDepth, scope.exactPayloadSlot6, static_cast<unsigned>(signature), omCandidate);
+			} else {
+				L->info("Face exact draw unsupported: site={} epoch={} frame={} kind={} coverage_verified=false",
+					static_cast<unsigned>(a_site), lease->epoch, lease->frame, static_cast<unsigned>(a_token.kind));
+			}
+			return;
+		}
+	}
+
 	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw, bool a_matchedFace) noexcept
 	{
 		if (!a_context || a_context != GetImmediateContext())

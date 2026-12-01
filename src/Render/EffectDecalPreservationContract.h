@@ -43,15 +43,12 @@ namespace cs::engine::face_transport
 		return true;
 	}
 
-	// This predicate deliberately accepts only the two observed blend equations,
-	// not two shader IDs. Exact submission, matching bytecode, albedo identity,
-	// and absence of other-stage side effects must be established independently.
-	// Do not use a flush-only observation or this predicate to clear a veto.
-	inline bool IsEffectDecalPreservationCandidate(
-		bool a_exactDraw, bool a_colorOnlySignature, bool a_noOtherStageSideEffects,
-		const WriterScope& a_scope, const WriterOMState& a_om) noexcept
+	// OM/signature component of the preservation contract, not a decision.
+	// This accepts the two observed blend equations, not two shader IDs.
+	inline bool IsEffectDecalOMCandidate(
+		bool a_colorOnlySignature, const WriterScope& a_scope, const WriterOMState& a_om) noexcept
 	{
-		return a_exactDraw && a_colorOnlySignature && a_noOtherStageSideEffects &&
+		return a_colorOnlySignature &&
 		       a_scope.producerKnown && a_scope.identitiesComplete && a_scope.payloadBound &&
 		       a_scope.target0IsAlbedo && a_scope.exactDepth && a_scope.exactPayloadSlot6 &&
 		       (a_scope.overlappingRTVs & 1u) != 0 && a_scope.depthBound && a_scope.depthOverlap &&
@@ -61,5 +58,14 @@ namespace cs::engine::face_transport
 		       a_om.sampleMask == 0xFFFFFFFFu && a_om.writeMasks == 0x77777777u && a_om.blendSlots == 0xFFu &&
 		       a_om.rt0SrcBlend == D3D11_BLEND_SRC_ALPHA && a_om.rt0BlendOp == D3D11_BLEND_OP_ADD &&
 		       (a_om.rt0DstBlend == D3D11_BLEND_INV_SRC_ALPHA || a_om.rt0DstBlend == D3D11_BLEND_ONE);
+	}
+
+	// Exact submission and absence of other-stage effects are independent
+	// requirements. Neither component alone permits clearing a writer veto.
+	inline bool IsEffectDecalPreservationCandidate(
+		bool a_exactDraw, bool a_colorOnlySignature, bool a_noOtherStageSideEffects,
+		const WriterScope& a_scope, const WriterOMState& a_om) noexcept
+	{
+		return a_exactDraw && a_noOtherStageSideEffects && IsEffectDecalOMCandidate(a_colorOnlySignature, a_scope, a_om);
 	}
 }
