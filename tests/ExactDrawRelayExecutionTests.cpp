@@ -1,4 +1,5 @@
 #include "Render/ExactDrawAnchorContract.h"
+#include "Render/ExactDrawObserverAdapter.h"
 
 #include <Windows.h>
 #include <cstdlib>
@@ -29,6 +30,13 @@ namespace
 		std::array<std::uint32_t, 5> args{};
 		const std::uintptr_t* alternateVtable{};
 		std::uint32_t targetMarker{};
+		std::uint32_t observations{};
+		std::uintptr_t observedTarget{};
+		std::uint32_t observedSite{};
+		std::uint32_t observedMethod{};
+		std::uintptr_t* loadedTable{};
+		std::uintptr_t* currentTable{};
+		const std::uintptr_t* poisonTable{};
 	};
 
 	static_assert(sizeof(void*) == 8);
@@ -58,6 +66,21 @@ namespace
 		++a_capture->calls;
 		a_capture->method = Method::kDrawIndexedInstanced;
 		a_capture->args = { a_count, a_instances, a_start, static_cast<std::uint32_t>(a_base), a_firstInstance };
+	}
+
+	void Observe(Capture* a_capture, std::uintptr_t a_target, std::uint32_t a_site, std::uint32_t a_method) noexcept
+	{
+		++a_capture->observations;
+		a_capture->observedTarget = a_target;
+		a_capture->observedSite = a_site;
+		a_capture->observedMethod = a_method;
+		const auto method = static_cast<Method>(a_method);
+		const auto slot = method == Method::kDrawIndexedInstanced ? 20u : 12u + (method == Method::kDraw ? 1u : 0u);
+		// Deliberately poison BOTH previously valid slots and the current
+		// object's vtable. Original target must have been captured by value.
+		a_capture->loadedTable[slot] = a_capture->poisonTable[slot];
+		a_capture->currentTable[slot] = a_capture->poisonTable[slot];
+		a_capture->vtable = a_capture->poisonTable;
 	}
 
 	std::uintptr_t CaptureTarget(Method a_method)
@@ -115,9 +138,11 @@ namespace
 	constexpr std::size_t kOriginal = 0;
 	constexpr std::size_t kRedirected = 256;
 	constexpr std::size_t kRelay = 512;
-	constexpr std::size_t kProbe = 576;
-	constexpr std::size_t kAlternateProbe = 640;
-	constexpr std::size_t kUnwind = 768;
+	constexpr std::size_t kProbe = 768;
+	constexpr std::size_t kAlternateProbe = 832;
+	constexpr std::size_t kPoisonProbe = 896;
+	constexpr std::size_t kUnwind = 1024;
+	constexpr std::size_t kAdapterUnwind = 1040;
 	constexpr std::size_t kPageSize = 4096;
 	constexpr std::uint32_t kContinuation = 0x12345678;
 	constexpr std::uint32_t kCount = 17;
@@ -165,8 +190,8 @@ namespace
 		}
 		if (a_passThrough) {
 			// Simulate a different current vtable after the engine loaded RAX/R10.
-			Append(code, { 0x4C, 0x8B, 0x59, 0x40 });  // mov r11,[rcx+64]
-			Append(code, { 0x4C, 0x89, 0x19 });  // mov [rcx],r11
+			Append(code, { 0x4C, 0x8B, 0x59, 0x40 });
+			Append(code, { 0x4C, 0x89, 0x19 });
 		}
 		Append(code, { 0x44, 0x39, 0xC2 });  // cmp edx,r8d: seed nonzero CF
 		caller.windowOffset = code.size();
@@ -225,7 +250,7 @@ namespace
 		return { count, start, kFourth, 0, 0 };
 	}
 
-	void ExecuteCase(RuntimeVersion a_version, const Anchor& a_anchor, std::uint32_t a_input, bool a_passThrough)
+	void ExecuteCase(RuntimeVersion a_version, const Anchor& a_anchor, std::uint32_t a_input, bool a_passThrough, bool a_observe = false)
 	{
 		auto* page = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, kPageSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
 		assert(page);
@@ -237,37 +262,73 @@ namespace
 		const auto relay = a_passThrough ? BuildPassThroughRelayPlan(a_version, a_anchor.site, a_anchor.functionRva, a_anchor.functionSize, a_anchor.Window()) :
 		                                  BuildRelayPlan(a_version, a_anchor.site, a_anchor.functionRva, a_anchor.functionSize, a_anchor.Window(), base + kProbe);
 		assert(relay);
+		assert(!a_observe || a_passThrough);
+		const auto adapter = BuildObserverAdapterPlan(a_version, a_anchor.site, a_anchor.functionRva, a_anchor.functionSize,
+			a_anchor.Window(), reinterpret_cast<std::uintptr_t>(&Observe));
+		assert(adapter);
+		const auto poisonProbe = BuildEntryProbe(a_anchor.method, 3);
 		const auto write = [&](std::size_t a_offset, std::span<const std::uint8_t> a_bytes, std::size_t a_limit) {
 			assert(a_offset + a_bytes.size() <= a_limit);
 			std::memcpy(page + a_offset, a_bytes.data(), a_bytes.size());
 		};
 		write(kOriginal, original.code, kRedirected);
 		write(kRedirected, redirected.code, kRelay);
-		write(kRelay, std::span<const std::uint8_t>(relay->bytes).first(relay->size), kProbe);
+		if (a_observe)
+			write(kRelay, std::span<const std::uint8_t>(adapter->bytes).first(adapter->size), kProbe);
+		else
+			write(kRelay, std::span<const std::uint8_t>(relay->bytes).first(relay->size), kProbe);
 		write(kProbe, probe, kAlternateProbe);
-		write(kAlternateProbe, alternateProbe, kUnwind);
+		write(kAlternateProbe, alternateProbe, kPoisonProbe);
+		write(kPoisonProbe, poisonProbe, kUnwind);
+		write(kAdapterUnwind, adapter->unwind, kPageSize);
 
 		// Version 1, prologue 7, three unwind codes, no frame register.
 		// UWOP_ALLOC_SMALL 0x38, UWOP_PUSH_NONVOL R14, UWOP_PUSH_NONVOL RBP.
 		constexpr std::array<std::uint8_t, 12> unwind{ 1, 7, 3, 0, 7, 0x62, 3, 0xE0, 1, 0x50, 0, 0 };
 		write(kUnwind, unwind, kPageSize);
-		RUNTIME_FUNCTION functions[2]{};
+		RUNTIME_FUNCTION functions[3]{};
 		functions[0].BeginAddress = static_cast<DWORD>(kOriginal);
 		functions[0].EndAddress = static_cast<DWORD>(kOriginal + original.code.size());
 		functions[0].UnwindData = static_cast<DWORD>(kUnwind);
 		functions[1].BeginAddress = static_cast<DWORD>(kRedirected);
 		functions[1].EndAddress = static_cast<DWORD>(kRedirected + redirected.code.size());
 		functions[1].UnwindData = static_cast<DWORD>(kUnwind);
+		functions[2].BeginAddress = static_cast<DWORD>(kRelay);
+		functions[2].EndAddress = static_cast<DWORD>(kRelay + adapter->size);
+		functions[2].UnwindData = static_cast<DWORD>(kAdapterUnwind);
 
 		DWORD oldProtection{};
 		assert(VirtualProtect(page, kPageSize, PAGE_EXECUTE_READ, &oldProtection));
 		assert(FlushInstructionCache(GetCurrentProcess(), page, kPageSize));
-		assert(RtlAddFunctionTable(functions, 2, base));
+		assert(RtlAddFunctionTable(functions, a_observe ? 3 : 2, base));
 		DWORD64 unwindBase{};
 		assert(RtlLookupFunctionEntry(base + kOriginal + original.windowOffset, &unwindBase, nullptr) == &functions[0]);
 		assert(unwindBase == base);
 		assert(RtlLookupFunctionEntry(base + kRedirected + redirected.windowOffset, &unwindBase, nullptr) == &functions[1]);
 		assert(unwindBase == base);
+
+		if (a_observe) {
+			const auto pc = base + kRelay + adapter->observerReturnOffset;
+			assert(RtlLookupFunctionEntry(pc, &unwindBase, nullptr) == &functions[2]);
+			assert(unwindBase == base);
+			// Exercise the actual OS unwinder on an artificial body frame.
+			alignas(16) std::array<DWORD64, 32> stack{};
+			constexpr DWORD64 savedRbp = 0x123456789ABCULL;
+			const auto returnAddress = base + kRedirected + redirected.windowOffset + a_anchor.windowSize;
+			stack[19] = savedRbp;
+			stack[20] = returnAddress;
+			CONTEXT context{};
+			context.ContextFlags = CONTEXT_FULL;
+			context.Rsp = reinterpret_cast<DWORD64>(&stack[7]);
+			context.Rbp = context.Rsp;
+			context.Rip = pc;
+			PVOID handlerData{};
+			DWORD64 establisherFrame{};
+			RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, pc, &functions[2], &context, &handlerData, &establisherFrame, nullptr);
+			assert(context.Rip == returnAddress);
+			assert(context.Rsp == reinterpret_cast<DWORD64>(&stack[21]));
+			assert(context.Rbp == savedRbp);
+		}
 
 		std::array<std::uintptr_t, 21> table{};
 		const auto slot = a_anchor.method == Method::kDrawIndexedInstanced ? 20u : 12u + (a_anchor.method == Method::kDraw ? 1u : 0u);
@@ -278,6 +339,11 @@ namespace
 		alternateTable[slot] = base + kAlternateProbe;
 		reference.alternateVtable = alternateTable.data();
 		observed.alternateVtable = alternateTable.data();
+		auto poisonTable = table;
+		poisonTable[slot] = base + kPoisonProbe;
+		observed.loadedTable = table.data();
+		observed.currentTable = alternateTable.data();
+		observed.poisonTable = poisonTable.data();
 		using Entry = void (*)(Capture*);
 		reinterpret_cast<Entry>(base + kOriginal)(&reference);
 		reinterpret_cast<Entry>(base + kRedirected)(&observed);
@@ -293,8 +359,19 @@ namespace
 		// Only the four AE MOV RAX,[RCX] windows should read the alternate table.
 		const auto expectedMarker = a_passThrough && a_anchor.bytes[0] == 0x48 ? 2u : 1u;
 		assert(reference.targetMarker == expectedMarker && observed.targetMarker == expectedMarker);
-		if (a_passThrough)
-			assert(reference.vtable == alternateTable.data() && observed.vtable == alternateTable.data());
+		assert(reference.observations == 0);
+		if (a_observe) {
+			assert(observed.observations == 1);
+			assert(observed.observedTarget == base + (expectedMarker == 2 ? kAlternateProbe : kProbe));
+			assert(observed.observedSite == static_cast<std::uint32_t>(a_anchor.site));
+			assert(observed.observedMethod == static_cast<std::uint32_t>(a_anchor.method));
+			assert(observed.vtable == poisonTable.data());
+			assert(table[slot] == poisonTable[slot] && alternateTable[slot] == poisonTable[slot]);
+		} else {
+			assert(observed.observations == 0);
+			if (a_passThrough)
+				assert(reference.vtable == alternateTable.data() && observed.vtable == alternateTable.data());
+		}
 		assert(reference.continuation == kContinuation && observed.continuation == kContinuation);
 		assert(RtlDeleteFunctionTable(functions));
 		assert(VirtualFree(page, 0, MEM_RELEASE));
@@ -309,6 +386,7 @@ int main()
 			for (const auto input : { 19u, 0x40000001u, 0xFFFFFFFFu }) {
 				ExecuteCase(version, anchor, input, false);
 				ExecuteCase(version, anchor, input, true);
+				ExecuteCase(version, anchor, input, true, true);
 			}
 		}
 	}
