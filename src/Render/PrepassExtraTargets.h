@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Render/ExactDrawWritingLease.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -92,6 +94,9 @@ namespace cs::engine
 	// An unsupported writer vetoes its current pass without disabling the writer.
 	void NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason a_reason) noexcept;
 	[[nodiscard]] ID3D11RenderTargetView* GetParallaxFaceTransportWritingRTV(ID3D11DeviceContext* a_context) noexcept;
+	// Only on the serialized render owner, with no concurrent entry mutation.
+	// The returned identity is not proof of actual OM/PS binding.
+	[[nodiscard]] std::optional<face_transport::exact_draw::WritingLease> GetExactDrawWritingLease(ID3D11DeviceContext* a_context) noexcept;
 	// Bounded, negative-only diagnostic after feature bindings are complete.
 	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw, bool a_matchedFace) noexcept;
 	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept;

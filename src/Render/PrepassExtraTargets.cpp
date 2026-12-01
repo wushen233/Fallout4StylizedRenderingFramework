@@ -53,6 +53,7 @@ namespace cs::engine
 			bool requestRGBA8 = false;
 			bool rgbaFallback = false;
 			bool writing = false;
+			bool exactWriterLeaseOpen = false;
 			bool ready = false;
 			bool producerActive = false;
 			bool telemetryRegistered = false;
@@ -104,6 +105,7 @@ namespace cs::engine
 			for (auto& entry : g_entries) {
 				if (!entry.sharedParallax)
 					continue;
+				entry.exactWriterLeaseOpen = false;
 				if (!g_lightingLifecycleHooked || !graphics || !entry.passLifetime.EnterLighting(graphics->frameCount))
 					entry.passLifetime.Retire();
 			}
@@ -114,6 +116,7 @@ namespace cs::engine
 			for (auto& entry : g_entries) {
 				if (!entry.sharedParallax)
 					continue;
+				entry.exactWriterLeaseOpen = false;
 				entry.passLifetime.Retire();
 				entry.producerVertexMatrices.Reset();
 				entry.producerPixelMatrices.Reset();
@@ -199,6 +202,7 @@ namespace cs::engine
 				entry.viewIdentityVerified = false;
 				entry.writerCoverageVerified = false;
 				entry.writing = false;
+				entry.exactWriterLeaseOpen = false;
 				entry.producerActive = false;
 				entry.telemetryRegistered = false;
 				entry.bindingAttempted = false;
@@ -267,8 +271,10 @@ namespace cs::engine
 				entry.writing = true;
 				entry.frameSerial = graphics->frameCount;
 				entry.beginResourceGeneration = entry.resourceGeneration;
-				if (entry.sharedParallax)
+				if (entry.sharedParallax) {
 					entry.publicationState.BeginFrame(entry.frameSerial, entry.resourceGeneration, true, entry.rgbaFallback, true);
+					entry.exactWriterLeaseOpen = true;
+				}
 			}
 			for (auto& entry : g_entries) {
 				if (entry.sharedParallax && !entry.producerActive)
@@ -408,6 +414,9 @@ namespace cs::engine
 
 		void PublishTargets()
 		{
+			// Close before any publication work, including early failure paths.
+			for (auto& entry : g_entries)
+				entry.exactWriterLeaseOpen = false;
 			for (const auto& entry : g_entries)
 				LogTerrainEntry(entry);
 			auto* context = GetImmediateContext();
@@ -687,6 +696,42 @@ namespace cs::engine
 				return entry.texture->rtv.get();
 		}
 		return nullptr;
+	}
+
+	std::optional<face_transport::exact_draw::WritingLease> GetExactDrawWritingLease(ID3D11DeviceContext* a_context) noexcept
+	{
+		using namespace face_transport::exact_draw;
+		if (!g_lightingLifecycleHooked || !a_context || a_context != GetImmediateContext())
+			return std::nullopt;
+		const auto* graphics = GetGraphicsState();
+		const auto* device = GetDevice();
+		if (!graphics || !device)
+			return std::nullopt;
+
+		std::optional<WritingLease> result;
+		for (const auto& entry : g_entries) {
+			if (!entry.sharedParallax)
+				continue;
+			// The registry has one shared target. Do not select arbitrarily
+			// if this invariant is violated.
+			if (result || !entry.texture)
+				return std::nullopt;
+			const bool live = entry.ready && entry.writing && entry.producerActive && !entry.published && entry.device == device;
+			const bool rgba8 = entry.target.rtvSlot == 6 && entry.requestRGBA8 && entry.target.format == DXGI_FORMAT_R8G8B8A8_UNORM && !entry.rgbaFallback;
+			const WritingLeaseFacts facts{
+				.identity = { a_context, entry.texture->rtv.get(), entry.passLifetime.epoch, entry.resourceGeneration, entry.frameSerial },
+				.immediateContext = GetImmediateContext(),
+				.prepassContextIdentity = entry.prepassContextIdentity,
+				.beginGeneration = entry.beginResourceGeneration,
+				.currentFrame = graphics->frameCount,
+				.open = entry.exactWriterLeaseOpen,
+				.eligible = live && rgba8
+			};
+			result = SelectWritingLease(facts, entry.passLifetime, entry.publicationState);
+			if (!result)
+				return std::nullopt;
+		}
+		return result;
 	}
 
 	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw, bool a_matchedFace) noexcept

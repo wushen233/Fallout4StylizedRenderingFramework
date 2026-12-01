@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Render/ExactDrawAnchorContract.h"
-#include "Render/FaceTransportPublicationContract.h"
+#include "Render/ExactDrawWritingLease.h"
 
 #include <atomic>
 #include <type_traits>
@@ -9,21 +9,6 @@
 
 namespace cs::engine::face_transport::exact_draw
 {
-	// Identity of a live writing pass, not a COM identity/OM verification.
-	// The future provider must obtain this from the actual current RT6 entry
-	// and return no lease for a retired, published, or fallback resource.
-	struct WritingLease
-	{
-		const void* context{};
-		const void* payloadView{};
-		std::uint64_t epoch{};
-		std::uint64_t resourceGeneration{};
-		std::uint32_t frame{};
-
-		constexpr bool operator==(const WritingLease&) const = default;
-		constexpr bool Valid() const noexcept { return context && payloadView && epoch && resourceGeneration; }
-	};
-
 	enum class ImmediateRoute : std::uint8_t
 	{
 		kNone,

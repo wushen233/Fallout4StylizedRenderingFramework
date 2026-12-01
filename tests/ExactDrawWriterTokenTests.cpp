@@ -33,6 +33,90 @@ namespace
 		return ticket && Scope::FinishFlush(*ticket, MakeToken());
 	}
 
+	void TestWritingLease()
+	{
+		WritingLeaseFacts facts{
+			.identity = kLease,
+			.immediateContext = kLease.context,
+			.prepassContextIdentity = reinterpret_cast<std::uintptr_t>(kLease.context),
+			.beginGeneration = kLease.resourceGeneration,
+			.currentFrame = kLease.frame,
+			.open = true,
+			.eligible = true
+		};
+		PassLifetime pass;
+		pass.epoch = kLease.epoch;
+		pass.frameSerial = kLease.frame;
+		pass.phase = PassPhase::kWriting;
+		PublicationState publication;
+		publication.BeginFrame(kLease.frame, kLease.resourceGeneration, true, false, true);
+		assert(SelectWritingLease(facts, pass, publication) == kLease);
+		// First draw can acquire the identity before any output binding.
+		assert(!publication.bindingAttempted && !publication.bindingConfirmed);
+		for (std::size_t i = 0; i < 7; ++i) {
+			auto bad = facts;
+			switch (i) {
+			case 0:
+				bad.open = false;
+				break;
+			case 1:
+				bad.eligible = false;
+				break;
+			case 2:
+				bad.immediateContext = &g_other;
+				break;
+			case 3:
+				bad.prepassContextIdentity = 0;
+				break;
+			case 4:
+				++bad.beginGeneration;
+				break;
+			case 5:
+				++bad.currentFrame;
+				break;
+			default:
+				bad.identity.payloadView = nullptr;
+				break;
+			}
+			assert(!SelectWritingLease(bad, pass, publication));
+		}
+		for (const auto phase : { PassPhase::kRetired, PassPhase::kPublished, PassPhase::kLighting }) {
+			auto bad = pass;
+			bad.phase = phase;
+			assert(!SelectWritingLease(facts, bad, publication));
+		}
+		auto stale = pass;
+		++stale.epoch;
+		assert(!SelectWritingLease(facts, stale, publication));
+		stale = pass;
+		++stale.frameSerial;
+		assert(!SelectWritingLease(facts, stale, publication));
+		for (std::size_t i = 0; i < 6; ++i) {
+			auto bad = publication;
+			switch (i) {
+			case 0:
+				bad.resourceReady = false;
+				break;
+			case 1:
+				bad.contextMatches = false;
+				break;
+			case 2:
+				bad.published = true;
+				break;
+			case 3:
+				bad.rgba8Fallback = true;
+				break;
+			case 4:
+				++bad.frameSerial;
+				break;
+			default:
+				++bad.resourceGeneration;
+				break;
+			}
+			assert(!SelectWritingLease(facts, pass, bad));
+		}
+	}
+
 	void TestRoutes()
 	{
 		constexpr std::array routes{
@@ -292,6 +376,7 @@ namespace
 
 int main()
 {
+	TestWritingLease();
 	TestRoutes();
 	TestIdentity();
 	TestLifecycle();

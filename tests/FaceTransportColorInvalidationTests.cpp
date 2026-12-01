@@ -1,4 +1,5 @@
 #include "Render/EffectDecalPreservationContract.h"
+#include "Render/ExactDrawWriterToken.h"
 #include "Render/EffectDecalShaderMetadata.h"
 #include "Render/FaceTransportColorInvalidation.h"
 #include "Render/FaceTransportOutputStateWitness.h"
@@ -248,6 +249,30 @@ int main()
 
 	const auto other = MakeTarget(device.get());
 	const auto marker = MakeTarget(device.get());
+	{
+		// Real D3D11 COM reference, using a separate synthetic PS.
+		using namespace exact_draw;
+		using ShaderRef = winrt::com_ptr<ID3D11PixelShader>;
+		using Scope = WriterTokenScope<ShaderRef>;
+		const auto code = Compile("float4 main() : SV_Target0 { return float4(0.125,0.25,0.5,1); }", "ps_5_0");
+		ShaderRef shader;
+		assert(SUCCEEDED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, shader.put())));
+		const auto* expected = shader.get();
+		const WritingLease lease{ context.get(), marker.rtv.get(), 1, 1, 0 };
+		Scope scope(ImmediateRoute::kDynamic);
+		const auto ticket = Scope::BeginFlush(lease);
+		assert(ticket);
+		ShaderRef owned;
+		owned.copy_from(shader.get());
+		assert(Scope::FinishFlush(*ticket, { lease, WriterObservationKind::kPrepassCandidate, std::move(owned), 0, 1, true }));
+		shader = nullptr;
+		const auto token = Scope::Take(Site::kDynamic, Method::kDrawIndexed, lease);
+		assert(token && token->expectedPS.get() == expected);
+		winrt::com_ptr<ID3D11Device> owner;
+		token->expectedPS->GetDevice(owner.put());
+		assert(owner.get() == device.get());
+		assert(!Scope::Take(Site::kDynamic, Method::kDrawIndexed, lease));
+	}
 	const auto objectDepth = MakeTarget(device.get());
 	const float white[4]{ 1, 1, 1, 1 };
 	const float blue[4]{ 0, 0, 1, 1 };
