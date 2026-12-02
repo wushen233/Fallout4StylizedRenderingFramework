@@ -33,13 +33,14 @@ namespace cs::features
 		public ShaderFeature<dc::kShaderDefines>
 	{
 	public:
+		// GetDebugViews() order.
 		enum class DebugVisualization : std::uint32_t
 		{
 			kOff,
-			kCaptureInput,
-			kFilteredReflections,
 			kDirectionCube,
-			kEngineCube
+			kEngineCube,
+			kCaptureInput,
+			kFilteredReflections
 		};
 
 		using Settings = dynamic_cubemaps::Settings;
@@ -54,7 +55,6 @@ namespace cs::features
 			return "Real-time environment mapping and reflections.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void Prepass() override;
 		void OnEnabledChanged(bool a_enabled) noexcept override;
@@ -64,7 +64,7 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view a_view) noexcept override;
+		void OnDebugViewSelected(std::uint32_t a_previous) noexcept override;
 		FullscreenDebugData GetFullscreenDebugData() const noexcept override;
 
 		void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4) override;
@@ -79,7 +79,6 @@ namespace cs::features
 		std::uint32_t GetReflectionsGeneration() const noexcept { return _reflectionsGeneration.load(std::memory_order_acquire); }
 
 	private:
-		std::string_view GetRegistrationFailureMessage() const override;
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		static constexpr std::uint32_t kCubemapSize = 256;
 		static constexpr std::uint32_t kMipLevels = 9;
@@ -209,9 +208,7 @@ namespace cs::features
 		std::atomic_uint64_t _compressionDispatchCount{ 0 };
 		std::atomic_uint64_t _previewDispatchCount{ 0 };
 		std::atomic_uint64_t _repeatCallbacks{ 0 };
-		std::atomic<DebugVisualization> _debugVisualization{
-			DebugVisualization::kOff
-		};
+		DebugVisualization Visualization() const noexcept { return static_cast<DebugVisualization>(GetDebugView()); }
 		settings::LiveSettings<dynamic_cubemaps::kSchema> _live{ { .finalize = [this](const Settings&) { PublishSettings(); } } };
 		const Settings& _settings = _live.Get();
 

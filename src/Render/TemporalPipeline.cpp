@@ -459,21 +459,7 @@ namespace cs::render
 				EndSimulationAndBeginRenderSubmit();
 		});
 
-		const bool preRegistered = RegisterPreCreateDeviceAndSwapChain(
-			[this](DXGI_SWAP_CHAIN_DESC* a_desc) {
-				OnPreCreateDeviceAndSwapChain(a_desc);
-			});
-		const bool postRegistered = RegisterPostCreateDeviceAndSwapChain(
-			[this](IDXGIAdapter* a_adapter, ID3D11Device** a_device,
-				IDXGISwapChain** a_swapChain) {
-				OnPostCreateDeviceAndSwapChain(a_adapter, a_device, a_swapChain);
-			});
-		const bool replacementRegistered =
-			RegisterReplacementCreateDeviceAndSwapChain(
-				[this](CreateDeviceAndSwapChainContext& a_context) {
-					return OnReplacementCreateDeviceAndSwapChain(a_context);
-				});
-		if (!preRegistered || !postRegistered || !replacementRegistered) {
+		if (!SetSwapChainCreateHandler(*this)) {
 			_impl->creationState.store(TemporalCreationState::kFailed,
 				std::memory_order_release);
 			PostFailure(temporal::FailureDomain::kConfiguration,
@@ -1467,7 +1453,7 @@ namespace cs::render
 			_impl->topology.FailSuperResolutionToNative(revision);
 			_impl->effectiveRenderSettings.upscaleMethod =
 				static_cast<std::uint32_t>(
-					features::Upscaling::UpscaleMethod::kTAA);
+					temporal::UpscaleMethod::kTAA);
 			_impl->effectiveRenderSettings.enabled = true;
 			_impl->resetEpochs.RequestSuperResolution();
 			_impl->resetEpochs.RequestFrameGeneration();
@@ -1845,7 +1831,6 @@ namespace cs::render
 							  0;
 		bool ready = false;
 		bool active = false;
-		temporal::PresentInputRetirementDiagnostics retirementDiagnostics;
 		{
 			std::scoped_lock lock(_impl->mutex);
 			const auto& configuration = _impl->topology.Effective();
@@ -1855,7 +1840,6 @@ namespace cs::render
 				configuration.frameGenerationEnabled &&
 				_impl->frameGenerationEnabled.load(std::memory_order_acquire);
 			ready = _impl->host.IsFrameGenerationReady();
-			retirementDiagnostics = _impl->host.GetInputRetirementDiagnostics();
 			const auto& frame = _impl->frames[_impl->currentFrameSlot];
 			active = temporal::IsFrameGenerationActive(
 				configured, effective, ready, _impl->latency.Frame(),
@@ -1894,9 +1878,14 @@ namespace cs::render
 			.cameraFovDegrees =
 				static_cast<double>(fov) * 180.0 /
 				std::numbers::pi,
-			.cpuTiming = cpuTimings,
-			.inputRetirement = retirementDiagnostics
+			.cpuTiming = cpuTimings
 		};
+	}
+
+	const temporal::PresentInputRetirementDiagnostics&
+	TemporalPipeline::GetInputRetirementDiagnostics() const noexcept
+	{
+		return _impl->host.GetInputRetirementDiagnostics();
 	}
 
 	temporal::FrameGenerationCapabilities

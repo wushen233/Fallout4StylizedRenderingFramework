@@ -54,6 +54,7 @@ namespace cs::features
 		constexpr std::uint32_t kTargetSlots = 8;
 		constexpr std::uint32_t kPaletteSize = 16;
 		constexpr std::uint32_t kModeLayers = 3;
+		constexpr std::uint32_t kOcclusionView = 1;
 		constexpr std::array<float, 3> kSkirtColor{ 0.9f, 0.9f, 0.9f };
 
 		// Adjacent slots land five hue steps apart, with alternating brightness.
@@ -117,11 +118,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool CloudShadows::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
-	}
-
 	void CloudShadows::Load()
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, [this](cs::engine::ShaderReplacementRegistration& registration) {
@@ -139,12 +135,6 @@ namespace cs::features
 		}
 		if (!cs::engine::RegisterPostImagespace(*this, [this] { RenderOverlay(); }))
 			L->warn("The fullscreen debug views need the post-imagespace hook.");
-		_registrationsReady.store(true, std::memory_order_release);
-	}
-
-	std::string_view CloudShadows::GetRegistrationFailureMessage() const
-	{
-		return "the shader contribution or sky reflection cube did not register";
 	}
 
 	bool CloudShadows::ValidateInjectionPrerequisites(std::string& a_error)
@@ -277,7 +267,7 @@ namespace cs::features
 		if (skirt)
 			_counters.horizonFillSkipped.fetch_add(1, std::memory_order_relaxed);
 		// The layers view shows the skirt; occlusion never takes it.
-		const bool showSkirt = skirt && _overlayMode.load(std::memory_order_acquire) == kModeLayers;
+		const bool showSkirt = skirt && OverlayMode() == kModeLayers;
 		if (!capturing || (skirt && !showSkirt) || !CaptureCloudDraw(a_context, skirt))
 			UnbindExtraTarget(a_context);
 		// The depth reject reads t17, so every cube cloud draw needs face depth.
@@ -329,7 +319,7 @@ namespace cs::features
 		}
 
 		// The layers view adds a fourth output; with it off nothing extra is bound.
-		const bool layers = _overlayMode.load(std::memory_order_acquire) == kModeLayers && EnsureLayerCube();
+		const bool layers = OverlayMode() == kModeLayers && EnsureLayerCube();
 		if (layers) {
 			if (std::exchange(_layerClearedSerial, capture->serial) != capture->serial) {
 				constexpr float kClear[4]{};
@@ -539,7 +529,7 @@ namespace cs::features
 
 	bool CloudShadows::HasDebugUI() const
 	{
-		return _overlayMode.load(std::memory_order_acquire) == kModeLayers;
+		return OverlayMode() == kModeLayers;
 	}
 
 	void CloudShadows::DrawDebug()
@@ -570,7 +560,7 @@ namespace cs::features
 
 	void CloudShadows::RenderOverlay()
 	{
-		const auto mode = _overlayMode.load(std::memory_order_acquire);
+		const auto mode = OverlayMode();
 		if (mode == 0 || !_overlayReady.load(std::memory_order_acquire) || !_injectionsOperational.load(std::memory_order_acquire))
 			return;
 		auto* context = cs::engine::GetImmediateContext();
@@ -622,7 +612,7 @@ namespace cs::features
 
 	void CloudShadows::RenderDebugPreview(ID3D11DeviceContext* a_context)
 	{
-		if (!_previewSelected.load(std::memory_order_acquire) || !_previewCS || !_cubeSRV)
+		if (GetDebugView() != kOcclusionView || !_previewCS || !_cubeSRV)
 			return;
 		cs::render::annotation::ScopedEvent timing("CloudShadows::Preview");
 		_preview.Convert(a_context, _previewCS.get(), _cubeSRV.get(), cs::render::GetLinearClampSampler());
@@ -648,21 +638,16 @@ namespace cs::features
 		return views;
 	}
 
-	void CloudShadows::SetDebugView(std::string_view a_view) noexcept
+	void CloudShadows::OnDebugViewSelected(std::uint32_t) noexcept
 	{
 		_preview.Invalidate();
-		_previewSelected.store(a_view == "cloud_occlusion", std::memory_order_release);
-		const std::uint32_t mode = a_view == "cloud_sky_overlay" ? 1u : a_view == "cloud_shadow_term" ? 2u :
-		                                                            a_view == "cloud_layers"          ? kModeLayers :
-		                                                                                                0u;
-		if (mode == kModeLayers)
+		if (OverlayMode() == kModeLayers)
 			_logLegend.store(true, std::memory_order_release);
-		_overlayMode.store(mode, std::memory_order_release);
 	}
 
 	FeatureDebugTexture CloudShadows::GetOcclusionDebugTexture() const
 	{
-		if (!_previewSelected.load(std::memory_order_acquire))
+		if (GetDebugView() != kOcclusionView)
 			return { .unavailableText = kPreviewUnavailable };
 		return _preview.GetDebugTexture(kPreviewUnavailable);
 	}
@@ -700,10 +685,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(CloudShadows::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<CloudShadows> _autoRegister;
 	}
 }
