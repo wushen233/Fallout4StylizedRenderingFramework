@@ -2,6 +2,7 @@
 
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Render/ExactDrawRuntimePreflight.h"
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/ShaderInjection.h"
@@ -61,6 +62,8 @@ namespace cs::features
 			}
 		}
 		_registrationSucceeded.store(true, std::memory_order_release);
+		if (_current.EnableExactDrawObservation && _current.EnableRGBA8Payload)
+			engine::face_transport::exact_draw::RequestCOMDrawObservation();
 	}
 
 	bool FaceTransportDiagnostic::ValidateInjectionPrerequisites(std::string& a_error)
@@ -127,6 +130,8 @@ namespace cs::features
 		};
 		a_sink
 			.Field("configured", configured)
+			.Field("exact_draw_requested", _current.EnableExactDrawObservation)
+			.Field("exact_draw_installed", engine::face_transport::exact_draw::IsCOMDrawObservationInstalled())
 			.Field("operational", operational)
 			.Field("registration_required", configured)
 			.Field("registration_succeeded", _registrationSucceeded.load(std::memory_order_acquire))
@@ -152,8 +157,10 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "face-transport-diagnostic", "Transport Diagnostic (restart required)" }; section)
+		if (const ui::Section section{ "face-transport-diagnostic", "Transport Diagnostic (restart required)" }; section) {
 			field(&Settings::EnableRGBA8Payload);
+			field(&Settings::EnableExactDrawObservation);
+		}
 	}
 
 	namespace

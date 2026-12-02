@@ -368,8 +368,8 @@ namespace cs::engine
 			~DrawRouteScope()
 			{
 				if (_writer.Attempted()) {
-					L->info("Face exact draw shadow: route={} state={} installed=false coverage_verified=false",
-						static_cast<unsigned>(ExactRoute(t_drawRoute)), static_cast<unsigned>(_writer.State()));
+					L->info("Face exact draw shadow: route={} state={} installed={} coverage_verified=false",
+						static_cast<unsigned>(ExactRoute(t_drawRoute)), static_cast<unsigned>(_writer.State()), face_transport::exact_draw::IsCOMDrawObservationInstalled());
 				}
 				t_drawRoute = _previous;
 			}

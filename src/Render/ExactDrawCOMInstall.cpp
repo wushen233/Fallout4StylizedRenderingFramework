@@ -1,0 +1,154 @@
+#include "PCH.h"
+#include "Log.h"
+#include "Render/ExactDrawCOMBoundary.h"
+#include "Render/ExactDrawRuntimePreflight.h"
+#include "Render/ExactDrawWriterRuntime.h"
+
+#include <atomic>
+#include <d3d11_4.h>
+#include <new>
+
+namespace cs::engine::face_transport::exact_draw
+{
+	namespace
+	{
+		auto* L = cs::log::Get("cs.hooks.exactdraw");
+		std::atomic_bool g_requested{ false };
+		std::atomic_bool g_installed{ false };
+
+		struct Binding
+		{
+			COMDrawTargets originals;
+			COMAnchorGroup anchors;
+			ID3D11DeviceContext* context;
+		};
+
+		// One installation per process. Intentionally retained even on rollback
+		// because callers may have fetched a thunk before the rollback CAS.
+		std::atomic<const Binding*> g_binding{ nullptr };
+
+		struct Policy
+		{
+			static const COMDrawTargets& Targets() noexcept
+			{
+				return g_binding.load(std::memory_order_acquire)->originals;
+			}
+
+			static void Observe(ID3D11DeviceContext* a_context, std::uintptr_t a_original,
+				std::uintptr_t a_caller, Method a_method) noexcept
+			{
+				if (!g_installed.load(std::memory_order_acquire))
+					return;
+				const auto* binding = g_binding.load(std::memory_order_acquire);
+				if (a_context != binding->context)
+					return;
+				thread_local bool observing = false;
+				if (observing) {
+					RuntimeWriterScope::InvalidateCaptured();
+					return;
+				}
+				observing = true;
+				const auto& anchors = binding->anchors;
+				ObserveCOMDraw(a_context, binding->context, a_original, anchors.runtime, anchors.imageBase, anchors.imageSize, a_caller, a_method);
+				observing = false;
+			}
+		};
+
+		bool QueryRange(std::uintptr_t a_address, std::size_t a_size, DWORD a_type, DWORD a_protection, MEMORY_BASIC_INFORMATION& a_info) noexcept
+		{
+			if (!a_address || VirtualQuery(reinterpret_cast<const void*>(a_address), &a_info, sizeof(a_info)) != sizeof(a_info))
+				return false;
+			const auto begin = reinterpret_cast<std::uintptr_t>(a_info.BaseAddress);
+			return a_info.State == MEM_COMMIT && a_info.Type == a_type && a_info.Protect == a_protection &&
+			       a_address >= begin && a_size <= a_info.RegionSize && a_address - begin <= a_info.RegionSize - a_size;
+		}
+
+		template <class T>
+		bool SameAlias(ID3D11DeviceContext* a_context) noexcept
+		{
+			winrt::com_ptr<T> alias;
+			return SUCCEEDED(a_context->QueryInterface(IID_PPV_ARGS(alias.put()))) &&
+			       static_cast<ID3D11DeviceContext*>(alias.get()) == a_context;
+		}
+
+		bool IsNativeInlineTable(ID3D11DeviceContext* a_context, const COMDrawTargets& a_targets, HMODULE a_d3d11) noexcept
+		{
+			const auto context = reinterpret_cast<std::uintptr_t>(a_context);
+			MEMORY_BASIC_INFORMATION object{}, table{};
+			if (!a_targets.Valid() || context > UINTPTR_MAX - sizeof(void*) ||
+				a_targets.table != context + sizeof(void*) || a_targets.table % alignof(void*) != 0 ||
+				!QueryRange(context, sizeof(void*), MEM_PRIVATE, PAGE_READWRITE, object) ||
+				!QueryRange(a_targets.table, 21 * sizeof(void*), MEM_PRIVATE, PAGE_READWRITE, table) ||
+				object.AllocationBase != table.AllocationBase)
+				return false;
+			for (const auto target : { reinterpret_cast<std::uintptr_t>(a_targets.indexed), reinterpret_cast<std::uintptr_t>(a_targets.draw),
+					 reinterpret_cast<std::uintptr_t>(a_targets.instanced) }) {
+				MEMORY_BASIC_INFORMATION image{};
+				if (!QueryRange(target, 1, MEM_IMAGE, PAGE_EXECUTE_READ, image) || image.AllocationBase != a_d3d11)
+					return false;
+			}
+			return true;
+		}
+	}
+
+	void RequestCOMDrawObservation() noexcept { g_requested.store(true, std::memory_order_release); }
+
+	bool IsCOMDrawObservationInstalled() noexcept { return g_installed.load(std::memory_order_acquire); }
+
+	void InstallRequestedCOMDrawObservation(ID3D11Device* a_device, ID3D11DeviceContext* a_context)
+	{
+		if (!g_requested.load(std::memory_order_acquire))
+			return;
+		const auto reject = [](std::string_view a_reason) {
+			L->warn("Exact draw COM install: installed=false reason={} coverage_verified=false", a_reason);
+		};
+		if (!a_device || !a_context || g_binding.load(std::memory_order_acquire))
+			return reject("context_or_previous_attempt");
+		const auto anchors = RevalidateCOMAnchorGroup();
+		if (!anchors)
+			return reject("anchor_group");
+		PROCESS_MITIGATION_CONTROL_FLOW_GUARD_POLICY cfg{};
+		if (!GetProcessMitigationPolicy(GetCurrentProcess(), ProcessControlFlowGuardPolicy, &cfg, sizeof(cfg)) || cfg.EnableControlFlowGuard)
+			return reject("cfg_unknown_or_enabled");
+		winrt::com_ptr<ID3D11DeviceContext> immediate;
+		a_device->GetImmediateContext(immediate.put());
+		winrt::com_ptr<ID3D11Device> contextDevice;
+		a_context->GetDevice(contextDevice.put());
+		if (immediate.get() != a_context || contextDevice.get() != a_device || a_context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE ||
+			!SameAlias<ID3D11DeviceContext1>(a_context) || !SameAlias<ID3D11DeviceContext2>(a_context) ||
+			!SameAlias<ID3D11DeviceContext3>(a_context) || !SameAlias<ID3D11DeviceContext4>(a_context))
+			return reject("context_alias_or_device");
+		const auto originals = ReadCOMDrawTargets(a_context);
+		const auto d3d11 = GetModuleHandleW(L"d3d11.dll");
+		if (!d3d11 || !IsNativeInlineTable(a_context, originals, d3d11))
+			return reject("non_native_inline_table");
+		// Pin both executable modules and retain this exact context for the
+		// process lifetime. No executable-page writes or shadow-vtable sizing.
+		HMODULE pinnedOriginal{}, pinnedSelf{};
+		if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+				reinterpret_cast<LPCWSTR>(originals.indexed), &pinnedOriginal) || pinnedOriginal != d3d11 ||
+			!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+				reinterpret_cast<LPCWSTR>(&InstallRequestedCOMDrawObservation), &pinnedSelf))
+			return reject("module_pin");
+		const auto current = ReadCOMDrawTargets(a_context);
+		if (current.table != originals.table || current.indexed != originals.indexed || current.draw != originals.draw ||
+			current.instanced != originals.instanced || !IsNativeInlineTable(a_context, current, d3d11))
+			return reject("table_changed");
+		const auto* binding = new (std::nothrow) Binding{ originals, *anchors, a_context };
+		if (!binding)
+			return reject("binding_allocation");
+		a_context->AddRef();
+		g_binding.store(binding, std::memory_order_release);
+		using Entry = COMDrawEntry<Policy>;
+		const std::array patches{
+			COMSlotPatch{ reinterpret_cast<void* volatile*>(originals.table + 12 * sizeof(void*)), reinterpret_cast<void*>(originals.indexed), reinterpret_cast<void*>(&Entry::Indexed) },
+			COMSlotPatch{ reinterpret_cast<void* volatile*>(originals.table + 13 * sizeof(void*)), reinterpret_cast<void*>(originals.draw), reinterpret_cast<void*>(&Entry::Draw) },
+			COMSlotPatch{ reinterpret_cast<void* volatile*>(originals.table + 20 * sizeof(void*)), reinterpret_cast<void*>(originals.instanced), reinterpret_cast<void*>(&Entry::Instanced) }
+		};
+		const auto result = InstallCOMSlots(patches);
+		const bool installed = result == COMSlotInstallResult::kInstalled;
+		g_installed.store(installed, std::memory_order_release);
+		L->info("Exact draw COM install: installed={} result={} table={:#x} process_lifetime=true coverage_verified=false",
+			installed, static_cast<unsigned>(result), originals.table);
+	}
+}

@@ -4,11 +4,14 @@
 #include "PCH.h"
 #include "Render/ExactDrawAnchorContract.h"
 
+#include <atomic>
+
 namespace cs::engine::face_transport::exact_draw
 {
 	namespace
 	{
 		auto* L = cs::log::Get("cs.hooks.exactdraw");
+		std::atomic_bool g_anchorsVerified{ false };
 
 		bool Contains(std::uintptr_t a_begin, std::size_t a_size, std::uintptr_t a_address, std::size_t a_length) noexcept
 		{
@@ -75,6 +78,7 @@ namespace cs::engine::face_transport::exact_draw
 
 	void LogRuntimePreflight()
 	{
+		g_anchorsVerified.store(false, std::memory_order_release);
 		const auto module = REX::FModule::GetExecutingModule();
 		const auto version = module.GetFileVersion();
 		const RuntimeVersion runtime{ version[0], version[1], version[2], version[3] };
@@ -117,6 +121,8 @@ namespace cs::engine::face_transport::exact_draw
 				anchor.windowOffset, anchor.windowSize, rvaMatches, textMatches, boundsMatch, protectionMatches, bytesMatch, matches);
 		}
 
+		g_anchorsVerified.store(passed == anchors.size(), std::memory_order_release);
+
 		PROCESS_MITIGATION_DYNAMIC_CODE_POLICY dynamicCode{};
 		PROCESS_MITIGATION_CONTROL_FLOW_GUARD_POLICY cfg{};
 		PROCESS_MITIGATION_USER_SHADOW_STACK_POLICY shadowStack{};
@@ -126,5 +132,25 @@ namespace cs::engine::face_transport::exact_draw
 		const bool shadowKnown = GetProcessMitigationPolicy(process, ProcessUserShadowStackPolicy, &shadowStack, sizeof(shadowStack)) != 0;
 		L->info("Exact draw preflight: runtime={} matched={}/{} dynamic_known={} dynamic_flags={:#x} cfg_known={} cfg_flags={:#x} shadow_stack_known={} shadow_stack_flags={:#x} quiescence_verified=false install_permitted=false",
 			version.string(), passed, anchors.size(), dynamicKnown, dynamicCode.Flags, cfgKnown, cfg.Flags, shadowKnown, shadowStack.Flags);
+	}
+
+	std::optional<COMAnchorGroup> RevalidateCOMAnchorGroup()
+	{
+		if (!g_anchorsVerified.load(std::memory_order_acquire))
+			return std::nullopt;
+		LogRuntimePreflight();
+		if (!g_anchorsVerified.load(std::memory_order_acquire))
+			return std::nullopt;
+		const auto module = REX::FModule::GetExecutingModule();
+		const auto version = module.GetFileVersion();
+		const auto base = module.GetBaseAddress();
+		IMAGE_DOS_HEADER dos{};
+		IMAGE_NT_HEADERS64 nt{};
+		if (!Read(base, dos) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew <= 0 ||
+			base > UINTPTR_MAX - static_cast<std::uintptr_t>(dos.e_lfanew) ||
+			!Read(base + static_cast<std::uintptr_t>(dos.e_lfanew), nt) || nt.Signature != IMAGE_NT_SIGNATURE ||
+			nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || !nt.OptionalHeader.SizeOfImage)
+			return std::nullopt;
+		return COMAnchorGroup{ { version[0], version[1], version[2], version[3] }, base, nt.OptionalHeader.SizeOfImage };
 	}
 }

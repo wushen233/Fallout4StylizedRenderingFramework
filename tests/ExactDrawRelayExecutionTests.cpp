@@ -447,6 +447,20 @@ namespace
 
 int main()
 {
+	// Private data-only transaction: successful group and a foreign second
+	// slot must restore the first without clobbering the foreign value.
+	std::array<void*, 3> slots{ reinterpret_cast<void*>(1), reinterpret_cast<void*>(2), reinterpret_cast<void*>(3) };
+	const std::array patches{
+		COMSlotPatch{ &slots[0], reinterpret_cast<void*>(1), reinterpret_cast<void*>(4) },
+		COMSlotPatch{ &slots[1], reinterpret_cast<void*>(2), reinterpret_cast<void*>(5) },
+		COMSlotPatch{ &slots[2], reinterpret_cast<void*>(3), reinterpret_cast<void*>(6) }
+	};
+	slots[1] = reinterpret_cast<void*>(7);
+	assert(InstallCOMSlots(patches) == COMSlotInstallResult::kRolledBack);
+	assert(slots[0] == reinterpret_cast<void*>(1) && slots[1] == reinterpret_cast<void*>(7) && slots[2] == reinterpret_cast<void*>(3));
+	slots[1] = reinterpret_cast<void*>(2);
+	assert(InstallCOMSlots(patches) == COMSlotInstallResult::kInstalled);
+	assert(slots[0] == reinterpret_cast<void*>(4) && slots[1] == reinterpret_cast<void*>(5) && slots[2] == reinterpret_cast<void*>(6));
 	// Values exercise normal arithmetic and 32-bit wraparound/overflow.
 	for (const auto version : { kOG, kAE }) {
 		for (const auto& anchor : SelectAnchors(version)) {

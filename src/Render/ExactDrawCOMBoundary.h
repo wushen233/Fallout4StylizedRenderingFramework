@@ -44,6 +44,45 @@ namespace cs::engine::face_transport::exact_draw
 		return targets.Valid() ? targets : COMDrawTargets{};
 	}
 
+	// The installer checks storage/lifetime before calling this data-only transaction.
+	struct COMSlotPatch
+	{
+		void* volatile* slot{};
+		void* original{};
+		void* replacement{};
+	};
+
+	enum class COMSlotInstallResult { kInstalled, kRejected, kRolledBack, kRollbackConflict };
+
+	inline COMSlotInstallResult InstallCOMSlots(const std::array<COMSlotPatch, 3>& a_slots) noexcept
+	{
+		for (std::size_t i = 0; i < a_slots.size(); ++i) {
+			const auto& patch = a_slots[i];
+			if (!patch.slot || !patch.original || !patch.replacement || patch.original == patch.replacement)
+				return COMSlotInstallResult::kRejected;
+			for (std::size_t j = 0; j < i; ++j)
+				if (a_slots[j].slot == patch.slot)
+					return COMSlotInstallResult::kRejected;
+		}
+		std::size_t installed = 0;
+		for (const auto& patch : a_slots) {
+			if (InterlockedCompareExchangePointer(patch.slot, patch.replacement, patch.original) != patch.original)
+				break;
+			++installed;
+		}
+		if (installed == a_slots.size())
+			return COMSlotInstallResult::kInstalled;
+		bool restored = true;
+		while (installed != 0) {
+			const auto& patch = a_slots[--installed];
+			// Do not overwrite a third-party successor. The published originals
+			// must remain alive even after rollback (a caller can cache a thunk).
+			if (InterlockedCompareExchangePointer(patch.slot, patch.original, patch.replacement) != patch.replacement)
+				restored = false;
+		}
+		return restored ? COMSlotInstallResult::kRolledBack : COMSlotInstallResult::kRollbackConflict;
+	}
+
 	// Direct entry thunk must capture the caller before invoking these helpers.
 	// The original target is a typed, already captured predecessor, never a
 	// fresh virtual dispatch after observation. The caller must guarantee it

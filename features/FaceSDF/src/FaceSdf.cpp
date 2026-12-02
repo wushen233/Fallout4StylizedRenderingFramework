@@ -1,6 +1,7 @@
 #include "FaceSdf.h"
 
 #include "FaceSdfContract.h"
+#include "FaceSdfPayloadReadback.h"
 #include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
@@ -81,6 +82,89 @@ namespace cs::features
 	{
 		auto* L = cs::log::Get("cs.feature.facesdf");
 		constexpr std::size_t kSelectionStackCapacity = 16;
+
+		// Render-thread only. Three attempts per process, no blocking Map/Flush.
+		// The copy is taken after successful RT6 publication, not at UI display time.
+		struct DebugPayloadProbe
+		{
+			winrt::com_ptr<ID3D11Texture2D> staging;
+			ID3D11DeviceContext* context = nullptr;
+			std::uint64_t publication = 0;
+			std::uint64_t generation = 0;
+			std::uint32_t frame = 0;
+			unsigned attempts = 0;
+			unsigned polls = 0;
+
+			void Poll(bool a_selected) noexcept
+			{
+				if (!staging)
+					return;
+				if (!a_selected || context != engine::GetImmediateContext() || ++polls > 120) {
+					staging = nullptr;
+					return;
+				}
+				D3D11_MAPPED_SUBRESOURCE mapped{};
+				const auto hr = context->Map(staging.get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+				if (hr == DXGI_ERROR_WAS_STILL_DRAWING)
+					return;
+				if (FAILED(hr)) {
+					L->warn("Face SDF RT6 readback map failed: frame={} publication={} hr={:#x}", frame, publication, static_cast<unsigned>(hr));
+					staging = nullptr;
+					return;
+				}
+				D3D11_TEXTURE2D_DESC desc{};
+				staging->GetDesc(&desc);
+				const auto stats = face_sdf::ReadPayloadPixels(mapped.pData, desc.Width, desc.Height, mapped.RowPitch);
+				context->Unmap(staging.get(), 0);
+				staging = nullptr;
+				if (stats) {
+					L->info("Face SDF RT6 readback: frame={} publication={} generation={} size={}x{} pixels={} clear_red={} green_nonzero={} blue_nonzero={} valid_marker={} valid_green_min={} valid_green_max={} coverage_verified=false",
+						frame, publication, generation, desc.Width, desc.Height, stats->pixels, stats->clearRed, stats->greenNonzero, stats->blueNonzero, stats->validMarker,
+						stats->validMarker ? stats->minValidGreen : 0u, stats->maxValidGreen);
+				}
+			}
+
+			void Queue(ID3D11ShaderResourceView* a_srv, const engine::PrepassExtraTargetPublication& a_publication) noexcept
+			{
+				if (staging || attempts >= 3 || !a_srv)
+					return;
+				auto* current = engine::GetImmediateContext();
+				auto* device = engine::GetDevice();
+				if (!current || !device)
+					return;
+				winrt::com_ptr<ID3D11Resource> resource;
+				a_srv->GetResource(resource.put());
+				if (!resource)
+					return;
+				auto source = resource.try_as<ID3D11Texture2D>();
+				if (!source)
+					return;
+				winrt::com_ptr<ID3D11Device> sourceDevice;
+				source->GetDevice(sourceDevice.put());
+				D3D11_TEXTURE2D_DESC desc{};
+				source->GetDesc(&desc);
+				if (sourceDevice.get() != device || desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM || desc.SampleDesc.Count != 1 ||
+					desc.MipLevels != 1 || desc.ArraySize != 1 || !desc.Width || !desc.Height || desc.Width > 4096 || desc.Height > 4096)
+					return;
+				++attempts;
+				desc.Usage = D3D11_USAGE_STAGING;
+				desc.BindFlags = 0;
+				desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+				desc.MiscFlags = 0;
+				const auto hr = device->CreateTexture2D(&desc, nullptr, staging.put());
+				if (FAILED(hr)) {
+					L->warn("Face SDF RT6 staging allocation failed: hr={:#x}", static_cast<unsigned>(hr));
+					return;
+				}
+				context = current;
+				publication = a_publication.publicationId;
+				generation = a_publication.resourceGeneration;
+				frame = a_publication.frameSerial;
+				polls = 0;
+				context->CopyResource(staging.get(), source.get());
+			}
+		};
+		DebugPayloadProbe g_debugPayloadProbe;
 
 		struct ImmediateSelection
 		{
@@ -925,6 +1009,7 @@ namespace cs::features
 	void FaceSDF::OnTransportPublication(const engine::PrepassExtraTargetPublication& a_publication) noexcept
 	{
 		_publicationCallbacks.fetch_add(1, std::memory_order_relaxed);
+		g_debugPayloadProbe.Poll(_producerDebugSelected.load(std::memory_order_acquire));
 		if (IsEnabled() && _transportContributorActive.load(std::memory_order_relaxed)) {
 			const auto sample = _runtimeSummarySamples.fetch_add(1, std::memory_order_relaxed) + 1;
 			if (sample == 120 || sample == 600 || sample == 1800) {
@@ -971,6 +1056,7 @@ namespace cs::features
 		snapshot->frameSerial = a_publication.frameSerial;
 		_publishedDebugPayload.store(std::move(snapshot), std::memory_order_release);
 		_debugPublicationAccepted.fetch_add(1, std::memory_order_relaxed);
+		g_debugPayloadProbe.Queue(srv, a_publication);
 	}
 
 	bool FaceSDF::HasActiveProfile() const noexcept

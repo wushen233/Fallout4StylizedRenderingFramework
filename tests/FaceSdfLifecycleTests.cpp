@@ -1,6 +1,8 @@
 #include "Check.h"
 #include "FaceSdfLifecycle.h"
+#include "FaceSdfPayloadReadback.h"
 
+#include <array>
 #include <atomic>
 #include <iostream>
 #include <ranges>
@@ -177,6 +179,19 @@ namespace
 
 int main()
 {
+	// Two rows, each with padding. A nonzero B byte is not necessarily valid.
+	const std::array<std::uint8_t, 24> rgba{
+		255, 0, 0, 255, 255, 0, 255, 255, 99, 99, 99, 99,
+		255, 200, 255, 255, 255, 9, 1, 255, 99, 99, 99, 99
+	};
+	const auto stats = cs::features::face_sdf::ReadPayloadPixels(rgba.data(), 2, 2, 12);
+	CHECK(stats.has_value());
+	if (stats) {
+		CHECK(stats->pixels == 4 && stats->clearRed == 1);
+		CHECK(stats->greenNonzero == 2 && stats->blueNonzero == 3 && stats->validMarker == 2);
+		CHECK(stats->minValidGreen == 0 && stats->maxValidGreen == 200);
+	}
+	CHECK(!cs::features::face_sdf::ReadPayloadPixels(rgba.data(), 2, 2, 7));
 	TestBothCallbackOrders();
 	TestIndependentFailuresAndPartialSuccess();
 	TestRepeatAndConcurrentPublication();
