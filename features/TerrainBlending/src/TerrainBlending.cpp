@@ -5,9 +5,12 @@
 #include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
+#include "Render/FaceTransportColorInvalidation.h"
+#include "Render/FaceTransportPublicationContract.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameBuffer.h"
 #include "Render/FrameProfiler.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/PrepassTechnique.h"
 #include "Render/RenderHooks.h"
 #include "Render/RendererContext.h"
@@ -54,6 +57,9 @@ namespace cs::features
 			std::array<winrt::com_ptr<ID3D11BlendState>, 4> blend;
 			std::array<winrt::com_ptr<ID3D11Buffer>, 4> passBuffer;
 			winrt::com_ptr<ID3D11VertexShader> offsetDepthVS;
+			winrt::com_ptr<ID3D11PixelShader> invalidateColorPS;
+			winrt::com_ptr<ID3D11BlendState> invalidateColorBlend;
+			winrt::com_ptr<ID3D11DepthStencilState> invalidateColorDepth;
 			ReplayPass replaying = kStock;
 		};
 
@@ -96,7 +102,10 @@ namespace cs::features
 		{
 			D3D11_BLEND_DESC desc{};
 			desc.IndependentBlendEnable = TRUE;
-			constexpr std::array<UINT8, 8> masks{ 0x8, 0x0, 0xF, 0x8, 0x8, 0x0, 0x0, 0x0 };
+			// The non-blended data pass writes zero G/B from DFPrepass on
+			// landscape. R and A remain untouched. Opaque inherits this mask.
+			// Color-only ramp pixels still require separate invalidation.
+			constexpr std::array<UINT8, 8> masks{ 0x8, 0x0, 0xF, 0x8, 0x8, 0x0, 0x6, 0x0 };
 			for (std::size_t slot = 0; slot < masks.size(); ++slot)
 				SetBlendTarget(desc.RenderTarget[slot], false, masks[slot]);
 			return desc;
@@ -176,6 +185,12 @@ namespace cs::features
 		CreateReplayState(a_device, kColor, ColorBlendDesc());
 		CreateReplayState(a_device, kData, DataBlendDesc());
 		CreateReplayState(a_device, kOpaque, OpaqueBlendDesc());
+		// Optional Face SDF interoperability. Failure must not disable Terrain.
+		const auto invalidationBlend = engine::face_transport::ColorInvalidationBlendDesc();
+		const auto invalidationDepth = engine::face_transport::ColorInvalidationDepthDesc();
+		if (SUCCEEDED(a_device->CreateBlendState(&invalidationBlend, g_replay.invalidateColorBlend.put())) && SUCCEEDED(a_device->CreateDepthStencilState(&invalidationDepth, g_replay.invalidateColorDepth.put()))) {
+			g_replay.invalidateColorPS = cs::util::CompilePixelShader("TerrainBlending/FaceMarkerInvalidation.PS", L"Data\\Shaders\\FO4\\FaceSDF\\TerrainColorInvalidation.hlsl", { { "FO4CS_SUBSTRATE", "" } });
+		}
 		g_replay.offsetDepthVS = cs::util::CompileVertexShader("TerrainBlending/OffsetDepth.VS", L"Data\\Shaders\\ZPrePass.hlsl", { { "OFFSET_DEPTH", "" } });
 		if (!g_replay.offsetDepthVS) {
 			FailLoad("Terrain Blending could not compile the offset Z-prepass vertex shader.");
@@ -203,8 +218,13 @@ namespace cs::features
 
 	bool TerrainBlending::HoldsTechnique(std::uint32_t a_technique) const noexcept
 	{
-		return (a_technique & kLandscape) != 0 && (a_technique & kLodLandscape) == 0 &&
-		       IsOperational();
+		using engine::face_transport::TerrainEvent;
+		engine::ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kHoldChecked);
+		if ((a_technique & kLandscape) == 0 || (a_technique & kLodLandscape) != 0)
+			return false;
+		const bool operational = IsOperational();
+		engine::ObserveParallaxFaceTransportTerrainEvent(operational ? TerrainEvent::kLandscapeEligible : TerrainEvent::kLandscapeNotOperational);
+		return operational;
 	}
 
 	ID3D11VertexShader* TerrainBlending::SelectZPrepassShader(const RE::BSGeometry& a_geometry) noexcept
@@ -285,13 +305,24 @@ namespace cs::features
 		_passesHeld.fetch_add(passes, std::memory_order_relaxed);
 		_replays.fetch_add(1, std::memory_order_relaxed);
 
+		// The current Color/Data/Opaque masks do not invalidate all stale SDF
+		// markers. Veto this pass, including the stock replay fallback, until
+		// complete per-pixel invalidation has been implemented and verified.
+		using engine::face_transport::TerrainEvent;
+		if (passes != 0) {
+			engine::ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kReplay);
+			cs::engine::NotifyParallaxFaceTransportUnsupportedWriter(cs::engine::face_transport::WriterVetoReason::kTerrainReplay);
+		}
+
 		auto* context = cs::engine::GetImmediateContext();
 		if (!context || !CopyObjectDepth(context)) {
+			engine::ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kDepthCopyFallback);
 			// Falls back to the stock opaque landscape draw.
 			_unblendedReplays.fetch_add(1, std::memory_order_relaxed);
 			DrawHeld(a_buckets, kStock);
 			return;
 		}
+		engine::ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kDepthCopyReady);
 		const REX::TScopeExit clear{ [context]() noexcept {
 			ID3D11ShaderResourceView* noView = nullptr;
 			ID3D11Buffer* noBuffer = nullptr;
@@ -315,6 +346,13 @@ namespace cs::features
 		const auto pass = g_replay.replaying;
 		if (pass == kStock)
 			return;
+		using engine::face_transport::TerrainEvent;
+		auto event = TerrainEvent::kDataCallback;
+		if (pass == kOpaque)
+			event = TerrainEvent::kOpaqueCallback;
+		else if (pass == kColor)
+			event = TerrainEvent::kColorCallback;
+		engine::ObserveParallaxFaceTransportTerrainEvent(event);
 		auto* depth = g_replay.depthSRV.get();
 		auto* constants = g_replay.passBuffer[pass].get();
 		cs::engine::BindInjectionShaderResources(a_context, cs::render::kTerrainBlendingObjectDepthSlot, 1, &depth);
@@ -323,6 +361,23 @@ namespace cs::features
 		cs::engine::CaptureShaderInjectionBlendState(a_context);
 		constexpr float blendFactor[4]{};
 		a_context->OMSetBlendState(g_replay.blend[pass].get(), blendFactor, 0xFFFFFFFFu);
+		if (pass == kColor) {
+			auto* target = engine::GetParallaxFaceTransportWritingRTV(a_context);
+			if (target) {
+				const engine::face_transport::ColorInvalidationRequest request{
+					.context = a_context,
+					.target = target,
+					.shader = g_replay.invalidateColorPS.get(),
+					.blend = g_replay.invalidateColorBlend.get(),
+					.depth = g_replay.invalidateColorDepth.get(),
+					.objectDepth = depth,
+					.colorConstants = constants
+				};
+				if (!engine::QueueTerrainColorInvalidation(request))
+					engine::NotifyParallaxFaceTransportUnsupportedWriter(engine::face_transport::WriterVetoReason::kTerrainQueueRejected);
+			} else
+				engine::ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kNoTarget);
+		}
 		(pass == kOpaque ? _opaqueDraws : pass == kColor ? _colorDraws :
 														   _dataDraws)
 			.fetch_add(1, std::memory_order_relaxed);

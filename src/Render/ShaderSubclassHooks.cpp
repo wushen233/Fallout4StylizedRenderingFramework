@@ -197,6 +197,22 @@ namespace cs::engine
 
 		// Written only during Load, before rendering, so reads need no lock.
 		std::array<RegisteredClassifier, kPrepassLaneComponents> g_prepassClassifiers{};
+		struct ImmediateDrawObserver
+		{
+			PrepassImmediateDrawCallback callback = nullptr;
+			void* context = nullptr;
+			Feature* owner = nullptr;
+		};
+		std::array<ImmediateDrawObserver, 4> g_immediateDrawObservers{};
+		std::size_t g_immediateDrawObserverCount = 0;
+		struct CommandBufferObserver
+		{
+			PrepassCommandBufferCallback callback = nullptr;
+			void* context = nullptr;
+			Feature* owner = nullptr;
+		};
+		std::array<CommandBufferObserver, 4> g_commandBufferObservers{};
+		std::size_t g_commandBufferObserverCount = 0;
 		bool g_prepassLaneActive = false;
 		std::array<std::array<ClassifierCounts, kPrepassBakePaths>, kPrepassLaneComponents> g_classifierCounts;
 		std::atomic<std::uint64_t> g_laneBaked{ 0 };
@@ -213,12 +229,19 @@ namespace cs::engine
 		struct PrepassLaneRequest
 		{
 			PrepassBakePath path;
+			RE::BSRenderPass* pass;
 			std::uint32_t descriptor;
 			std::array<float, kPrepassLaneComponents> lane;
 			std::int32_t offset;  // dword offset in the pixel cb2 constants; -1 when unresolved
+			bool writeLane;
 		};
 
 		thread_local PrepassLaneRequest* t_prepassLane = nullptr;
+		thread_local RE::BSRenderPass* t_immediatePrepassPass = nullptr;
+		std::once_flag g_prepassSetupHookOnce;
+		bool g_prepassSetupHookInstalled = false;
+		std::once_flag g_prepassCommandBufferHooksOnce;
+		bool g_prepassCommandBufferHooksInstalled = false;
 
 		[[nodiscard]] std::int32_t PrepassLaneOffset(const RE::BSGraphics::PixelShader* a_pixel) noexcept
 		{
@@ -259,9 +282,11 @@ namespace cs::engine
 		{
 			PrepassLaneRequest request{
 				.path = a_path,
+				.pass = a_pass,
 				.descriptor = a_pass->passEnum,
 				.lane = {},
-				.offset = PrepassLaneOffset(FindPrepassPixelShader(a_shader, a_pass->passEnum))
+				.offset = PrepassLaneOffset(FindPrepassPixelShader(a_shader, a_pass->passEnum)),
+				.writeLane = true
 			};
 			PrepassDrawContext draw(a_pass, a_path);
 			for (std::size_t component = 0; component < kPrepassLaneComponents; ++component) {
@@ -308,12 +333,32 @@ namespace cs::engine
 				RE::BSShader* a_self,
 				RE::BSRenderPass* a_pass)
 			{
+				const util::ScopedValue passScope{ t_immediatePrepassPass, a_pass };
+				const auto observe = [&](bool a_begin) {
+					for (std::size_t i = 0; i < g_immediateDrawObserverCount; ++i) {
+						const auto& observer = g_immediateDrawObservers[i];
+						if (observer.callback && observer.owner)
+							observer.callback(a_pass, observer.context, a_begin);
+					}
+				};
 				if (!g_prepassLaneActive || !a_pass || (a_pass->passEnum & kPrepassLandscapeBit) != 0) {
+					observe(true);
+					struct EndObservers
+					{
+						decltype(observe)& callback;
+						~EndObservers() { callback(false); }
+					} end{ observe };
 					func(a_self, a_pass);
 					return;
 				}
 				auto request = MakePrepassLaneRequest(a_self, a_pass, PrepassBakePath::kImmediate);
-				const util::ScopedValue scope{ t_prepassLane, &request };
+				const util::ScopedValue laneScope{ t_prepassLane, &request };
+				observe(true);
+				struct EndObservers
+				{
+					decltype(observe)& callback;
+					~EndObservers() { callback(false); }
+				} end{ observe };
 				func(a_self, a_pass);
 			}
 
@@ -369,9 +414,11 @@ namespace cs::engine
 				RE::BSShader* a_self,
 				RE::BSRenderPass* a_pass)
 			{
-				if (!g_prepassLaneActive || !a_pass || (a_pass->passEnum & kPrepassLandscapeBit) != 0)
+				if (!a_pass || ((!g_prepassLaneActive || (a_pass->passEnum & kPrepassLandscapeBit) != 0) && g_commandBufferObserverCount == 0))
 					return func(a_self, a_pass);
-				auto request = MakePrepassLaneRequest(a_self, a_pass, PrepassBakePath::kCommandBuffer);
+				auto request = (g_prepassLaneActive && (a_pass->passEnum & kPrepassLandscapeBit) == 0) ?
+				                   MakePrepassLaneRequest(a_self, a_pass, PrepassBakePath::kCommandBuffer) :
+				                   PrepassLaneRequest{ .path = PrepassBakePath::kCommandBuffer, .pass = a_pass, .descriptor = a_pass->passEnum, .lane = {}, .offset = -1, .writeLane = false };
 				const util::ScopedValue scope{ t_prepassLane, &request };
 				return func(a_self, a_pass);
 			}
@@ -385,14 +432,27 @@ namespace cs::engine
 				RE::BSShader* a_self,
 				RE::BSShader::BuildCommandBufferParam& a_param)
 			{
-				if (const auto* request = t_prepassLane; request && request->path == PrepassBakePath::kCommandBuffer) {
+				const auto* request = t_prepassLane;
+				const auto* pass = request && request->path == PrepassBakePath::kCommandBuffer ? request->pass : nullptr;
+				for (std::size_t i = 0; i < g_commandBufferObserverCount; ++i) {
+					const auto& observer = g_commandBufferObservers[i];
+					if (observer.callback && observer.owner)
+						observer.callback(const_cast<RE::BSRenderPass*>(pass), nullptr, observer.context, true);
+				}
+				if (request && request->path == PrepassBakePath::kCommandBuffer && request->writeLane) {
 					const bool fits = request->offset >= 0 && a_param.pixelConstants &&
 					                  static_cast<std::uint32_t>(request->offset) + kPrepassLaneComponents <= a_param.pixelRegisters * 4;
 					if (fits)
 						std::ranges::copy(request->lane, a_param.pixelConstants + request->offset);
 					CountLane(fits, request->descriptor, request->offset);
 				}
-				return func(a_self, a_param);
+				auto* record = func(a_self, a_param);
+				for (std::size_t i = 0; i < g_commandBufferObserverCount; ++i) {
+					const auto& observer = g_commandBufferObservers[i];
+					if (observer.callback && observer.owner)
+						observer.callback(const_cast<RE::BSRenderPass*>(pass), record, observer.context, false);
+				}
+				return record;
 			}
 
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -413,6 +473,30 @@ namespace cs::engine
 			return false;
 		}
 
+		bool InstallPrepassCommandBufferHooks()
+		{
+			std::call_once(g_prepassCommandBufferHooksOnce, [] {
+				g_prepassCommandBufferHooksInstalled =
+					TryPatch("BSDFPrePassShader command-buffer creator lane", [] {
+						stl::detour_thunk<PrepassCreateCommandBufferHook>(RE::ID::BSDFPrePassShader::CreateCommandBuffer);
+					}) &&
+					TryPatch("command-buffer builder lane and observer", [] {
+						stl::detour_thunk<BuildCommandBufferHook>(RE::ID::BSShader::BuildCommandBuffer);
+					});
+			});
+			return g_prepassCommandBufferHooksInstalled;
+		}
+
+		bool InstallPrepassSetupGeometryHook()
+		{
+			std::call_once(g_prepassSetupHookOnce, [] {
+				g_prepassSetupHookInstalled = TryPatch(
+					"BSDFPrePassShader SetupGeometry",
+					[] { stl::write_vfunc<RE::BSDFPrePassShader, PrepassSetupGeometryHook>(); });
+			});
+			return g_prepassSetupHookInstalled;
+		}
+
 	}
 
 	const RE::BSRenderPass* GetCurrentSkyPass() noexcept
@@ -423,9 +507,7 @@ namespace cs::engine
 	bool RegisterPrepassDrawClassifier(Feature& a_owner, PrepassLaneComponent a_component, PrepassDrawClassifier a_classifier)
 	{
 		static const bool installed =
-			TryPatch(
-				"BSDFPrePassShader SetupGeometry lane",
-				[] { stl::write_vfunc<RE::BSDFPrePassShader, PrepassSetupGeometryHook>(); }) &&
+			InstallPrepassSetupGeometryHook() &&
 			TryPatch(
 				"immediate pixel constants lane",
 				[] {
@@ -434,12 +516,7 @@ namespace cs::engine
 					else
 						stl::detour_thunk<PixelConstantMapHook>(RE::ID::BSGraphics::Renderer::GetShaderConstantGroupPS);
 				}) &&
-			TryPatch(
-				"BSDFPrePassShader command-buffer creator lane",
-				[] { stl::detour_thunk<PrepassCreateCommandBufferHook>(RE::ID::BSDFPrePassShader::CreateCommandBuffer); }) &&
-			TryPatch(
-				"command-buffer builder lane",
-				[] { stl::detour_thunk<BuildCommandBufferHook>(RE::ID::BSShader::BuildCommandBuffer); });
+			InstallPrepassCommandBufferHooks();
 		auto& slot = g_prepassClassifiers[static_cast<std::size_t>(a_component)];
 		if (!installed || !a_classifier || slot.classify)
 			return false;
@@ -471,6 +548,40 @@ namespace cs::engine
 			.Field(std::format("{}_immediate_draws", a_flagged), immediate.flagged)
 			.Field("lanes_baked", lanes.baked)
 			.Field("lanes_unavailable", lanes.unavailable);
+	}
+
+	RE::BSRenderPass* GetCurrentImmediatePrepassPass() noexcept
+	{
+		return t_immediatePrepassPass;
+	}
+
+	bool RegisterPrepassImmediateDrawCallback(Feature& a_owner, PrepassImmediateDrawCallback a_callback, void* a_context) noexcept
+	{
+		if (!a_callback || g_immediateDrawObserverCount == g_immediateDrawObservers.size())
+			return false;
+		if (std::ranges::any_of(std::span(g_immediateDrawObservers).first(g_immediateDrawObserverCount), [&](const auto& observer) {
+				return observer.owner == &a_owner || observer.context == a_context;
+			}))
+			return false;
+		// The observer and lane classifier share one once-only SetupGeometry patch.
+		if (!InstallPrepassSetupGeometryHook())
+			return false;
+		g_immediateDrawObservers[g_immediateDrawObserverCount++] = { a_callback, a_context, &a_owner };
+		return true;
+	}
+
+	bool RegisterPrepassCommandBufferCallback(Feature& a_owner, PrepassCommandBufferCallback a_callback, void* a_context) noexcept
+	{
+		if (!a_callback || g_commandBufferObserverCount == g_commandBufferObservers.size())
+			return false;
+		if (std::ranges::any_of(std::span(g_commandBufferObservers).first(g_commandBufferObserverCount), [&](const auto& observer) {
+				return observer.owner == &a_owner || observer.context == a_context;
+			}))
+			return false;
+		if (!InstallPrepassSetupGeometryHook() || !InstallPrepassCommandBufferHooks())
+			return false;
+		g_commandBufferObservers[g_commandBufferObserverCount++] = { a_callback, a_context, &a_owner };
+		return true;
 	}
 
 	void InstallShaderSubclassHooks()

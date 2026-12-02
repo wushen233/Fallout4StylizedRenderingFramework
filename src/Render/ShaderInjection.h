@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Render/DrawBindingStage.h"
 #include "Render/FrameBindings.h"
 #include "Render/GameRuntime.h"
 #include "Render/ShaderDefineProvider.h"
@@ -119,6 +120,7 @@ namespace cs::engine
 		ScopedShaderInjectionBindings(const ScopedShaderInjectionBindings&) = delete;
 		ScopedShaderInjectionBindings& operator=(const ScopedShaderInjectionBindings&) = delete;
 		ShaderStage GetStage() const noexcept { return _stage; }
+		ScopedShaderInjectionBindings* GetPrevious() const noexcept { return _previous; }
 		// a_frameOwned captures a per-frame host slot above the engine range.
 		void Capture(ID3D11DeviceContext* a_context, ShaderResourceType a_type, std::uint32_t a_slot, bool a_frameOwned = false) noexcept;
 		void BindSampler(ID3D11DeviceContext* a_context, std::uint32_t a_slot, ID3D11SamplerState* a_sampler) noexcept;
@@ -157,6 +159,7 @@ namespace cs::engine
 		ID3D11DepthStencilView* _depth = nullptr;
 		bool _targetsCaptured = false;
 	};
+	[[nodiscard]] ShaderStage GetActiveShaderInjectionStage() noexcept;
 	using ScopedPixelShaderInjectionBindings = ScopedShaderInjectionBindings;
 
 	using ShaderInjectionDefines = std::map<std::string, std::string, std::less<>>;
@@ -278,7 +281,7 @@ namespace cs::engine
 		RE::BSGraphics::PixelShader* pixel = nullptr;
 	};
 	void DispatchInjectionsForBoundPixelShader(
-		ID3D11DeviceContext* a_context) noexcept;
+		ID3D11DeviceContext* a_context, bool a_observeWriter = false, bool a_recordDraw = false, bool a_captureExactWriter = false) noexcept;
 	NativeGraphicsShaderBinding ResolveNativeGraphicsShaderBinding(
 		RE::BSShader* a_shader,
 		std::uint32_t a_vertexShaderId,

@@ -2,6 +2,7 @@
 #include "CloudShadowsSettings.h"
 #include "DynamicCubemapsSettings.h"
 #include "ExtendedMaterialsSettings.h"
+#include "FaceTransportDiagnosticSettings.h"
 #include "FrameGenerationSettings.h"
 #include "HDRDisplaySettings.h"
 #include "ImageBasedLightingSettings.h"
@@ -32,6 +33,7 @@
 #include <iostream>
 #include <set>
 #include <sstream>
+#include <vector>
 
 namespace
 {
@@ -62,6 +64,8 @@ namespace
 			std::pair{ "TerrainVariation", MakeSchemaView(terrain_variation::kSchema) },
 			std::pair{ "TerrainBlending", SchemaView{} },
 			std::pair{ "ExtendedMaterials", MakeSchemaView(extended_materials::kSchema) },
+			std::pair{ "FaceTransportDiagnostic", MakeSchemaView(face_transport_diagnostic::kSchema) },
+			std::pair{ "FaceSDF", SchemaView{} },
 			std::pair{ "MotionVectorFixes", SchemaView{} },
 			std::pair{ "Upscaling", MakeSchemaView(cs::render::temporal::kSchema) },
 			std::pair{ "FrameGeneration", MakeSchemaView(frame_generation::kSchema) },
@@ -73,19 +77,21 @@ namespace
 			std::pair{ "CSEditor", SchemaView{} }
 		};
 		CHECK(features.size() == kAllFeatureKeys.size());
+		for (const auto key : kAllFeatureKeys)
+			CHECK(std::ranges::count_if(features, [key](const auto& a_feature) { return a_feature.first == key; }) == 1);
 		// Mirrors Feature::SupportsEnableToggle and DefaultEnabled.
 		const auto enabledDefault = [](std::string_view a_key) -> std::optional<bool> {
-			for (const auto optOut : { "LightLimitFix", "Upscaling", "FrameGeneration", "HDRDisplay", "PerformanceOverlay", "RenderDoc", "Screenshot", "CSEditor" }) {
+			for (const auto optOut : { "FaceTransportDiagnostic", "LightLimitFix", "Upscaling", "FrameGeneration", "HDRDisplay", "PerformanceOverlay", "RenderDoc", "Screenshot", "CSEditor" }) {
 				if (a_key == optOut)
 					return std::nullopt;
 			}
-			return a_key != "ImageBasedLighting";
+			return a_key != "ImageBasedLighting" && a_key != "FaceSDF";
 		};
 		for (const auto& [key, schema] : features) {
 			AddFeatureSections(
 				registry, key, schema,
 				std::string_view(key) == "ImageBasedLighting",
-				enabledDefault(key));
+				enabledDefault(key), key == std::string_view("FaceSDF") ? std::vector<std::string>{ "profiles" } : std::vector<std::string>{});
 		}
 		return registry;
 	}
@@ -158,6 +164,7 @@ namespace
 		CHECK(!root["features"]["ScreenSpaceShadows"]["settings"]["custom"]);
 		CHECK(!root["unknown"]);
 		CHECK(!root["features"]["RetiredFeature"]);
+		CHECK(!root["features"]["ScreenSpaceShadows"]["profiles"]);
 		const auto activeFeature = GetFeature("ScreenSpaceShadows");
 		CHECK(activeFeature && ParseActivation(*activeFeature).load);
 
@@ -185,6 +192,48 @@ namespace
 		activation = LoadFile(a_path).table;
 		CHECK(!activation["features"]["ScreenSpaceShadows"].as_table()->contains("enabled"));
 		CHECK(!activation["features"]["Upscaling"].as_table()->contains("enabled"));
+
+		// FaceSDF profiles are an explicit preserved extension value. The main configuration writer
+		// must retain them through initialization, feature toggles, save and a fresh read, while still
+		// removing unrelated unknown keys.
+		WriteFile(a_path,
+			"[features.FaceSDF]\nload = true\nenabled = false\nunrelated = 'discard me'\n"
+			"[[features.FaceSDF.profiles]]\nid = 'avatars.test:face.default'\nrace_plugin = 'Test.esp'\n"
+			"race_local_form_id = '000001'\nshape = 'head'\nsdf_texture = 'Data\\\\Textures\\\\face.dds'\n"
+			"forward = [0.0, 1.0, 0.0]\nright = [1.0, 0.0, 0.0]\nup = [0.0, 0.0, 1.0]\n");
+		const auto faceConfigInit = InitializeAt(a_path, a_registry);
+		CHECK(faceConfigInit.error.empty());
+		CHECK(std::ranges::none_of(faceConfigInit.warnings, [](const auto& a_warning) {
+			return a_warning.find("features.FaceSDF.profiles") != std::string::npos;
+		}));
+		// Keep each root table alive while the toml::node_view references it.
+		const auto faceConfigRoot = LoadFile(a_path).table;
+		const auto faceSdf = faceConfigRoot["features"]["FaceSDF"];
+		CHECK(faceSdf["profiles"].as_array() && faceSdf["profiles"].as_array()->size() == 1);
+		CHECK(faceSdf["load"].value<bool>() == true);
+		CHECK(faceSdf["enabled"].value<bool>() == false);
+		CHECK(!faceSdf["unrelated"]);
+		CHECK(UpdateFeatureEnabled("FaceSDF", true));
+		CHECK(UpdateFeatureLoad("FaceSDF", false));
+		const auto faceSdfSavedRoot = LoadFile(a_path).table;
+		const auto faceSdfSaved = faceSdfSavedRoot["features"]["FaceSDF"];
+		CHECK(faceSdfSaved["profiles"].as_array() && faceSdfSaved["profiles"].as_array()->size() == 1);
+		CHECK(faceSdfSaved["enabled"].value<bool>() == true);
+		CHECK(!faceSdfSaved["load"]);
+		CHECK(InitializeAt(a_path, a_registry).error.empty());
+		const auto faceSdfReloadedRoot = LoadFile(a_path).table;
+		const auto faceSdfReloaded = faceSdfReloadedRoot["features"]["FaceSDF"];
+		CHECK(faceSdfReloaded["profiles"].as_array() && faceSdfReloaded["profiles"].as_array()->size() == 1);
+		CHECK(faceSdfReloaded["enabled"].value<bool>() == true);
+
+		// The diagnostic has a restart-only payload setting, not a live enabled toggle.
+		WriteFile(a_path, "[features.FaceTransportDiagnostic]\nload = true\n[features.FaceTransportDiagnostic.settings]\nEnableRGBA8Payload = true\n");
+		CHECK(InitializeAt(a_path, a_registry).error.empty());
+		const auto diagnosticRoot = LoadFile(a_path).table;
+		const auto diagnostic = diagnosticRoot["features"]["FaceTransportDiagnostic"];
+		CHECK(diagnostic["load"].value<bool>() == true);
+		CHECK(diagnostic["settings"]["EnableRGBA8Payload"].value<bool>() == true);
+		CHECK(!diagnostic["enabled"]);
 
 		// Open-map weather tables are the one unowned section that must survive.
 		WriteFile(a_path, "[features.ImageBasedLighting.weather]\nClear = { SkyIBLScale = 2.0 }\nFoggy = { SkyIBLScale = 5.0 }\n");

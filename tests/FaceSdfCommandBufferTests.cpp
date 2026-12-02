@@ -1,0 +1,91 @@
+#include "FaceSdfCommandBuffer.h"
+
+#ifdef NDEBUG
+#	undef NDEBUG
+#endif
+
+#include <array>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+using namespace cs::features::face_sdf;
+
+namespace
+{
+	void WriteU32(std::byte* a_data, std::size_t a_offset, std::uint32_t a_value)
+	{
+		std::memcpy(a_data + a_offset, &a_value, sizeof(a_value));
+	}
+
+	std::vector<std::byte> MakeRecord(std::uint32_t a_resourceSlotCount, std::uint8_t a_seed)
+	{
+		std::vector<std::byte> result(0xA0, static_cast<std::byte>(a_seed));
+		WriteU32(result.data(), 0x04, a_resourceSlotCount);
+		return result;
+	}
+}
+
+int main()
+{
+	// +0x04 is a resource-slot count in the replay interpreter. It must not be
+	// mistaken for the number of Draw calls represented by this one record.
+	auto face = MakeRecord(4, 0x11);
+	auto other = MakeRecord(2, 0x22);
+	const auto faceFingerprint = DescribeCommandRecord(face.data());
+	const auto otherFingerprint = DescribeCommandRecord(other.data());
+	assert(faceFingerprint && otherFingerprint);
+	assert(faceFingerprint->headerHash != otherFingerprint->headerHash);
+
+	CommandBufferAssociationRegistry registry;
+	assert(registry.Publish(face.data(), *faceFingerprint, 7, 0, 0xA11CE));
+	const auto association = registry.Resolve(face.data(), *faceFingerprint, 7);
+	assert(association && association->generation != 0 && association->profileIndex == 0);
+	assert(!registry.Resolve(face.data(), *otherFingerprint, 7));
+	assert(!registry.Resolve(face.data(), *faceFingerprint, 8));
+	const auto savedHeaderByte = face[0x10];
+	face[0x10] ^= std::byte{ 0x5A };
+	const auto mutatedFingerprint = DescribeCommandRecord(face.data());
+	assert(mutatedFingerprint && !registry.Resolve(face.data(), *mutatedFingerprint, 7));
+	face[0x10] = savedHeaderByte;
+
+	// One engine record occupies one replay ordinal, independent of its resource
+	// slot count. Unknown records remain Native while the matched record is isolated.
+	char* records[] = {
+		reinterpret_cast<char*>(face.data()),
+		reinterpret_cast<char*>(other.data()),
+		nullptr
+	};
+	std::array<std::uint64_t, 2> profileHashes{ 0xA11CE, 0xB0B };
+	std::array<std::uint16_t, 8> drawProfiles{};
+	const auto schedule = BuildReplaySchedule(records, registry, 7, profileHashes, drawProfiles);
+	assert(schedule.valid && schedule.drawCount == 2 && schedule.recordCount == 2);
+	assert(schedule.associatedDrawCount == 1 && schedule.unassociatedDrawCount == 1);
+	assert(drawProfiles[0] == 0 && drawProfiles[1] == kNoProfile);
+
+	// A conflicting profile or catalog at a reused address permanently invalidates it.
+	CommandBufferAssociationRegistry conflictingProfileRegistry;
+	assert(conflictingProfileRegistry.Publish(face.data(), *faceFingerprint, 7, 0, 0xA11CE));
+	assert(!conflictingProfileRegistry.Publish(face.data(), *faceFingerprint, 7, 1, 0xB0B));
+	assert(!conflictingProfileRegistry.Resolve(face.data(), *faceFingerprint, 7));
+
+	CommandBufferAssociationRegistry conflictingCatalogRegistry;
+	assert(conflictingCatalogRegistry.Publish(face.data(), *faceFingerprint, 7, 0, 0xA11CE));
+	assert(!conflictingCatalogRegistry.Publish(face.data(), *faceFingerprint, 8, 0, 0xA11CE));
+	assert(!conflictingCatalogRegistry.Resolve(face.data(), *faceFingerprint, 7));
+	assert(!conflictingCatalogRegistry.Resolve(face.data(), *faceFingerprint, 8));
+
+	CommandBufferAssociationRegistry invalidatedRegistry;
+	assert(invalidatedRegistry.Publish(face.data(), *faceFingerprint, 7, 0, 0xA11CE));
+	invalidatedRegistry.Invalidate(face.data());
+	assert(!invalidatedRegistry.Resolve(face.data(), *faceFingerprint, 7));
+	assert(!invalidatedRegistry.Publish(face.data(), *faceFingerprint, 7, 0, 0xA11CE));
+
+	char* unterminated[kMaxCommandBufferRecords];
+	for (auto& record : unterminated)
+		record = reinterpret_cast<char*>(other.data());
+	const auto invalid = BuildReplaySchedule(unterminated, registry, 7, profileHashes, drawProfiles);
+	assert(!invalid.valid);
+}

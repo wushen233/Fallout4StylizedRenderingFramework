@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 
 struct ID3D11PixelShader;
@@ -74,6 +75,11 @@ namespace cs::engine
 	// Around each ProcessCommandBuffer replay (one technique bucket).
 	CS_DECLARE_RENDER_HOOK(RegisterPreCommandBufferReplay);
 	CS_DECLARE_RENDER_HOOK(RegisterPostCommandBufferReplay);
+	using CommandBufferReplayRecordsCallback = void (*)(char**, void*, bool) noexcept;
+	[[nodiscard]] bool RegisterCommandBufferReplayRecordsObserver(
+		Feature& a_owner, CommandBufferReplayRecordsCallback a_callback, void* a_context) noexcept;
+	// Zero-based ordinal of the Draw/DrawIndexed currently being replayed.
+	[[nodiscard]] std::optional<std::uint32_t> GetCurrentCommandBufferReplayDrawOrdinal() noexcept;
 
 	enum class ShadowLightKind : std::uint8_t
 	{
@@ -129,6 +135,12 @@ namespace cs::engine
 		HeldPrepassBucketsCallback a_replay,
 		HookPriority a_priority = HookPriority::Default);
 	// Draws a held bucket via the engine; valid only inside the replay callback.
+	namespace face_transport
+	{
+		struct ColorInvalidationRequest;
+	}
+	// Only the exact command-buffer Draw/DrawIndexed scope can accept this.
+	[[nodiscard]] bool QueueTerrainColorInvalidation(const face_transport::ColorInvalidationRequest& a_request) noexcept;
 	void ReplayHeldPrepassBucket(const HeldPrepassBucket& a_bucket);
 
 	// Vertex shader for one opaque world Z-prepass draw; null keeps the engine's.

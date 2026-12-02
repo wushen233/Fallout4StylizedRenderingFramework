@@ -50,6 +50,8 @@ namespace cs::settings
 		bool openMap = false;
 		// Shared by fields without their own description.
 		std::string description;
+		// Explicitly preserved non-schema values; unlike openMap, this does not retain unknown siblings.
+		std::vector<std::string> preservedKeys;
 	};
 
 	using Registry = std::vector<Section>;

@@ -50,6 +50,7 @@ namespace
 	{
 		static const std::vector<Shader> shaders{
 			{ "FO4/CanonicalDepthCS.hlsl" },
+			{ "FO4/FaceSDF/TerrainColorInvalidation.hlsl", "ps_5_0", { { "FO4CS_SUBSTRATE", "" } } },
 
 			{ "FO4/DynamicCubemaps/PrepareCaptureCS.hlsl", "cs_5_0", {}, { Toggle("REFLECTIONS") } },
 			{ "DynamicCubemaps/DetectCaptureLightingCS.hlsl", "cs_5_0", { { "DYNAMIC_CUBEMAPS_PREPARED_CAPTURE", "1" } } },
