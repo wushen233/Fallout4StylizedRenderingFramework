@@ -679,14 +679,21 @@ namespace cs
 	bool ShaderInjectionFeature::ValidateShaderInjections(std::string& a_error)
 	{
 		_injectionsOperational.Set(InjectionGate::kValidated, false);
-		const bool valid = ValidateInjectionPrerequisites(a_error) &&
-		                   engine::ValidateShaderInjectionRoutes(GetName(), a_error) &&
-		                   PrepareInjectionVariants(a_error);
+		const bool requiresRoutes = RequiresShaderInjectionRoutes();
+		const bool valid = [&] {
+			if (!requiresRoutes) {
+				a_error.clear();
+				return true;
+			}
+			return ValidateInjectionPrerequisites(a_error) &&
+			       engine::ValidateShaderInjectionRoutes(GetName(), a_error) &&
+			       PrepareInjectionVariants(a_error);
+		}();
 		{
 			std::scoped_lock lock(_injectionErrorMutex);
 			_injectionError = valid ? std::string{} : a_error;
 		}
-		_injectionsOperational.Set(InjectionGate::kValidated, valid);
+		_injectionsOperational.Set(InjectionGate::kValidated, valid && requiresRoutes);
 		return valid;
 	}
 
