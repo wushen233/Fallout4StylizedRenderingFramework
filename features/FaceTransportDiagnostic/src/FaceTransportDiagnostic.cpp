@@ -53,7 +53,7 @@ namespace cs::features
 			_target = cs::engine::RegisterParallaxFaceTransportTarget(
 				*this,
 				[this] { return _current.EnableRGBA8Payload; },
-				true,
+				[this] { return _current.EnableRGBA8Payload; },
 				[this](const auto& a_snapshot) { PublishTelemetrySnapshot(a_snapshot); });
 			if (!_target) {
 				FailLoad("Shared RT6 target registration failed.");
@@ -104,8 +104,8 @@ namespace cs::features
 		};
 		const auto vetoName = [](engine::PrepassExtraTargetPublication::Veto a_veto) -> std::string_view {
 			switch (a_veto) {
-			case engine::PrepassExtraTargetPublication::Veto::kDiagnosticDisabled:
-				return "diagnostic_disabled";
+			case engine::PrepassExtraTargetPublication::Veto::kNoActiveProducer:
+				return "no_active_producer";
 			case engine::PrepassExtraTargetPublication::Veto::kResourceUnavailable:
 				return "resource_unavailable";
 			case engine::PrepassExtraTargetPublication::Veto::kBindingNotAttempted:
@@ -142,6 +142,8 @@ namespace cs::features
 			.Field("srv_binding_confirmed", snapshot.srvBindingConfirmed)
 			.Field("published", snapshot.published)
 			.Field("consumer_eligible", false)
+			.Field("view_identity_confirmed", snapshot.viewIdentityConfirmed)
+			.Field("writer_coverage_confirmed", snapshot.writerCoverageConfirmed)
 			.Field("veto_reason", vetoName(snapshot.veto))
 			.Field("rgba8_allocation_fallback", snapshot.rgba8Fallback);
 	}

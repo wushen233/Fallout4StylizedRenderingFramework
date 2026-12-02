@@ -19,6 +19,8 @@
 #include "Settings/SettingsRegistry.h"
 #include "Telemetry/Telemetry.h"
 
+#include <vector>
+
 namespace
 {
 	auto* L = cs::log::Get("cs");
@@ -80,7 +82,8 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	for (auto* feature : cs::FeatureManager::Get().GetRegisteredFeatures())
 		cs::settings::AddFeatureSections(
 			registry, feature->GetConfigKey(), feature->GetSettingsSchema(), feature->GetWeatherProfiles() != nullptr,
-			feature->SupportsEnableToggle() ? std::optional{ feature->DefaultEnabled() } : std::nullopt);
+			feature->SupportsEnableToggle() ? std::optional{ feature->DefaultEnabled() } : std::nullopt,
+			feature->GetConfigKey() == "FaceSDF" ? std::vector<std::string>{ "profiles" } : std::vector<std::string>{});
 	const auto config = cs::feature_config::Initialize(std::move(registry));
 	if (!config.error.empty())
 		L->error("Settings initialization: {}", config.error);

@@ -2,12 +2,17 @@
 
 #include "Log.h"
 #include "LogThrottle.h"
+#include "Render/EffectDecalShaderMetadata.h"
 #include "Render/Engine.h"
+#include "Render/ExactDrawWriterRuntime.h"
+#include "Render/FaceTransportOutputStateWitness.h"
 #include "Render/FaceTransportPublicationContract.h"
+#include "Render/FaceTransportViewWitness.h"
 #include "Render/FrameBindings.h"
 #include "Render/RenderHooks.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjection.h"
+#include "Render/SharedData.h"
 #include "Render/SubstrateSlots.h"
 #include "Utils/CSBuffer.h"
 
@@ -16,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -32,7 +38,9 @@ namespace cs::engine
 			{
 				Feature* owner = nullptr;
 				std::function<bool()> active;
-				PrepassExtraTargetPublicationCallback publication;
+				std::function<bool()> requestRGBA8;
+				PrepassExtraTargetPublicationCallback telemetry;
+				face_transport::ContributorRegistration registration;
 			};
 
 			Feature* owner = nullptr;
@@ -47,17 +55,34 @@ namespace cs::engine
 			bool requestRGBA8 = false;
 			bool rgbaFallback = false;
 			bool writing = false;
+			bool exactWriterLeaseOpen = false;
 			bool ready = false;
-			bool diagnosticActive = false;
+			bool producerActive = false;
+			bool telemetryRegistered = false;
 			bool bindingAttempted = false;
 			bool bindingConfirmed = false;
 			bool srvBindingConfirmed = false;
 			bool contextMatches = false;
 			bool published = false;
 			bool consumerEligible = false;
+			// Existing callbacks expose SharedData and light data, but no stable view token
+			// or proof that every RT6 writer invalidates the per-pixel marker.
+			bool viewIdentityVerified = false;
+			bool writerCoverageVerified = false;
 			std::uint64_t beginResourceGeneration = 0;
 			std::uintptr_t prepassContextIdentity = 0;
+			winrt::com_ptr<ID3D11Buffer> producerSharedData;
+			bool producerViewAmbiguous = false;
+			render::DirectionalLightSnapshot producerLight{};
+			bool producerLightSnapshotValid = false;
+			bool producerLightSnapshotAmbiguous = false;
 			face_transport::PublicationState publicationState;
+			face_transport::PassLifetime passLifetime;
+			face_transport::ViewWitness producerWitness;
+			face_transport::MatrixSnapshot producerVertexMatrices;
+			face_transport::MatrixSnapshot producerPixelMatrices;
+			bool producerWitnessSeen = false;
+			bool producerWitnessAmbiguous = false;
 			PrepassExtraTargetPublication::Veto veto = PrepassExtraTargetPublication::Veto::kUnverifiedViewAndLightAssociation;
 		};
 
@@ -68,7 +93,46 @@ namespace cs::engine
 		// Entries are added only during Load, before rendering.
 		std::vector<Entry> g_entries;
 		bool g_hooked = false;
-		std::uint64_t g_bindEpoch = UINT64_MAX;
+		bool g_lightingLifecycleAttempted = false;
+		bool g_lightingLifecycleHooked = false;
+		// Admission filter, not a substitute for render-owner serialization.
+		std::atomic<DWORD> g_exactWriterOwner{};
+		std::uint32_t g_witnessLogSamples = 0;
+		// Separate budgets for ordinary and profile-selected draws on each route.
+		std::array<face_transport::OutputWitnessBudget, 4> g_outputWitnessBudgets{};
+		std::array<face_transport::OutputWitnessBudget, 4> g_nonPrepassBudgets{};
+		std::array<std::uint32_t, 3> g_terrainLogSamples{};
+
+		void BeginFaceTransportLighting()
+		{
+			g_exactWriterOwner.store(0, std::memory_order_release);
+			const auto* graphics = GetGraphicsState();
+			for (auto& entry : g_entries) {
+				if (!entry.sharedParallax)
+					continue;
+				entry.exactWriterLeaseOpen = false;
+				if (!g_lightingLifecycleHooked || !graphics || !entry.passLifetime.EnterLighting(graphics->frameCount))
+					entry.passLifetime.Retire();
+			}
+		}
+
+		void RetireFaceTransportLighting()
+		{
+			g_exactWriterOwner.store(0, std::memory_order_release);
+			for (auto& entry : g_entries) {
+				if (!entry.sharedParallax)
+					continue;
+				entry.exactWriterLeaseOpen = false;
+				entry.passLifetime.Retire();
+				entry.producerVertexMatrices.Reset();
+				entry.producerPixelMatrices.Reset();
+				entry.producerWitness = {};
+				entry.producerWitnessSeen = false;
+				entry.producerWitnessAmbiguous = false;
+				entry.producerSharedData = nullptr;
+				entry.consumerEligible = false;
+			}
+		}
 
 		bool EnsureTexture(Entry& a_entry, const RE::BSGraphics::State& a_graphics)
 		{
@@ -95,11 +159,10 @@ namespace cs::engine
 					D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, name);
 				a_entry.device = currentDevice;
 				a_entry.target.format = requestedFormat;
+				a_entry.rgbaFallback = false;
 				++a_entry.resourceGeneration;
 				a_entry.published = false;
 				a_entry.consumerEligible = false;
-				if (a_entry.sharedParallax)
-					g_bindEpoch = UINT64_MAX;
 				return true;
 			} catch (const std::exception& e) {
 				CS_LOG_EVERY_MS(L, 2000, spdlog::level::warn, "Prepass target {} unavailable: {}", name, e.what());
@@ -117,7 +180,6 @@ namespace cs::engine
 					++a_entry.resourceGeneration;
 					a_entry.published = false;
 					a_entry.consumerEligible = false;
-					g_bindEpoch = UINT64_MAX;
 					return true;
 				} catch (...) {
 					CS_LOG_EVERY_MS(L, 2000, spdlog::level::warn, "Shared RT6 RGBA8 and R8 fallback allocations failed.");
@@ -130,25 +192,42 @@ namespace cs::engine
 
 		void BeginPrepass()
 		{
+			g_exactWriterOwner.store(0, std::memory_order_release);
 			const auto* graphics = GetGraphicsState();
 			const auto frameSerial = graphics ? graphics->frameCount : 0;
 			for (auto& entry : g_entries) {
+				if (entry.sharedParallax)
+					entry.passLifetime.Begin(frameSerial);
+				entry.producerVertexMatrices.Reset();
+				entry.producerPixelMatrices.Reset();
+				entry.producerWitness = {};
+				entry.producerWitnessSeen = false;
+				entry.producerWitnessAmbiguous = false;
 				entry.ready = false;
 				entry.published = false;
 				entry.consumerEligible = false;
+				entry.viewIdentityVerified = false;
+				entry.writerCoverageVerified = false;
 				entry.writing = false;
-				entry.diagnosticActive = false;
+				entry.exactWriterLeaseOpen = false;
+				entry.producerActive = false;
+				entry.telemetryRegistered = false;
 				entry.bindingAttempted = false;
 				entry.bindingConfirmed = false;
 				entry.srvBindingConfirmed = false;
 				entry.contextMatches = false;
 				entry.prepassContextIdentity = 0;
+				entry.producerSharedData = nullptr;
+				entry.producerViewAmbiguous = false;
+				entry.producerLight = {};
+				entry.producerLightSnapshotValid = false;
+				entry.producerLightSnapshotAmbiguous = false;
 				entry.beginResourceGeneration = entry.resourceGeneration;
 				entry.frameSerial = frameSerial;
 				entry.publicationState.BeginFrame(frameSerial, entry.resourceGeneration, false, entry.rgbaFallback, false);
 				entry.veto = entry.sharedParallax && entry.requestRGBA8 ?
 				                 PrepassExtraTargetPublication::Veto::kResourceUnavailable :
-				                 PrepassExtraTargetPublication::Veto::kDiagnosticDisabled;
+				                 PrepassExtraTargetPublication::Veto::kNoActiveProducer;
 			}
 			auto* context = GetImmediateContext();
 			if (!context) {
@@ -170,39 +249,52 @@ namespace cs::engine
 				return;
 			}
 			for (auto& entry : g_entries) {
-				bool active = false;
+				face_transport::ContributorActivity contributorActivity{};
 				if (entry.sharedParallax) {
 					for (const auto& contributor : entry.contributors) {
 						bool contributorActive = false;
 						if (!cs::render::RunRenderCallback(contributor.owner, "ParallaxFaceTransportTarget", [&] { contributorActive = contributor.active(); }))
 							continue;
-						active |= contributorActive;
-						entry.diagnosticActive |= contributorActive && static_cast<bool>(contributor.publication);
+						bool contributorRequestsRGBA8 = false;
+						if (contributorActive && contributor.requestRGBA8)
+							cs::render::RunRenderCallback(contributor.owner, "ParallaxFaceTransportFormat", [&] { contributorRequestsRGBA8 = contributor.requestRGBA8(); });
+						const auto activity = face_transport::EvaluateContributorActivity(contributor.registration, contributorActive, contributorRequestsRGBA8);
+						contributorActivity = face_transport::MergeContributorActivity(contributorActivity, activity);
 					}
 				} else {
+					bool active = false;
 					cs::render::RunRenderCallback(entry.owner, "PrepassExtraTarget", [&] { active = entry.target.active(); });
+					contributorActivity.producerActive = active;
 				}
-				if (!active || !EnsureTexture(entry, *graphics))
+				entry.producerActive = contributorActivity.producerActive;
+				entry.telemetryRegistered = contributorActivity.telemetryRegistered;
+				if (entry.sharedParallax)
+					entry.requestRGBA8 = contributorActivity.requestRGBA8;
+				if (!contributorActivity.producerActive || !EnsureTexture(entry, *graphics) ||
+					!face_transport::CanWriteSharedTarget(entry.texture != nullptr, contributorActivity.producerActive))
 					continue;
 				context->ClearRenderTargetView(entry.texture->rtv.get(), entry.target.clear.data());
 				entry.ready = true;
 				entry.writing = true;
 				entry.frameSerial = graphics->frameCount;
 				entry.beginResourceGeneration = entry.resourceGeneration;
-				if (entry.sharedParallax)
+				if (entry.sharedParallax) {
 					entry.publicationState.BeginFrame(entry.frameSerial, entry.resourceGeneration, true, entry.rgbaFallback, true);
+					entry.exactWriterLeaseOpen = true;
+				}
 			}
 			for (auto& entry : g_entries) {
-				if (entry.sharedParallax && entry.requestRGBA8 && !entry.diagnosticActive)
-					entry.veto = PrepassExtraTargetPublication::Veto::kDiagnosticDisabled;
+				if (entry.sharedParallax && !entry.producerActive)
+					entry.veto = PrepassExtraTargetPublication::Veto::kNoActiveProducer;
 			}
+			g_exactWriterOwner.store(GetCurrentThreadId(), std::memory_order_release);
 			PublishDiagnosticSnapshots();
 		}
 
 		void PublishDiagnosticSnapshots()
 		{
 			for (auto& entry : g_entries) {
-				if (!entry.sharedParallax)
+				if (!entry.sharedParallax || !entry.telemetryRegistered)
 					continue;
 				PrepassExtraTargetPublication snapshot{
 					.resourceGeneration = entry.resourceGeneration,
@@ -216,15 +308,17 @@ namespace cs::engine
 					.bindingConfirmed = entry.publicationState.bindingConfirmed,
 					.srvBindingConfirmed = entry.publicationState.srvBindingConfirmed,
 					.published = entry.publicationState.published,
-					.consumerEligible = false,
+					.consumerEligible = entry.consumerEligible,
+					.viewIdentityConfirmed = entry.viewIdentityVerified,
+					.writerCoverageConfirmed = entry.writerCoverageVerified,
 					.rgba8Fallback = entry.publicationState.rgba8Fallback,
 					.veto = entry.veto
 				};
 				for (const auto& contributor : entry.contributors) {
-					if (!contributor.publication)
+					if (!contributor.telemetry)
 						continue;
 					cs::render::RunRenderCallback(contributor.owner, "FaceTransportPublicationTelemetry", [&] {
-						contributor.publication(snapshot);
+						contributor.telemetry(snapshot);
 					});
 				}
 			}
@@ -269,7 +363,7 @@ namespace cs::engine
 			if (count == 0)
 				return;
 			for (auto& entry : g_entries) {
-				if (!entry.sharedParallax || !entry.diagnosticActive || !entry.ready || entry.target.rtvSlot >= count)
+				if (!entry.sharedParallax || !entry.producerActive || !entry.ready || entry.target.rtvSlot >= count)
 					continue;
 				entry.bindingAttempted = true;
 				entry.contextMatches = a_context && reinterpret_cast<std::uintptr_t>(a_context) == entry.prepassContextIdentity;
@@ -277,11 +371,24 @@ namespace cs::engine
 				if (!entry.contextMatches)
 					entry.veto = PrepassExtraTargetPublication::Veto::kContextMismatch;
 			}
-			// FrameBindingEpoch is thread-local while this legacy dedupe cache is global.
-			// Confirm the actual RTV at publication; resource recreation invalidates the cache.
-			if (epoch == g_bindEpoch)
+			// FrameBindingEpoch is thread-local: include context and resource identity in this thread-local cache.
+			struct BindCache
+			{
+				std::uint64_t epoch = UINT64_MAX;
+				std::uint64_t resourceGeneration = UINT64_MAX;
+				ID3D11DeviceContext* context = nullptr;
+			};
+			thread_local BindCache cache;
+			std::uint64_t resourceGeneration = 0;
+			for (const auto& entry : g_entries) {
+				if (entry.sharedParallax && entry.ready) {
+					resourceGeneration = entry.resourceGeneration;
+					break;
+				}
+			}
+			if (epoch == cache.epoch && resourceGeneration == cache.resourceGeneration && a_context == cache.context)
 				return;
-			g_bindEpoch = epoch;
+			cache = { epoch, resourceGeneration, a_context };
 			// FO4: extra slots follow the engine's six G-buffer targets, left as bound.
 			RebindReadyTargets(a_context, count, [](const Entry& a_entry, ID3D11RenderTargetView*& a_slot) {
 				auto* const rtv = a_entry.texture->rtv.get();
@@ -291,13 +398,41 @@ namespace cs::engine
 			});
 		}
 
+		void LogTerrainEntry(const Entry& a_entry)
+		{
+			using face_transport::TerrainEvent;
+			const auto& pass = a_entry.passLifetime;
+			if (!a_entry.sharedParallax || !a_entry.requestRGBA8 || pass.phase != face_transport::PassPhase::kWriting)
+				return;
+			const auto replay = pass.TerrainCount(TerrainEvent::kReplay);
+			const auto eligible = pass.TerrainCount(TerrainEvent::kLandscapeEligible);
+			const auto unavailable = pass.TerrainCount(TerrainEvent::kLandscapeNotOperational);
+			const std::size_t bucket = replay ? 2u : (eligible || unavailable ? 1u : 0u);
+			if (g_terrainLogSamples[bucket] >= 4)
+				return;
+			++g_terrainLogSamples[bucket];
+			L->info("Face terrain boundary: epoch={} frame={} world_batch={} world_bucket={} hold_checked={} landscape_eligible={} landscape_not_operational={} held={} decal_boundary={} replay={} depth_ready={} depth_fallback={} opaque_cb={} color_cb={} data_cb={} no_target={} queue_wrong_route={} queue_no_scope={} queue_occupied={} queued={} executed={} execution_rejected={}",
+				pass.epoch, a_entry.frameSerial, pass.TerrainCount(TerrainEvent::kWorldBatch), pass.TerrainCount(TerrainEvent::kWorldBucket),
+				pass.TerrainCount(TerrainEvent::kHoldChecked), eligible, unavailable, pass.TerrainCount(TerrainEvent::kHeld), pass.TerrainCount(TerrainEvent::kDecalBoundary),
+				replay, pass.TerrainCount(TerrainEvent::kDepthCopyReady), pass.TerrainCount(TerrainEvent::kDepthCopyFallback),
+				pass.TerrainCount(TerrainEvent::kOpaqueCallback), pass.TerrainCount(TerrainEvent::kColorCallback), pass.TerrainCount(TerrainEvent::kDataCallback),
+				pass.TerrainCount(TerrainEvent::kNoTarget), pass.TerrainCount(TerrainEvent::kQueueWrongRoute), pass.TerrainCount(TerrainEvent::kQueueNoScope),
+				pass.TerrainCount(TerrainEvent::kQueueOccupied), pass.TerrainCount(TerrainEvent::kQueued), pass.TerrainCount(TerrainEvent::kExecuted), pass.TerrainCount(TerrainEvent::kExecutionRejected));
+		}
+
 		void PublishTargets()
 		{
+			g_exactWriterOwner.store(0, std::memory_order_release);
+			// Close before any publication work, including early failure paths.
+			for (auto& entry : g_entries)
+				entry.exactWriterLeaseOpen = false;
+			for (const auto& entry : g_entries)
+				LogTerrainEntry(entry);
 			auto* context = GetImmediateContext();
 			const auto count = ReadyRenderTargetCount();
 			if (!context || count == 0) {
 				for (auto& entry : g_entries) {
-					if (entry.sharedParallax && entry.diagnosticActive)
+					if (entry.sharedParallax && entry.producerActive)
 						entry.veto = context ? PrepassExtraTargetPublication::Veto::kResourceUnavailable : PrepassExtraTargetPublication::Veto::kContextMismatch;
 				}
 				PublishDiagnosticSnapshots();
@@ -305,7 +440,7 @@ namespace cs::engine
 			}
 			// Confirm the shared diagnostic RTV on this immediate context before unbinding it.
 			for (auto& entry : g_entries) {
-				if (!entry.sharedParallax || !entry.diagnosticActive || !entry.ready || entry.target.rtvSlot >= count)
+				if (!entry.sharedParallax || !entry.producerActive || !entry.ready || entry.target.rtvSlot >= count)
 					continue;
 				entry.contextMatches = reinterpret_cast<std::uintptr_t>(context) == entry.prepassContextIdentity;
 				entry.publicationState.contextMatches = entry.contextMatches;
@@ -334,7 +469,7 @@ namespace cs::engine
 				BindFrameShaderResources(context, ShaderStage::kPixel, *entry.target.publishSlot, 1, &srv);
 			}
 			for (auto& entry : g_entries) {
-				if (!entry.sharedParallax || !entry.diagnosticActive)
+				if (!entry.sharedParallax || !entry.producerActive)
 					continue;
 				const auto setVeto = [&entry](PrepassExtraTargetPublication::Veto a_veto) { entry.veto = a_veto; };
 				if (!entry.ready || !entry.writing || !entry.texture || entry.device != GetDevice()) {
@@ -382,11 +517,11 @@ namespace cs::engine
 				}
 				entry.srvBindingConfirmed = srvBound;
 				entry.publicationState.srvBindingConfirmed = srvBound;
-				if (!face_transport::CanPublish(entry.writing, entry.bindingAttempted,
-						actual.Width == entry.texture->desc.Width && actual.Height == entry.texture->desc.Height && actual.Format == entry.target.format && actual.Format != DXGI_FORMAT_UNKNOWN,
-						srvBound, rtvUnbound, entry.contextMatches, entry.bindingAttempted, entry.bindingConfirmed) ||
-					!srvBound || !rtvUnbound || entry.resourceGeneration != entry.beginResourceGeneration ||
-					entry.publicationId == (std::numeric_limits<std::uint64_t>::max)()) {
+				const bool resourceMatches = actual.Width == entry.texture->desc.Width && actual.Height == entry.texture->desc.Height &&
+				                             actual.Format == entry.target.format && actual.Format != DXGI_FORMAT_UNKNOWN &&
+				                             entry.resourceGeneration == entry.beginResourceGeneration;
+				if (!srvBound || !rtvUnbound || entry.publicationId == (std::numeric_limits<std::uint64_t>::max)() ||
+					!entry.publicationState.TryPublish(entry.writing, resourceMatches, srvBound, rtvUnbound)) {
 					setVeto(PrepassExtraTargetPublication::Veto::kPublicationFailed);
 					continue;
 				}
@@ -394,9 +529,10 @@ namespace cs::engine
 				entry.writing = false;
 				++entry.publicationId;
 				entry.publicationState.publicationId = entry.publicationId;
-				entry.publicationState.MarkPublished();
-				// View identity, unsupported writers and light snapshot association are not established here.
-				entry.consumerEligible = face_transport::CanConsume(entry.published, false, false, false, false, false);
+				if (g_lightingLifecycleHooked)
+					entry.passLifetime.Publish(entry.frameSerial, entry.resourceGeneration, entry.publicationId);
+				// Consumer view/light association is checked at the DFLight bind; no publication alone enables sampling.
+				entry.consumerEligible = false;
 				entry.veto = entry.requestRGBA8 && actual.Format != DXGI_FORMAT_R8G8B8A8_UNORM ?
 				                 PrepassExtraTargetPublication::Veto::kDiagnosticFormatUnavailable :
 				                 PrepassExtraTargetPublication::Veto::kUnverifiedViewAndLightAssociation;
@@ -424,10 +560,12 @@ namespace cs::engine
 	}
 
 	std::optional<PrepassExtraTargetId> RegisterParallaxFaceTransportTarget(
-		Feature& a_owner, std::function<bool()> a_active, bool a_requestRGBA8,
+		Feature& a_owner, std::function<bool()> a_active, std::function<bool()> a_requestRGBA8,
 		PrepassExtraTargetPublicationCallback a_publication)
 	{
-		if (!RenderHookRegistrationAllowed("RegisterParallaxFaceTransportTarget") || !a_active)
+		const auto contributorRegistration = face_transport::RegisterContributorContract(
+			static_cast<bool>(a_active), static_cast<bool>(a_publication));
+		if (!RenderHookRegistrationAllowed("RegisterParallaxFaceTransportTarget") || !contributorRegistration.producerCallbackRegistered)
 			return std::nullopt;
 		auto found = std::ranges::find_if(g_entries, [](const Entry& a_entry) { return a_entry.sharedParallax; });
 		if (found == g_entries.end()) {
@@ -443,15 +581,374 @@ namespace cs::engine
 				.sharedParallax = true });
 			found = std::prev(g_entries.end());
 		}
-		found->requestRGBA8 |= a_requestRGBA8;
-		found->contributors.push_back({ .owner = &a_owner, .active = std::move(a_active), .publication = std::move(a_publication) });
+		if (!g_lightingLifecycleAttempted) {
+			g_lightingLifecycleAttempted = true;
+			const bool pre = RegisterPreDeferredLightsImpl(&BeginFaceTransportLighting, HookPriority::EnclosingPre);
+			const bool post = RegisterPostDeferredLightsImpl(&RetireFaceTransportLighting, HookPriority::EnclosingPost);
+			g_lightingLifecycleHooked = pre && post;
+			if (!g_lightingLifecycleHooked)
+				L->warn("Face transport lighting lifetime unavailable; Consumer remains Native.");
+		}
+		found->contributors.push_back({ .owner = &a_owner,
+			.active = std::move(a_active),
+			.requestRGBA8 = std::move(a_requestRGBA8),
+			.telemetry = std::move(a_publication),
+			.registration = contributorRegistration });
 		return static_cast<PrepassExtraTargetId>(std::distance(g_entries.begin(), found));
 	}
 
 	void AttachParallaxFaceTransportTarget(ShaderReplacementRegistration& a_registration)
 	{
-		if (a_registration.targetId == ShaderInjectionTarget::kDeferredPrepass)
-			a_registration.bind = &BindTargets;
+		AttachParallaxFaceTransportTargetWithCallback(a_registration, {});
+	}
+
+	void CaptureParallaxFaceTransportProducerView(ID3D11DeviceContext* a_context) noexcept
+	{
+		if (!a_context || a_context != GetImmediateContext())
+			return;
+		ID3D11Buffer* sharedData = nullptr;
+		a_context->PSGetConstantBuffers(render::kSharedDataSlot, 1, &sharedData);
+		for (auto& entry : g_entries) {
+			if (!entry.sharedParallax || !entry.ready || !entry.writing)
+				continue;
+			if (!sharedData) {
+				entry.producerViewAmbiguous = true;
+				entry.producerLightSnapshotAmbiguous = true;
+				continue;
+			}
+			if (!entry.producerSharedData)
+				entry.producerSharedData.copy_from(sharedData);
+			else if (entry.producerSharedData.get() != sharedData)
+				entry.producerViewAmbiguous = true;
+			render::DirectionalLightSnapshot snapshot{};
+			if (!render::GetDirectionalLightSnapshot(sharedData, snapshot) || snapshot.frameSerial != entry.frameSerial) {
+				entry.producerLightSnapshotAmbiguous = true;
+				continue;
+			}
+			if (!entry.producerLightSnapshotValid) {
+				entry.producerLight = snapshot;
+				entry.producerLightSnapshotValid = true;
+			} else if (entry.producerLight.frameSerial != snapshot.frameSerial ||
+					   entry.producerLight.directionWS != snapshot.directionWS) {
+				entry.producerLightSnapshotAmbiguous = true;
+			}
+		}
+		if (sharedData)
+			sharedData->Release();
+	}
+
+	void ObserveParallaxFaceTransportMatchedDraw(ID3D11DeviceContext* a_context) noexcept
+	{
+		if (!g_lightingLifecycleHooked || !a_context || a_context != GetImmediateContext())
+			return;
+		face_transport::MatchedFaceDispatchScope::Mark(a_context);
+		for (auto& entry : g_entries) {
+			if (!entry.sharedParallax || !entry.ready || !entry.writing || !entry.texture ||
+				entry.passLifetime.phase != face_transport::PassPhase::kWriting || entry.producerWitnessAmbiguous)
+				continue;
+			const auto& desc = entry.texture->desc;
+			auto witness = face_transport::ReadProducerWitness(a_context, desc.Width, desc.Height, entry.passLifetime.epoch);
+			const auto expected = face_transport::RenderTargetIdentity(entry.texture->rtv.get(), desc.Width, desc.Height);
+			if (!witness.Valid() || !expected || witness.resources[4].get() != expected.get()) {
+				entry.producerWitnessAmbiguous = true;
+				continue;
+			}
+			if (!entry.producerWitnessSeen) {
+				entry.producerWitness = std::move(witness);
+				entry.producerWitnessSeen = true;
+				// First matched draw only. These ordered copies are inputs for
+				// the later GPU matrix comparison, not proof of equality.
+				const bool vertexFrozen = entry.producerVertexMatrices.Get(entry.passLifetime.epoch) != nullptr;
+				const bool pixelFrozen = entry.producerPixelMatrices.Freeze(a_context, false, entry.passLifetime.epoch);
+				if (!vertexFrozen || !pixelFrozen) {
+					entry.producerVertexMatrices.Reset();
+					entry.producerPixelMatrices.Reset();
+				}
+			} else if (!entry.producerWitness.Matches(witness) || entry.producerWitness.producerMRT3.get() != witness.producerMRT3.get()) {
+				entry.producerWitnessAmbiguous = true;
+			}
+		}
+	}
+
+	ID3D11ShaderResourceView* GetParallaxFaceTransportMatrixWitness(ID3D11DeviceContext* a_context, bool a_vertex, bool a_lighting) noexcept
+	{
+		if (!g_lightingLifecycleHooked || !a_context || a_context != GetImmediateContext())
+			return nullptr;
+		for (auto& entry : g_entries) {
+			if (!entry.sharedParallax || !entry.ready || !entry.texture || entry.producerWitnessAmbiguous)
+				continue;
+			const auto epoch = entry.passLifetime.epoch;
+			if (a_lighting) {
+				if (!entry.passLifetime.Matches(entry.frameSerial, epoch, entry.resourceGeneration, entry.publicationId) || !entry.producerWitnessSeen || !entry.producerPixelMatrices.Get(epoch))
+					return nullptr;
+			} else {
+				if (!entry.writing || entry.passLifetime.phase != face_transport::PassPhase::kWriting)
+					return nullptr;
+				if (a_vertex && !entry.producerVertexMatrices.Get(epoch) && !entry.producerWitnessSeen) {
+					if (!entry.producerVertexMatrices.Freeze(a_context, true, epoch))
+						return nullptr;
+				}
+				if (!a_vertex && (!entry.producerWitnessSeen || !entry.producerPixelMatrices.Get(epoch)))
+					return nullptr;
+			}
+			return entry.producerVertexMatrices.View(epoch);
+		}
+		return nullptr;
+	}
+
+	ID3D11RenderTargetView* GetParallaxFaceTransportWritingRTV(ID3D11DeviceContext* a_context) noexcept
+	{
+		if (!a_context || a_context != GetImmediateContext())
+			return nullptr;
+		for (const auto& entry : g_entries) {
+			if (entry.sharedParallax && entry.ready && entry.writing && entry.texture && entry.target.format == DXGI_FORMAT_R8G8B8A8_UNORM && !entry.rgbaFallback)
+				return entry.texture->rtv.get();
+		}
+		return nullptr;
+	}
+
+	std::optional<face_transport::exact_draw::WritingLease> GetExactDrawWritingLease(ID3D11DeviceContext* a_context) noexcept
+	{
+		using namespace face_transport::exact_draw;
+		if (g_exactWriterOwner.load(std::memory_order_acquire) != GetCurrentThreadId())
+			return std::nullopt;
+		if (!g_lightingLifecycleHooked || !a_context || a_context != GetImmediateContext())
+			return std::nullopt;
+		const auto* graphics = GetGraphicsState();
+		const auto* device = GetDevice();
+		if (!graphics || !device)
+			return std::nullopt;
+
+		std::optional<WritingLease> result;
+		for (const auto& entry : g_entries) {
+			if (!entry.sharedParallax)
+				continue;
+			// The registry has one shared target. Do not select arbitrarily
+			// if this invariant is violated.
+			if (result || !entry.texture)
+				return std::nullopt;
+			const bool live = entry.ready && entry.writing && entry.producerActive && !entry.published && entry.device == device;
+			const bool rgba8 = entry.target.rtvSlot == 6 && entry.requestRGBA8 && entry.target.format == DXGI_FORMAT_R8G8B8A8_UNORM && !entry.rgbaFallback;
+			const WritingLeaseFacts facts{
+				.identity = { a_context, entry.texture->rtv.get(), entry.passLifetime.epoch, entry.resourceGeneration, entry.frameSerial },
+				.immediateContext = GetImmediateContext(),
+				.prepassContextIdentity = entry.prepassContextIdentity,
+				.beginGeneration = entry.beginResourceGeneration,
+				.currentFrame = graphics->frameCount,
+				.open = entry.exactWriterLeaseOpen,
+				.eligible = live && rgba8
+			};
+			result = SelectWritingLease(facts, entry.passLifetime, entry.publicationState);
+			if (!result)
+				return std::nullopt;
+		}
+		return result;
+	}
+
+	// Separate diagnostic samples from the existing flush/record budgets.
+	// This entry has no production call site until installation is verified.
+	void face_transport::exact_draw::ReadExactWriterEvidence(ID3D11DeviceContext* a_context, Site a_site, const RuntimeWriterToken& a_token) noexcept
+	{
+		const auto lease = GetExactDrawWritingLease(a_context);
+		if (!lease || *lease != a_token.lease)
+			return;
+		for (const auto& entry : g_entries) {
+			if (!entry.sharedParallax || !entry.texture || entry.texture->rtv.get() != lease->payloadView)
+				continue;
+			using Kind = face_transport::WriterObservationKind;
+			if (a_token.kind == Kind::kPrepassCandidate) {
+				const auto result = face_transport::ReadOutputStateWitness(a_context, a_token.expectedPS.get(), entry.texture->rtv.get());
+				L->info("Face exact draw prepass: site={} epoch={} frame={} pixel_id={:#x} matched_face={} output={} coverage_verified=false",
+					static_cast<unsigned>(a_site), lease->epoch, lease->frame, a_token.pixelId, a_token.matchedFace, static_cast<unsigned>(result));
+			} else if (a_token.kind == Kind::kNonPrepass) {
+				const bool known = entry.producerWitnessSeen && !entry.producerWitnessAmbiguous;
+				const face_transport::ViewWitness unknownProducer{};
+				const auto scope = face_transport::ReadWriterScope(a_context, known ? entry.producerWitness : unknownProducer,
+					entry.texture->rtv.get(), entry.texture->desc.Width, entry.texture->desc.Height);
+				const auto om = face_transport::ReadWriterOMState(a_context, a_token.expectedPS.get());
+				const bool effect = static_cast<ShaderInjectionTarget>(a_token.target) == ShaderInjectionTarget::kEffect;
+				const auto signature = effect && om.pixelMatches ? face_transport::ReadEffectPixelSignature(a_token.expectedPS.get()) : face_transport::EffectPixelSignature::kUnknown;
+				const bool omCandidate = face_transport::IsEffectDecalOMCandidate(effect && signature == face_transport::EffectPixelSignature::kColorOnly, scope, om);
+				L->info("Face exact draw nonprepass: site={} epoch={} frame={} target={} pixel_id={:#x} ps_match={} producer_known={} identities_complete={} target0_is_albedo={} exact_depth={} exact_payload_slot6={} signature={} om_candidate_only={} other_stage_verified=false coverage_verified=false",
+					static_cast<unsigned>(a_site), lease->epoch, lease->frame, a_token.target, a_token.pixelId, om.pixelMatches,
+					scope.producerKnown, scope.identitiesComplete, scope.target0IsAlbedo, scope.exactDepth, scope.exactPayloadSlot6, static_cast<unsigned>(signature), omCandidate);
+			} else {
+				L->info("Face exact draw unsupported: site={} epoch={} frame={} kind={} coverage_verified=false",
+					static_cast<unsigned>(a_site), lease->epoch, lease->frame, static_cast<unsigned>(a_token.kind));
+			}
+			return;
+		}
+	}
+
+	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw, bool a_matchedFace) noexcept
+	{
+		if (!a_context || a_context != GetImmediateContext())
+			return;
+		auto& budget = g_outputWitnessBudgets[face_transport::OutputWitnessBudgetIndex(a_recordDraw, a_matchedFace)];
+		if (budget.total >= face_transport::OutputWitnessBudget::kTotalLimit)
+			return;
+		for (auto& entry : g_entries) {
+			if (!entry.sharedParallax || !entry.ready || !entry.writing || !entry.texture || entry.rgbaFallback ||
+				entry.target.format != DXGI_FORMAT_R8G8B8A8_UNORM || entry.passLifetime.phase != face_transport::PassPhase::kWriting)
+				continue;
+			if (!budget.TryAcquire(entry.passLifetime.epoch))
+				return;
+			const auto result = face_transport::ReadOutputStateWitness(a_context, a_expectedPS, entry.texture->rtv.get());
+			if (result != face_transport::OutputStateWitness::kCandidate)
+				entry.passLifetime.ObserveUnsupportedWriter(face_transport::WriterVetoReason::kOutputState);
+			L->info("Face output witness: epoch={} frame={} record={} matched_face={} sample={} result={} coverage_verified=false",
+				entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, a_matchedFace, budget.total, static_cast<unsigned>(result));
+			return;
+		}
+	}
+
+	void ObserveParallaxFaceTransportNonPrepass(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, std::uint8_t a_target, std::uint32_t a_pixelId, bool a_recordDraw) noexcept
+	{
+		if (!a_context || a_context != GetImmediateContext())
+			return;
+		for (const auto& entry : g_entries) {
+			if (!entry.sharedParallax || !entry.ready || !entry.writing || !entry.texture || entry.rgbaFallback ||
+				entry.target.format != DXGI_FORMAT_R8G8B8A8_UNORM || entry.passLifetime.phase != face_transport::PassPhase::kWriting)
+				continue;
+			const bool known = entry.producerWitnessSeen && !entry.producerWitnessAmbiguous;
+			auto& budget = g_nonPrepassBudgets[face_transport::OutputWitnessBudgetIndex(a_recordDraw, known)];
+			if (!budget.TryAcquire(entry.passLifetime.epoch))
+				return;
+			const face_transport::ViewWitness unknownProducer{};
+			const auto scope = face_transport::ReadWriterScope(a_context, known ? entry.producerWitness : unknownProducer, entry.texture->rtv.get(), entry.texture->desc.Width, entry.texture->desc.Height);
+			const auto* target = GetShaderInjectionTarget(static_cast<ShaderInjectionTarget>(a_target));
+			L->info("Face nonprepass witness: epoch={} frame={} record={} target={} pixel_id={:#x} producer_known={} rtvs={:#x} overlap={:#x} depth_bound={} depth_overlap={} payload_bound={} identities_complete={} target0_is_albedo={} exact_depth={} exact_payload_slot6={} coverage_verified=false",
+				entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, target ? target->name : "unknown", a_pixelId, scope.producerKnown,
+				scope.boundRTVs, scope.overlappingRTVs, scope.depthBound, scope.depthOverlap, scope.payloadBound, scope.identitiesComplete, scope.target0IsAlbedo, scope.exactDepth, scope.exactPayloadSlot6);
+			const auto om = face_transport::ReadWriterOMState(a_context, a_expectedPS);
+			L->info("Face nonprepass OM: epoch={} frame={} record={} pixel_id={:#x} ps_match={} independent_blend={} alpha_to_coverage={} sample_mask={:#x} write_masks={:#x} blend_slots={:#x} logic_slots={:#x} rt0_src={} rt0_dst={} rt0_op={} depth_bound={} depth_enabled={} depth_write_enabled={} depth_read_only={} depth_func={} stencil_enabled={} stencil_write_mask={:#x} coverage_verified=false",
+				entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, a_pixelId, om.pixelMatches, om.independentBlend, om.alphaToCoverage,
+				om.sampleMask, om.writeMasks, om.blendSlots, om.logicSlots, om.rt0SrcBlend, om.rt0DstBlend, om.rt0BlendOp,
+				om.depthBound, om.depthEnabled, om.depthWriteEnabled, om.depthReadOnly, om.depthFunc, om.stencilEnabled, om.stencilWriteMask);
+			if (static_cast<ShaderInjectionTarget>(a_target) == ShaderInjectionTarget::kEffect) {
+				const auto signature = om.pixelMatches ? face_transport::ReadEffectPixelSignature(a_expectedPS) : face_transport::EffectPixelSignature::kUnknown;
+				L->info("Face effect signature: epoch={} frame={} record={} pixel_id={:#x} ps_match={} signature={} coverage_verified=false",
+					entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, a_pixelId, om.pixelMatches, static_cast<unsigned>(signature));
+			}
+			return;
+		}
+	}
+
+	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept
+	{
+		for (auto& entry : g_entries)
+			if (entry.sharedParallax && entry.requestRGBA8)
+				entry.passLifetime.ObserveTerrainEvent(a_event);
+	}
+
+	void NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason a_reason) noexcept
+	{
+		for (auto& entry : g_entries)
+			if (entry.sharedParallax)
+				entry.passLifetime.ObserveUnsupportedWriter(a_reason);
+	}
+
+	bool ValidateParallaxFaceTransportConsumerView(
+		ID3D11DeviceContext* a_context,
+		std::uint64_t* a_resourceGeneration,
+		std::uint64_t* a_publicationId) noexcept
+	{
+		if (a_resourceGeneration)
+			*a_resourceGeneration = 0;
+		if (a_publicationId)
+			*a_publicationId = 0;
+		if (!a_context || a_context != GetImmediateContext())
+			return false;
+		const auto found = std::ranges::find_if(g_entries, [](const Entry& a_entry) { return a_entry.sharedParallax; });
+		if (found == g_entries.end() || !found->published || !found->publicationState.GenerationMatches() ||
+			found->frameSerial != (GetGraphicsState() ? GetGraphicsState()->frameCount : 0) ||
+			found->target.format != DXGI_FORMAT_R8G8B8A8_UNORM || found->rgbaFallback ||
+			!found->producerSharedData || found->producerViewAmbiguous || !found->producerLightSnapshotValid ||
+			found->producerLightSnapshotAmbiguous || !found->texture ||
+			found->resourceGeneration != found->beginResourceGeneration)
+			return false;
+
+		ID3D11Buffer* consumerSharedData = nullptr;
+		a_context->PSGetConstantBuffers(render::kSharedDataSlot, 1, &consumerSharedData);
+		const bool viewMatches = consumerSharedData && consumerSharedData == found->producerSharedData.get();
+		if (consumerSharedData)
+			consumerSharedData->Release();
+		render::DirectionalLightSnapshot consumerLight{};
+		const bool lightMatches = render::GetDirectionalLightSnapshot(found->producerSharedData.get(), consumerLight) &&
+		                          consumerLight.frameSerial == found->producerLight.frameSerial &&
+		                          consumerLight.frameSerial == found->frameSerial &&
+		                          consumerLight.directionWS == found->producerLight.directionWS;
+		const bool passMatches = found->passLifetime.Matches(found->frameSerial, found->producerWitness.epoch, found->resourceGeneration, found->publicationId);
+		if (!g_lightingLifecycleHooked || !passMatches || !found->producerWitnessSeen || found->producerWitnessAmbiguous)
+			return false;
+
+		const auto& desc = found->texture->desc;
+		const auto consumerWitness = face_transport::ReadConsumerWitness(a_context, desc.Width, desc.Height, found->passLifetime.epoch);
+		const auto mapping = face_transport::SelectDirectionalResourceMapping(
+			REX::FModule::IsRuntimeOG(),
+			ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kBsdfLight, "DIRECTIONAL"),
+			ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kBsdfLight, "SHADOW_ONLY"));
+		const bool resourceAndRasterMatch = found->producerWitness.MatchesDirectional(consumerWitness, mapping);
+		// The b12 COM identity is observational, not evidence that the mutable
+		// constant-buffer contents match. Do not promote this witness to a View proof.
+		if (g_witnessLogSamples < 4) {
+			++g_witnessLogSamples;
+			const auto& producer = found->producerWitness;
+			const auto resourceMatches = [&](std::size_t a_index) {
+				return producer.resources[a_index] && consumerWitness.resources[a_index] && producer.resources[a_index].get() == consumerWitness.resources[a_index].get();
+			};
+			L->info("Face witness attribution: epoch={} producer_valid={} consumer_valid={} b12_match={} raster_match={} mrt0_t0={} mrt1_t1={} mrt2_t2={} mrt3_t2={} depth_t3={} rt6_t66={} directional_mrt3_candidate={} mapping_contract={} writer_veto_mask={:#x}",
+				found->passLifetime.epoch, producer.Valid(), consumerWitness.Valid(), producer.perFrame.get() == consumerWitness.perFrame.get(),
+				producer.mapping.Matches(consumerWitness.mapping), resourceMatches(0), resourceMatches(1), resourceMatches(2),
+				producer.producerMRT3 && producer.producerMRT3.get() == consumerWitness.resources[2].get(), resourceMatches(3), resourceMatches(4),
+				producer.MatchesDirectionalMRT3Candidate(consumerWitness), static_cast<unsigned>(mapping), found->passLifetime.writerVetoReasons);
+			using face_transport::TerrainEvent;
+			const auto& pass = found->passLifetime;
+			L->info("Face terrain attribution: epoch={} replay={} depth_ready={} depth_fallback={} opaque_cb={} color_cb={} data_cb={} no_target={} queue_wrong_route={} queue_no_scope={} queue_occupied={} queued={} executed={} execution_rejected={}",
+				pass.epoch, pass.TerrainCount(TerrainEvent::kReplay), pass.TerrainCount(TerrainEvent::kDepthCopyReady), pass.TerrainCount(TerrainEvent::kDepthCopyFallback),
+				pass.TerrainCount(TerrainEvent::kOpaqueCallback), pass.TerrainCount(TerrainEvent::kColorCallback), pass.TerrainCount(TerrainEvent::kDataCallback),
+				pass.TerrainCount(TerrainEvent::kNoTarget), pass.TerrainCount(TerrainEvent::kQueueWrongRoute), pass.TerrainCount(TerrainEvent::kQueueNoScope),
+				pass.TerrainCount(TerrainEvent::kQueueOccupied), pass.TerrainCount(TerrainEvent::kQueued), pass.TerrainCount(TerrainEvent::kExecuted), pass.TerrainCount(TerrainEvent::kExecutionRejected));
+			L->info("Face transport witness: epoch={} frame={} publication={} resource_raster_match={} shared_data_match={} light_match={} unsupported_writer={} vertex_matrix_snapshot={} pixel_matrix_snapshot={} matrix_values_verified=false",
+				found->passLifetime.epoch, found->frameSerial, found->publicationId, resourceAndRasterMatch,
+				viewMatches, lightMatches, found->passLifetime.unsupportedWriter,
+				found->producerVertexMatrices.Get(found->passLifetime.epoch) != nullptr, found->producerPixelMatrices.Get(found->passLifetime.epoch) != nullptr);
+		}
+		const bool verifiedView = found->viewIdentityVerified && resourceAndRasterMatch && viewMatches;
+		const bool verifiedWriters = found->writerCoverageVerified && !found->passLifetime.unsupportedWriter;
+		if (!face_transport::CanConsume(found->published, found->publicationState.GenerationMatches(), verifiedView, lightMatches, verifiedWriters, true))
+			return false;
+
+		ID3D11ShaderResourceView* target = nullptr;
+		a_context->PSGetShaderResources(*found->target.publishSlot, 1, &target);
+		const bool targetMatches = target && target == found->texture->srv.get();
+		if (target)
+			target->Release();
+		if (!targetMatches)
+			return false;
+
+		D3D11_TEXTURE2D_DESC descriptor{};
+		found->texture->resource->GetDesc(&descriptor);
+		if (descriptor.Width != found->texture->desc.Width || descriptor.Height != found->texture->desc.Height ||
+			descriptor.Format != DXGI_FORMAT_R8G8B8A8_UNORM || descriptor.SampleDesc.Count != 1)
+			return false;
+		if (a_resourceGeneration)
+			*a_resourceGeneration = found->resourceGeneration;
+		if (a_publicationId)
+			*a_publicationId = found->publicationId;
+		return true;
+	}
+
+	void AttachParallaxFaceTransportTargetWithCallback(ShaderReplacementRegistration& a_registration, std::function<void(ID3D11DeviceContext*)> a_afterBind)
+	{
+		if (a_registration.targetId != ShaderInjectionTarget::kDeferredPrepass)
+			return;
+		a_registration.bind = [afterBind = std::move(a_afterBind)](ID3D11DeviceContext* a_context) {
+			BindTargets(a_context);
+			CaptureParallaxFaceTransportProducerView(a_context);
+			if (afterBind)
+				afterBind(a_context);
+		};
 	}
 
 	void AttachPrepassExtraTargets(ShaderReplacementRegistration& a_registration)

@@ -85,7 +85,7 @@ namespace cs::features
 			FailLoad("Extended Materials shader contribution registration failed.");
 			return;
 		}
-		if (!cs::engine::RegisterParallaxFaceTransportTarget(*this, [this] { return ShadowsActive(); }, false)) {
+		if (!cs::engine::RegisterParallaxFaceTransportTarget(*this, [this] { return ShadowsActive(); }, [] { return false; })) {
 			FailLoad("Extended Materials parallax shadows need the prepass target.");
 			return;
 		}

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Render/ExactDrawWritingLease.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -9,7 +11,10 @@
 
 #include <dxgiformat.h>
 
+struct ID3D11RenderTargetView;
 struct ID3D11ShaderResourceView;
+struct ID3D11DeviceContext;
+struct ID3D11PixelShader;
 
 namespace cs
 {
@@ -18,6 +23,11 @@ namespace cs
 
 namespace cs::engine
 {
+	namespace face_transport
+	{
+		enum class WriterVetoReason : std::uint32_t;
+		enum class TerrainEvent : std::size_t;
+	}
 	struct ShaderReplacementRegistration;
 
 	// A feature-owned target the deferred prepass writes beside the G-buffer.
@@ -35,12 +45,12 @@ namespace cs::engine
 
 	// Load/OnPostPostLoad only; nullopt if the slot is taken or hooks failed.
 	[[nodiscard]] std::optional<PrepassExtraTargetId> RegisterPrepassExtraTarget(Feature& a_owner, PrepassExtraTarget a_target);
-	// RT6 is shared only by the existing Parallax producer and the bounded Face transport diagnostic.
+	// RT6 is shared by Parallax, Face SDF, and the bounded transport diagnostic.
 	struct PrepassExtraTargetPublication
 	{
 		enum class Veto : std::uint8_t
 		{
-			kDiagnosticDisabled,
+			kNoActiveProducer,
 			kResourceUnavailable,
 			kBindingNotAttempted,
 			kBindingNotConfirmed,
@@ -63,15 +73,36 @@ namespace cs::engine
 		bool srvBindingConfirmed = false;
 		bool published = false;
 		bool consumerEligible = false;
+		bool viewIdentityConfirmed = false;
+		bool writerCoverageConfirmed = false;
 		bool rgba8Fallback = false;
-		Veto veto = Veto::kDiagnosticDisabled;
+		Veto veto = Veto::kNoActiveProducer;
 	};
 
 	using PrepassExtraTargetPublicationCallback = std::function<void(const PrepassExtraTargetPublication&)>;
 	[[nodiscard]] std::optional<PrepassExtraTargetId> RegisterParallaxFaceTransportTarget(
-		Feature& a_owner, std::function<bool()> a_active, bool a_requestRGBA8,
+		Feature& a_owner, std::function<bool()> a_active, std::function<bool()> a_requestRGBA8,
 		PrepassExtraTargetPublicationCallback a_publication = {});
 	void AttachParallaxFaceTransportTarget(ShaderReplacementRegistration& a_registration);
+	void AttachParallaxFaceTransportTargetWithCallback(ShaderReplacementRegistration& a_registration, std::function<void(ID3D11DeviceContext*)> a_afterBind);
+	void CaptureParallaxFaceTransportProducerView(ID3D11DeviceContext* a_context) noexcept;
+	// Callback-time resource/raster evidence for a matched Face SDF PS draw.
+	void ObserveParallaxFaceTransportMatchedDraw(ID3D11DeviceContext* a_context) noexcept;
+	// Borrow the current pass's frozen native VS matrices. Never returns an
+	// earlier publication's snapshot.
+	[[nodiscard]] ID3D11ShaderResourceView* GetParallaxFaceTransportMatrixWitness(ID3D11DeviceContext* a_context, bool a_vertex, bool a_lighting) noexcept;
+	// An unsupported writer vetoes its current pass without disabling the writer.
+	void NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason a_reason) noexcept;
+	[[nodiscard]] ID3D11RenderTargetView* GetParallaxFaceTransportWritingRTV(ID3D11DeviceContext* a_context) noexcept;
+	// Only on the serialized render owner, with no concurrent entry mutation.
+	// The returned identity is not proof of actual OM/PS binding.
+	[[nodiscard]] std::optional<face_transport::exact_draw::WritingLease> GetExactDrawWritingLease(ID3D11DeviceContext* a_context) noexcept;
+	// Bounded, negative-only diagnostic after feature bindings are complete.
+	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw, bool a_matchedFace) noexcept;
+	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept;
+	void ObserveParallaxFaceTransportNonPrepass(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, std::uint8_t a_target, std::uint32_t a_pixelId, bool a_recordDraw) noexcept;
+	[[nodiscard]] bool ValidateParallaxFaceTransportConsumerView(
+		ID3D11DeviceContext* a_context, std::uint64_t* a_resourceGeneration, std::uint64_t* a_publicationId) noexcept;
 	// Plugs the target bind into a feature's kDeferredPrepass registration.
 	void AttachPrepassExtraTargets(ShaderReplacementRegistration& a_registration);
 	// The target's SRV for a compute consumer; null unless written this frame.
