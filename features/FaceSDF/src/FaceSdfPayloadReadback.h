@@ -54,7 +54,8 @@ namespace cs::features::face_sdf
 		{
 			++sessionAttempts;
 			++processAttempts;
-			nextSample = acceptedFrames + (sessionAttempts == 1 ? 120u : sessionAttempts == 2 ? 300u : 600u);
+			nextSample = acceptedFrames + (sessionAttempts == 1 ? 120u : sessionAttempts == 2 ? 300u :
+																								600u);
 		}
 	};
 

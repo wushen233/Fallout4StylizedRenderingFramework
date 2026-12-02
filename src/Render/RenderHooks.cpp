@@ -1236,8 +1236,8 @@ namespace cs::engine
 		UINT classes = 0;
 		a_draw.request.context->PSGetShader(actualPS.put(), nullptr, &classes);
 		return t_immediateTerrainQueue->Complete(exact_draw::IsCOMDrawObservationInstalled() &&
-		                                         lease && *lease == a_draw.lease && classes == 0 &&
-		                                         actualPS.get() == a_draw.expectedPS.get());
+												 lease && *lease == a_draw.lease && classes == 0 &&
+												 actualPS.get() == a_draw.expectedPS.get());
 	}
 
 	bool QueueTerrainColorInvalidation(const face_transport::ColorInvalidationRequest& a_request) noexcept
