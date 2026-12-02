@@ -474,20 +474,20 @@ int main()
 			context->OMSetDepthStencilState(invalidationDepth.get(), 0);
 			context->OMSetBlendState(blend.get(), originalBlendFactor, 0xFFFFFFFFu);
 			unsigned observed = 0;
-			const auto observe = [&](ID3D11DeviceContext* a_context, std::uintptr_t a_target, std::uintptr_t a_caller, Method a_method) noexcept {
+			const auto observeCOMDraw = [&](ID3D11DeviceContext* a_context, std::uintptr_t a_target, std::uintptr_t a_caller, Method a_method) noexcept {
 				assert(a_context == context.get() && a_target && a_caller == 0x1234 && a_method == method);
 				assert(ReadOutputStateWitness(a_context, invalidatePS.get(), marker.rtv.get()) == OutputStateWitness::kCandidate);
 				++observed;
 			};
 			switch (method) {
 			case Method::kDraw:
-				ForwardCOMDraw(originals.draw, context.get(), 0x1234, 3, 0, observe);
+				ForwardCOMDraw(originals.draw, context.get(), 0x1234, 3, 0, observeCOMDraw);
 				break;
 			case Method::kDrawIndexed:
-				ForwardCOMDrawIndexed(originals.indexed, context.get(), 0x1234, 3, 1, -1, observe);
+				ForwardCOMDrawIndexed(originals.indexed, context.get(), 0x1234, 3, 1, -1, observeCOMDraw);
 				break;
 			case Method::kDrawIndexedInstanced:
-				ForwardCOMDrawIndexedInstanced(originals.instanced, context.get(), 0x1234, 3, 1, 1, -1, 7, observe);
+				ForwardCOMDrawIndexedInstanced(originals.instanced, context.get(), 0x1234, 3, 1, 1, -1, 7, observeCOMDraw);
 				break;
 			}
 			assert(observed == 1);

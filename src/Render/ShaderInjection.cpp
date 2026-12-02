@@ -2623,6 +2623,20 @@ namespace cs::engine
 			ReadExactWriterEvidence(context, site, *token);
 	}
 
+	void face_transport::exact_draw::ObserveCOMDraw(ID3D11DeviceContext* a_context, ID3D11DeviceContext* a_boundContext, std::uintptr_t a_originalTarget,
+		RuntimeVersion a_version, std::uintptr_t a_imageBase, std::size_t a_imageSize, std::uintptr_t a_caller, Method a_method) noexcept
+	{
+		const auto route = RuntimeWriterScope::CurrentRoute();
+		if (!IsImmediateRoute(route))
+			return;
+		const auto site = ResolveCOMDrawSite(a_version, a_imageBase, a_imageSize, a_caller, a_method);
+		if (!a_context || a_context != a_boundContext || !a_originalTarget || !site || !RouteMatches(route, *site, a_method)) {
+			RuntimeWriterScope::InvalidateCaptured();
+			return;
+		}
+		ObserveExactDraw(a_context, a_originalTarget, static_cast<std::uint32_t>(*site), static_cast<std::uint32_t>(a_method));
+	}
+
 	bool ActiveShaderInjectionVariantHasDefine(
 		ShaderInjectionTarget a_target,
 		std::string_view a_define) noexcept

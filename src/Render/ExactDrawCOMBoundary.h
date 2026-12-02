@@ -3,6 +3,7 @@
 #include "Render/ExactDrawAnchorContract.h"
 
 #include <d3d11.h>
+#include <intrin.h>
 
 namespace cs::engine::face_transport::exact_draw
 {
@@ -70,4 +71,35 @@ namespace cs::engine::face_transport::exact_draw
 		a_observe(a_context, reinterpret_cast<std::uintptr_t>(a_original), a_caller, Method::kDrawIndexedInstanced);
 		a_original(a_context, a_count, a_instances, a_start, a_base, a_startInstance);
 	}
+
+	// A policy supplies immutable, already-published predecessors. Installation
+	// must guarantee these are nonnull and callable for every entry, including
+	// unexpected Contexts. No lookup through the object's current vtable.
+	// The noinline entry itself captures the native caller; a helper would
+	// capture the wrong continuation. No installation is performed here.
+	template <class Policy>
+	struct COMDrawEntry
+	{
+		static __declspec(noinline) void STDMETHODCALLTYPE Indexed(ID3D11DeviceContext* a_context, UINT a_count, UINT a_start, INT a_base) noexcept
+		{
+			const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
+			const auto original = Policy::Targets().indexed;
+			ForwardCOMDrawIndexed(original, a_context, caller, a_count, a_start, a_base, &Policy::Observe);
+		}
+
+		static __declspec(noinline) void STDMETHODCALLTYPE Draw(ID3D11DeviceContext* a_context, UINT a_count, UINT a_start) noexcept
+		{
+			const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
+			const auto original = Policy::Targets().draw;
+			ForwardCOMDraw(original, a_context, caller, a_count, a_start, &Policy::Observe);
+		}
+
+		static __declspec(noinline) void STDMETHODCALLTYPE Instanced(ID3D11DeviceContext* a_context, UINT a_count, UINT a_instances,
+			UINT a_start, INT a_base, UINT a_startInstance) noexcept
+		{
+			const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
+			const auto original = Policy::Targets().instanced;
+			ForwardCOMDrawIndexedInstanced(original, a_context, caller, a_count, a_instances, a_start, a_base, a_startInstance, &Policy::Observe);
+		}
+	};
 }

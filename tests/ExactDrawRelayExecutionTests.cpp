@@ -1,4 +1,5 @@
 #include "Render/ExactDrawAnchorContract.h"
+#include "Render/ExactDrawCOMBoundary.h"
 #include "Render/ExactDrawObserverAdapter.h"
 
 #include <Windows.h>
@@ -95,6 +96,28 @@ namespace
 		}
 		std::abort();
 	}
+
+	struct COMEntryPolicy
+	{
+		inline static COMDrawTargets targets{};
+		inline static std::uintptr_t caller{};
+		inline static std::uintptr_t originalTarget{};
+		inline static Method method{};
+		inline static unsigned observations{};
+		inline static Capture* expectedContext{};
+
+		static COMDrawTargets Targets() noexcept { return targets; }
+		static void Observe(ID3D11DeviceContext* a_context, std::uintptr_t a_target, std::uintptr_t a_caller, Method a_method) noexcept
+		{
+			assert(reinterpret_cast<Capture*>(a_context) == expectedContext);
+			caller = a_caller;
+			originalTarget = a_target;
+			method = a_method;
+			++observations;
+			// Poison the current table after the entry captured its predecessor.
+			expectedContext->vtable = expectedContext->poisonTable;
+		}
+	};
 
 	using Bytes = std::vector<std::uint8_t>;
 
@@ -374,6 +397,49 @@ namespace
 				assert(reference.vtable == alternateTable.data() && observed.vtable == alternateTable.data());
 		}
 		assert(reference.continuation == kContinuation && observed.continuation == kContinuation);
+		// Exercise the actual unpatched engine CALL instruction against a
+		// private table whose slot points at the compiler-generated COM entry.
+		// Unlike the generated adapter, no original flags contract is asserted
+		// beyond the normal Win64 ABI at this public COM boundary.
+		if (!a_passThrough && !a_observe) {
+			using Thunk = COMDrawEntry<COMEntryPolicy>;
+			auto privateTable = table;
+			COMEntryPolicy::targets = { reinterpret_cast<std::uintptr_t>(table.data()),
+				reinterpret_cast<DrawIndexedTarget>(base + kProbe),
+				reinterpret_cast<DrawTarget>(base + kProbe),
+				reinterpret_cast<DrawIndexedInstancedTarget>(base + kProbe) };
+			COMEntryPolicy::caller = 0;
+			COMEntryPolicy::originalTarget = 0;
+			COMEntryPolicy::observations = 0;
+			Capture direct{ privateTable.data() };
+			direct.poisonTable = poisonTable.data();
+			COMEntryPolicy::expectedContext = &direct;
+			switch (a_anchor.method) {
+			case Method::kDrawIndexed:
+				privateTable[slot] = reinterpret_cast<std::uintptr_t>(&Thunk::Indexed);
+				break;
+			case Method::kDraw:
+				privateTable[slot] = reinterpret_cast<std::uintptr_t>(&Thunk::Draw);
+				break;
+			case Method::kDrawIndexedInstanced:
+				privateTable[slot] = reinterpret_cast<std::uintptr_t>(&Thunk::Instanced);
+				break;
+			}
+			reinterpret_cast<Entry>(base + kOriginal)(&direct);
+			const auto expectedCaller = base + kOriginal + original.windowOffset + a_anchor.windowSize;
+			assert(COMEntryPolicy::caller == expectedCaller);
+			assert(COMEntryPolicy::originalTarget == base + kProbe);
+			assert(COMEntryPolicy::method == a_anchor.method && COMEntryPolicy::observations == 1);
+			assert(direct.calls == 1 && direct.args == reference.args && direct.method == reference.method);
+			assert(direct.targetMarker == 1 && direct.vtable == poisonTable.data());
+			assert(direct.continuation == kContinuation && (direct.entryRsp & 15u) == 8);
+			// Synthetic image base maps this fixture continuation to the real
+			// runtime-specific RVA. This is not live-image validation.
+			const auto syntheticBase = expectedCaller - a_anchor.ResumeRva();
+			assert(ResolveCOMDrawSite(a_version, syntheticBase, 0x4000000, COMEntryPolicy::caller, a_anchor.method) == a_anchor.site);
+			COMEntryPolicy::expectedContext = nullptr;
+			COMEntryPolicy::targets = {};
+		}
 		assert(RtlDeleteFunctionTable(functions));
 		assert(VirtualFree(page, 0, MEM_RELEASE));
 	}
