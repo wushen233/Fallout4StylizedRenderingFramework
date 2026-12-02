@@ -1,12 +1,26 @@
 #include "FaceSdfContract.h"
+#include "Render/FaceSdfShaderBindingContract.h"
 
 #include <array>
 #include <cassert>
 #include <limits>
+#include <map>
+#include <string>
 
 int main()
 {
 	using namespace cs::features::face_sdf;
+	using cs::engine::face_transport::HasFaceSdfProfileInputs;
+	std::map<std::string, std::string, std::less<>> defines{ { "FACE_SDF", "1" }, { "FACE", "1" }, { "SKINNED", "1" }, { "BLEND", "0" } };
+	assert(HasFaceSdfProfileInputs(defines));
+	defines["FO4_TERRAIN_BLENDING"] = "0";
+	assert(!HasFaceSdfProfileInputs(defines));
+	defines.erase("FO4_TERRAIN_BLENDING");
+	defines["FACE"] = "0";
+	assert(!HasFaceSdfProfileInputs(defines));
+	defines["FACE"] = "1";
+	defines.erase("SKINNED");
+	assert(!HasFaceSdfProfileInputs(defines));
 	assert(IsFacePassDescriptorCompatible(0x8000105Eu, true));    // Reviewed Face+Eye descriptor.
 	assert(!IsFacePassDescriptorCompatible(0x8000105Eu, false));  // Eye material is not Face role.
 	assert(!IsFacePassDescriptorCompatible(0x8000105Eu | cs::engine::prepass_technique::kSkinTint, true));

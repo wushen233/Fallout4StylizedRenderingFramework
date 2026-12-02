@@ -26,4 +26,5 @@ namespace cs::engine::face_transport::exact_draw
 	void RequestCOMDrawObservation() noexcept;
 	void InstallRequestedCOMDrawObservation(ID3D11Device* a_device, ID3D11DeviceContext* a_context);
 	bool IsCOMDrawObservationInstalled() noexcept;
+	void LogCOMDrawObservationState() noexcept;
 }

@@ -1,5 +1,6 @@
 #include "Log.h"
 #include "PCH.h"
+#include "Render/Engine.h"
 #include "Render/ExactDrawCOMBoundary.h"
 #include "Render/ExactDrawRuntimePreflight.h"
 #include "Render/ExactDrawWriterRuntime.h"
@@ -26,6 +27,8 @@ namespace cs::engine::face_transport::exact_draw
 		// One installation per process. Intentionally retained even on rollback
 		// because callers may have fetched a thunk before the rollback CAS.
 		std::atomic<const Binding*> g_binding{ nullptr };
+		thread_local std::uint64_t t_entries = 0;
+		thread_local std::array<std::uint64_t, 7> t_routeEntries{};
 
 		struct Policy
 		{
@@ -39,9 +42,13 @@ namespace cs::engine::face_transport::exact_draw
 			{
 				if (!g_installed.load(std::memory_order_acquire))
 					return;
+				++t_entries;
 				const auto* binding = g_binding.load(std::memory_order_acquire);
 				if (a_context != binding->context)
 					return;
+				const auto route = RuntimeWriterScope::CurrentRoute();
+				if (IsImmediateRoute(route))
+					++t_routeEntries[static_cast<std::size_t>(route)];
 				thread_local bool observing = false;
 				if (observing) {
 					RuntimeWriterScope::InvalidateCaptured();
@@ -94,6 +101,21 @@ namespace cs::engine::face_transport::exact_draw
 	void RequestCOMDrawObservation() noexcept { g_requested.store(true, std::memory_order_release); }
 
 	bool IsCOMDrawObservationInstalled() noexcept { return g_installed.load(std::memory_order_acquire); }
+
+	// Called only within the existing bounded writer-shadow log budget.
+	void LogCOMDrawObservationState() noexcept
+	{
+		if (!IsCOMDrawObservationInstalled())
+			return;
+		const auto* binding = g_binding.load(std::memory_order_acquire);
+		const auto live = ReadCOMDrawTargets(binding->context);
+		using Entry = COMDrawEntry<Policy>;
+		const auto route = RuntimeWriterScope::CurrentRoute();
+		L->info("Exact draw COM live: route={} same_context={} same_table={} indexed_slot={} draw_slot={} instanced_slot={} thread_entries={} route_entries={} coverage_verified=false",
+			static_cast<unsigned>(route), GetImmediateContext() == binding->context, live.table == binding->originals.table,
+			live.indexed == &Entry::Indexed, live.draw == &Entry::Draw, live.instanced == &Entry::Instanced,
+			t_entries, t_routeEntries[static_cast<std::size_t>(route)]);
+	}
 
 	void InstallRequestedCOMDrawObservation(ID3D11Device* a_device, ID3D11DeviceContext* a_context)
 	{

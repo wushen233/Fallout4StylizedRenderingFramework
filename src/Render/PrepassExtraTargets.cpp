@@ -944,8 +944,10 @@ namespace cs::engine
 		if (a_registration.targetId != ShaderInjectionTarget::kDeferredPrepass)
 			return;
 		a_registration.bind = [afterBind = std::move(a_afterBind)](ID3D11DeviceContext* a_context) {
-			BindTargets(a_context);
-			CaptureParallaxFaceTransportProducerView(a_context);
+			if (GetActiveShaderInjectionStage() == ShaderStage::kPixel) {
+				BindTargets(a_context);
+				CaptureParallaxFaceTransportProducerView(a_context);
+			}
 			if (afterBind)
 				afterBind(a_context);
 		};

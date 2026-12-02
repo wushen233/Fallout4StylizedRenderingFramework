@@ -4,6 +4,7 @@
 #include "LogThrottle.h"
 #include "Render/Engine.h"
 #include "Render/ExactDrawWriterRuntime.h"
+#include "Render/FaceSdfShaderBindingContract.h"
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/ForwardDraw.h"
 #include "Render/PrepassExtraTargets.h"
@@ -460,7 +461,8 @@ namespace cs::engine
 			std::uint8_t matches = 0;
 			bool resolved = false;
 			const PublishedTarget* published = nullptr;
-			// Set only when the engine will run the replacement pixel shader.
+			// Retain both variants only for stages actually substituted.
+			std::shared_ptr<NativeVariant> vertexVariant;
 			std::shared_ptr<NativeVariant> pixelVariant;
 			std::array<PendingCompile, 2> pending;
 
@@ -478,6 +480,7 @@ namespace cs::engine
 			a_entry.replaced = a_entry.native;
 			a_entry.matches = 0;
 			a_entry.published = nullptr;
+			a_entry.vertexVariant.reset();
 			a_entry.pixelVariant.reset();
 			a_entry.pending = {};
 			const auto& family = *a_entry.family;
@@ -496,18 +499,18 @@ namespace cs::engine
 						a_entry.pending[pendingCount++] = std::move(a_outcome.pending);
 				};
 
+				AcquireOutcome vertex;
 				AcquireOutcome pixel;
 				if (native.vertex && native.vertex->id == a_entry.vertexId) {
 					++a_entry.matches;
-					AcquireOutcome outcome;
 					if (auto* replacement =
 							AcquireNativeReplacementWrapper<RE::BSGraphics::VertexShader, ID3D11VertexShader>(
 								*a_plan, *target,
 								NativeVariantKey{ family, ShaderStage::kVertex, a_entry.vertexId },
-								native.vertex, &outcome)) {
+								native.vertex, &vertex)) {
 						a_entry.replaced.vertex = replacement;
 					}
-					notePending(outcome);
+					notePending(vertex);
 				}
 				if (native.pixel && native.pixel->id == a_entry.pixelId) {
 					++a_entry.matches;
@@ -524,6 +527,8 @@ namespace cs::engine
 				// Host-added interpolators cannot pair a replacement with a native stage.
 				if (requiresGraphicsPair && (a_entry.replaced.vertex == native.vertex || a_entry.replaced.pixel == native.pixel))
 					a_entry.replaced = native;
+				if (a_entry.replaced.vertex != native.vertex)
+					a_entry.vertexVariant = std::move(vertex.variant);
 				if (a_entry.replaced.pixel != native.pixel)
 					a_entry.pixelVariant = std::move(pixel.variant);
 			} catch (const std::exception& e) {
@@ -730,6 +735,31 @@ namespace cs::engine
 			return RuntimeWriterScope::BeginFlush(*lease);
 		}
 
+		// Restore the existing outer vertex capture scope only for the
+		// callback dispatch; its lifetime extends through the native draw.
+		// Do not create a short-lived VS scope that restores b8/t68 early.
+		void DispatchFaceSdfVertex(const ResolvedBinding& a_bound, ID3D11DeviceContext* a_context) noexcept
+		{
+			if (!a_context || a_bound.target != ShaderInjectionTarget::kDeferredPrepass || !a_bound.vertexVariant ||
+				!a_bound.pixelVariant || !a_bound.replaced.vertex ||
+				!face_transport::HasFaceSdfProfileInputs(a_bound.vertexVariant->effectiveDefines) ||
+				!face_transport::HasFaceSdfProfileInputs(a_bound.pixelVariant->effectiveDefines))
+				return;
+			auto* vertexBindings = t_bindings ? t_bindings->GetPrevious() : nullptr;
+			if (!t_bindings || t_bindings->GetStage() != ShaderStage::kPixel || !vertexBindings ||
+				vertexBindings->GetStage() != ShaderStage::kVertex)
+				return;
+			winrt::com_ptr<ID3D11VertexShader> actualVS;
+			UINT classes = 0;
+			a_context->VSGetShader(actualVS.put(), nullptr, &classes);
+			if (classes || actualVS.get() != reinterpret_cast<ID3D11VertexShader*>(a_bound.replaced.vertex->shader))
+				return;
+			const auto* variant = a_bound.vertexVariant.get();
+			const util::ScopedValue stageScope{ t_bindings, vertexBindings };
+			const util::ScopedValue variantScope{ t_activeVariant, variant };
+			DispatchPublishedTarget(*a_bound.published, ShaderStage::kVertex, a_context);
+		}
+
 		// No feature callbacks, bindings or extra Draw calls in this observer.
 		// The current caller still invokes it at the original flush/record point.
 		void ObserveWriter(ID3D11DeviceContext* a_context, const WriterObservation& a_writer, bool a_recordDraw, bool a_matchedFace) noexcept
@@ -755,6 +785,7 @@ namespace cs::engine
 		const bool prepassCandidate = writer.kind == face_transport::WriterObservationKind::kPrepassCandidate;
 		face_transport::MatchedFaceDispatchScope matchedFace(prepassCandidate && writer.expectedPS ? a_context : nullptr);
 		if (bound) {
+			DispatchFaceSdfVertex(*bound, a_context);
 			const auto* variant = bound->pixelVariant.get();
 			const util::ScopedValue scope{ t_activeVariant, variant };
 			DispatchTarget(*bound->published, a_context, variant->samplers.load(std::memory_order_relaxed));

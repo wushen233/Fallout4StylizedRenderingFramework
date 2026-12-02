@@ -370,6 +370,7 @@ namespace cs::engine
 				if (_writer.Attempted()) {
 					L->info("Face exact draw shadow: route={} state={} installed={} coverage_verified=false",
 						static_cast<unsigned>(ExactRoute(t_drawRoute)), static_cast<unsigned>(_writer.State()), face_transport::exact_draw::IsCOMDrawObservationInstalled());
+					face_transport::exact_draw::LogCOMDrawObservationState();
 				}
 				t_drawRoute = _previous;
 			}

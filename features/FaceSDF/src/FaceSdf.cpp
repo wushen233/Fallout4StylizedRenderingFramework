@@ -5,6 +5,7 @@
 #include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
+#include "Render/FaceSdfShaderBindingContract.h"
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/PrepassTechnique.h"
@@ -924,13 +925,8 @@ namespace cs::features
 		const auto* defines = engine::GetActiveShaderInjectionVariantDefines(engine::ShaderInjectionTarget::kDeferredPrepass);
 		if (!defines)
 			return;
-		const auto has = [&](std::string_view a_name) {
-			const auto it = defines->find(a_name);
-			return it != defines->end() && it->second != "0";
-		};
-		// Only the actual FACE/SKINNED variant declares FaceSdfProfile.
-		// Other variants may own b8 (notably TerrainBlendingDraw).
-		if (!has("FACE_SDF") || !has("FACE") || !has("SKINNED") || has("BLEND") || has("LANDSCAPE") || has("TESSELLATE_DISP_HEIGHT"))
+		// Both graphics stages must agree with the HLSL profile inputs.
+		if (!engine::face_transport::HasFaceSdfProfileInputs(*defines))
 			return;
 		const bool enabled = IsEnabled() && _resourcesReady.load(std::memory_order_acquire);
 		winrt::com_ptr<ID3D11Buffer> selectedConstants;
@@ -995,14 +991,19 @@ namespace cs::features
 			winrt::com_ptr<ID3D11Buffer> vs;
 			winrt::com_ptr<ID3D11Buffer> ps;
 			winrt::com_ptr<ID3D11ShaderResourceView> srv;
+			winrt::com_ptr<ID3D11ShaderResourceView> vsWitness;
+			winrt::com_ptr<ID3D11ShaderResourceView> psWitness;
 			winrt::com_ptr<ID3D11SamplerState> boundSampler;
 			a_context->VSGetConstantBuffers(render::kFaceSdfProfileConstantsSlot.first, 1, vs.put());
 			a_context->PSGetConstantBuffers(render::kFaceSdfProfileConstantsSlot.first, 1, ps.put());
 			a_context->PSGetShaderResources(render::kFaceSdfProfileTextureSlot.first, 1, srv.put());
 			a_context->PSGetSamplers(render::kFaceSdfSamplerSlot.first, 1, boundSampler.put());
-			L->info("Face SDF binding sample: route={} vs_b8={} ps_b8={} ps_t67={} ps_s6={} (callback-time only)",
+			a_context->VSGetShaderResources(render::kFaceSdfViewSnapshotSlot.first, 1, vsWitness.put());
+			a_context->PSGetShaderResources(render::kFaceSdfViewSnapshotSlot.first, 1, psWitness.put());
+			L->info("Face SDF binding sample: route={} vs_b8={} ps_b8={} ps_t67={} ps_s6={} matrix_witness={} vs_t68={} ps_t68={} (callback-time only)",
 				commandBufferRoute ? "command_buffer" : "immediate", vs.get() == constants, ps.get() == constants,
-				srv.get() == texture, sampler && boundSampler.get() == sampler);
+				srv.get() == texture, sampler && boundSampler.get() == sampler, matrixWitness != nullptr,
+				matrixWitness && vsWitness.get() == matrixWitness, matrixWitness && psWitness.get() == matrixWitness);
 		}
 	}
 
