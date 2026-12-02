@@ -75,6 +75,7 @@ jobs:
 
   build:
     name: Windows Release
+    needs: lint
     runs-on: windows-latest
     permissions:
       contents: read
