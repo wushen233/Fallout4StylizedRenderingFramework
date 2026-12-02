@@ -45,7 +45,7 @@ namespace cs::features
 		void OnDataLoaded() override;
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view) noexcept override;
+		void OnDebugViewSelected(std::uint32_t) noexcept override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(telemetry::Sink&) const override;
 
@@ -129,6 +129,8 @@ namespace cs::features
 		std::atomic<std::uint64_t> _profilesDiscovered{ 0 };
 		std::atomic<std::uint64_t> _profileFilesDiscovered{ 0 };
 		std::atomic<std::uint64_t> _profilesParsed{ 0 };
+		// All Face-specific routes and the RT6 contributor must register before D3D initialization.
+		std::atomic_bool _faceRegistrationsReady{ false };
 		std::atomic_bool _resourcesReady{ false };
 		winrt::com_ptr<ID3D11Buffer> _drawConstantsOff;
 		winrt::com_ptr<ID3D11Buffer> _consumerConstants;

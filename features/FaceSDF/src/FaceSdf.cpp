@@ -374,7 +374,7 @@ namespace cs::features
 		}
 		_transportTarget = *target;
 		_hasTransportTarget = true;
-		ShaderInjectionFeature::_registrationsReady.store(true, std::memory_order_release);
+		_faceRegistrationsReady.store(true, std::memory_order_release);
 	}
 
 	void FaceSDF::OnDataLoaded()
@@ -420,9 +420,9 @@ namespace cs::features
 			_resourcesReady.store(false, std::memory_order_release);
 			_consumerReady.store(false, std::memory_order_release);
 		};
-		if (!ShaderInjectionFeature::_registrationsReady.load(std::memory_order_acquire) || !a_device) {
+		if (!_faceRegistrationsReady.load(std::memory_order_acquire) || !a_device) {
 			L->error("Face SDF D3D11 initialization unavailable: registration_ready={} device_present={}",
-				ShaderInjectionFeature::_registrationsReady.load(std::memory_order_acquire), a_device != nullptr);
+				_faceRegistrationsReady.load(std::memory_order_acquire), a_device != nullptr);
 			markDdsFailure(face_sdf::DdsLoadState::kDeviceUnavailable, true);
 			LogFinalReadinessIfComplete();
 			return;
@@ -1064,7 +1064,7 @@ namespace cs::features
 
 	bool FaceSDF::ValidateInjectionPrerequisites(std::string& a_error)
 	{
-		if (!ShaderInjectionFeature::_registrationsReady.load(std::memory_order_acquire)) {
+		if (!_faceRegistrationsReady.load(std::memory_order_acquire)) {
 			a_error = "Face SDF routes and RT6 contributor are unavailable";
 			return false;
 		}
@@ -1232,9 +1232,11 @@ namespace cs::features
 		return views;
 	}
 
-	void FaceSDF::SetDebugView(std::string_view a_view) noexcept
+	void FaceSDF::OnDebugViewSelected(std::uint32_t) noexcept
 	{
-		const bool selected = a_view == "producer_payload";
+		const auto index = GetDebugView();
+		const auto views = GetDebugViews();
+		const bool selected = index != 0 && index <= views.size() && views[index - 1].id == "producer_payload";
 		_producerDebugSelected.store(selected, std::memory_order_release);
 		if (!selected)
 			_publishedDebugPayload.store(nullptr, std::memory_order_release);
