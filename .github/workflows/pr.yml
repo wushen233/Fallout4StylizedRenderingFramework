@@ -60,8 +60,18 @@ jobs:
           exit $failed
 
       - name: clang-format check
+        id: format-check
         shell: pwsh
         run: ./scripts/format.ps1 -Check
+
+      # The original check still fails the job. Only the disposable lint
+      # checkout is formatted here to expose the complete required diff.
+      - name: Show required formatting changes
+        if: failure() && steps.format-check.outcome == 'failure'
+        shell: pwsh
+        run: |
+          ./scripts/format.ps1
+          git --no-pager diff --no-ext-diff
 
   build:
     name: Windows Release

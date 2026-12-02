@@ -125,10 +125,10 @@ namespace cs::engine::face_transport::exact_draw
 		// Pin both executable modules and retain this exact context for the
 		// process lifetime. No executable-page writes or shadow-vtable sizing.
 		HMODULE pinnedOriginal{}, pinnedSelf{};
-		if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-				reinterpret_cast<LPCWSTR>(originals.indexed), &pinnedOriginal) || pinnedOriginal != d3d11 ||
-			!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-				reinterpret_cast<LPCWSTR>(&InstallRequestedCOMDrawObservation), &pinnedSelf))
+		constexpr DWORD pinFlags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN;
+		if (!GetModuleHandleExW(pinFlags, reinterpret_cast<LPCWSTR>(originals.indexed), &pinnedOriginal) || pinnedOriginal != d3d11)
+			return reject("module_pin");
+		if (!GetModuleHandleExW(pinFlags, reinterpret_cast<LPCWSTR>(&InstallRequestedCOMDrawObservation), &pinnedSelf))
 			return reject("module_pin");
 		const auto current = ReadCOMDrawTargets(a_context);
 		if (current.table != originals.table || current.indexed != originals.indexed || current.draw != originals.draw ||
