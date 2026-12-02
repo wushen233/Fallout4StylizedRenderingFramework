@@ -7,6 +7,7 @@
 #include "Render/FaceSdfShaderBindingContract.h"
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/ForwardDraw.h"
+#include "Render/ImmediateTerrainDraw.h"
 #include "Render/PrepassExtraTargets.h"
 #include "Render/RendererContext.h"
 #include "Render/RuntimeCallback.h"
@@ -234,6 +235,7 @@ namespace cs::engine
 
 	void InvalidateShaderInjectionBindings() noexcept
 	{
+		face_transport::InvalidateImmediateTerrainDraw();
 		face_transport::exact_draw::RuntimeWriterScope::InvalidateCaptured();
 		InvalidateFrameBindings();
 		ReleaseSamplerOverrides(GetEngineShadowState());
@@ -242,6 +244,7 @@ namespace cs::engine
 
 	void ClearBoundShaderBinding() noexcept
 	{
+		face_transport::InvalidateImmediateTerrainDraw();
 		face_transport::exact_draw::RuntimeWriterScope::InvalidateCaptured();
 		t_bound = nullptr;
 	}

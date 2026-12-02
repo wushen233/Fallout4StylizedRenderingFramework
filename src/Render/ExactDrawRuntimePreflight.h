@@ -24,6 +24,7 @@ namespace cs::engine::face_transport::exact_draw
 	// Only after the route installer has validated all seven anchors.
 	std::optional<COMAnchorGroup> RevalidateCOMAnchorGroup();
 	void RequestCOMDrawObservation() noexcept;
+	bool IsCOMDrawObservationPending() noexcept;
 	void InstallRequestedCOMDrawObservation(ID3D11Device* a_device, ID3D11DeviceContext* a_context);
 	bool IsCOMDrawObservationInstalled() noexcept;
 	void LogCOMDrawObservationState() noexcept;

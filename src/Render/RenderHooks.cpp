@@ -9,6 +9,7 @@
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/FrameProfiler.h"
 #include "Render/HookRegistry.h"
+#include "Render/ImmediateTerrainDraw.h"
 #include "Render/PrepassExtraTargets.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjection.h"
@@ -248,6 +249,13 @@ namespace cs::engine
 			{
 				MarkRegistrationClosed();
 				Dispatch(g_preDeferredPrePass, "Deferred prepass pre");
+				// Install once after device bootstrap and first prepass setup,
+				// not while the runtime is still initializing its context table.
+				if (face_transport::exact_draw::IsCOMDrawObservationPending()) {
+					render::RunRenderCallback(nullptr, "Exact draw COM diagnostic installation", [] {
+						face_transport::exact_draw::InstallRequestedCOMDrawObservation(GetDevice(), GetImmediateContext());
+					});
+				}
 				func();
 				Dispatch(g_postDeferredPrePass, "Deferred prepass post");
 			}
@@ -307,6 +315,8 @@ namespace cs::engine
 
 		thread_local DrawRoute t_drawRoute = DrawRoute::kNone;
 		thread_local face_transport::ColorInvalidationRequest* t_colorInvalidationRequest = nullptr;
+		using ImmediateTerrainQueue = face_transport::ImmediateTerrainQueue<face_transport::ImmediateTerrainDraw>;
+		thread_local ImmediateTerrainQueue* t_immediateTerrainQueue = nullptr;
 		struct CommandBufferReplayDrawState
 		{
 			bool active = false;
@@ -360,8 +370,11 @@ namespace cs::engine
 		{
 		public:
 			explicit DrawRouteScope(DrawRoute a_route) noexcept :
-				_previous(std::exchange(t_drawRoute, a_route)), _writer(ExactRoute(a_route))
+				_previous(std::exchange(t_drawRoute, a_route)), _writer(ExactRoute(a_route)),
+				_previousTerrain(std::exchange(t_immediateTerrainQueue, &_terrain))
 			{
+				if (_previousTerrain && _previousTerrain->Reject())
+					face_transport::ReportImmediateTerrainDraw(false);
 				if (const auto* state = GetGraphicsState())
 					BeginShaderInjectionFrame(state->frameCount);
 			}
@@ -372,6 +385,8 @@ namespace cs::engine
 						static_cast<unsigned>(ExactRoute(t_drawRoute)), static_cast<unsigned>(_writer.State()), face_transport::exact_draw::IsCOMDrawObservationInstalled());
 					face_transport::exact_draw::LogCOMDrawObservationState();
 				}
+				face_transport::InvalidateImmediateTerrainDraw();
+				t_immediateTerrainQueue = _previousTerrain;
 				t_drawRoute = _previous;
 			}
 
@@ -381,6 +396,8 @@ namespace cs::engine
 		private:
 			DrawRoute _previous;
 			RuntimeWriterScope _writer;
+			ImmediateTerrainQueue _terrain;
+			ImmediateTerrainQueue* _previousTerrain;
 			// The vertex capture scope must outlive the actual draw, just like the pixel scope.
 			ScopedShaderInjectionBindings _vertexBindings{ ShaderStage::kVertex };
 			ScopedPixelShaderInjectionBindings _bindings;
@@ -439,6 +456,8 @@ namespace cs::engine
 				const bool dispatches = g_deferredDrawAnchorInstalled && t_drawRoute != DrawRoute::kNone && t_drawRoute != DrawRoute::kCommandBuffer;
 				const bool observeWriter = face_transport::ShouldObserveImmediateWriter(a_outputStateOnly, a_compute, t_drawRoute == DrawRoute::kCommandBufferRecord);
 				const bool captureExact = RuntimeWriterScope::RegisterFlush(dispatches && observeWriter);
+				if (!captureExact)
+					face_transport::InvalidateImmediateTerrainDraw();
 				const ScopedEngineDrawFlush flush(a_outputStateOnly, a_compute, dispatches);
 				func(a_outputStateOnly, a_compute);
 				if (g_drawProfilingInstalled && !a_outputStateOnly && !a_compute)
@@ -446,7 +465,12 @@ namespace cs::engine
 				if (dispatches) {
 					auto* rendererData = RE::BSGraphics::GetRendererData();
 					auto* context = rendererData ? reinterpret_cast<ID3D11DeviceContext*>(rendererData->context) : nullptr;
+					auto* terrain = t_immediateTerrainQueue;
+					if (captureExact && terrain)
+						terrain->BeginFlush();
 					DispatchInjectionsForBoundPixelShader(context, observeWriter, false, captureExact);
+					if (terrain)
+						terrain->EndFlush();
 				}
 			}
 			static inline REL::Relocation<decltype(&RE::BSGraphics::SetDirtyStates)> func;
@@ -1163,9 +1187,85 @@ namespace cs::engine
 		return RegisterPrepassHold(a_predicate, std::move(a_replay), a_priority, &a_owner);
 	}
 
+	void face_transport::ReportImmediateTerrainDraw(bool a_executed) noexcept
+	{
+		ObserveParallaxFaceTransportTerrainEvent(a_executed ? TerrainEvent::kExecuted : TerrainEvent::kExecutionRejected);
+		if (!a_executed)
+			NotifyParallaxFaceTransportUnsupportedWriter(WriterVetoReason::kTerrainExecutionRejected);
+	}
+
+	void face_transport::InvalidateImmediateTerrainDraw() noexcept
+	{
+		if (t_immediateTerrainQueue && t_immediateTerrainQueue->InvalidateCaptured())
+			ReportImmediateTerrainDraw(false);
+	}
+
+	bool face_transport::HasPendingImmediateTerrainDraw() noexcept
+	{
+		return t_immediateTerrainQueue && t_immediateTerrainQueue->Pending();
+	}
+
+	std::optional<face_transport::ImmediateTerrainDraw> face_transport::TakeImmediateTerrainDraw(
+		ID3D11DeviceContext* a_context, std::optional<exact_draw::Site> a_site, exact_draw::Method a_method) noexcept
+	{
+		if (!t_immediateTerrainQueue)
+			return std::nullopt;
+		const auto* pending = t_immediateTerrainQueue->Pending();
+		if (!pending)
+			return std::nullopt;
+		const auto lease = GetExactDrawWritingLease(a_context);
+		winrt::com_ptr<ID3D11PixelShader> actualPS;
+		UINT classes = 0;
+		if (a_context && a_context == pending->request.context)
+			a_context->PSGetShader(actualPS.put(), nullptr, &classes);
+		const bool matches = a_site && exact_draw::RouteMatches(ExactRoute(t_drawRoute), *a_site, a_method) &&
+		                     lease && *lease == pending->lease && a_context == pending->request.context &&
+		                     actualPS && actualPS.get() == pending->expectedPS.get() && classes == 0;
+		auto result = t_immediateTerrainQueue->Take(matches);
+		if (!result)
+			ReportImmediateTerrainDraw(false);
+		return result;
+	}
+
+	bool face_transport::CompleteImmediateTerrainDraw(const ImmediateTerrainDraw& a_draw) noexcept
+	{
+		if (!t_immediateTerrainQueue || a_draw.owner != t_immediateTerrainQueue)
+			return false;
+		const auto lease = GetExactDrawWritingLease(a_draw.request.context);
+		winrt::com_ptr<ID3D11PixelShader> actualPS;
+		UINT classes = 0;
+		a_draw.request.context->PSGetShader(actualPS.put(), nullptr, &classes);
+		return t_immediateTerrainQueue->Complete(exact_draw::IsCOMDrawObservationInstalled() &&
+		                                         lease && *lease == a_draw.lease && classes == 0 &&
+		                                         actualPS.get() == a_draw.expectedPS.get());
+	}
+
 	bool QueueTerrainColorInvalidation(const face_transport::ColorInvalidationRequest& a_request) noexcept
 	{
 		using face_transport::TerrainEvent;
+		if (face_transport::exact_draw::IsImmediateRoute(ExactRoute(t_drawRoute))) {
+			if (!face_transport::exact_draw::IsCOMDrawObservationInstalled() || !t_immediateTerrainQueue ||
+				!ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kDeferredPrepass, "FO4_TERRAIN_BLENDING")) {
+				ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueueWrongRoute);
+				return false;
+			}
+			const auto lease = GetExactDrawWritingLease(a_request.context);
+			if (!lease || lease->payloadView != a_request.target || !a_request.shader || !a_request.blend ||
+				!a_request.depth || !a_request.objectDepth || !a_request.colorConstants) {
+				ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueueNoScope);
+				return false;
+			}
+			winrt::com_ptr<ID3D11PixelShader> expectedPS;
+			UINT classes = 0;
+			a_request.context->PSGetShader(expectedPS.put(), nullptr, &classes);
+			if (!expectedPS || classes || !t_immediateTerrainQueue->Queue({ a_request, *lease, std::move(expectedPS), t_immediateTerrainQueue })) {
+				face_transport::InvalidateImmediateTerrainDraw();
+				ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueueOccupied);
+				return false;
+			}
+			ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueued);
+			return true;
+		}
 		if (t_drawRoute != DrawRoute::kCommandBufferRecord) {
 			ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueueWrongRoute);
 			return false;

@@ -12,7 +12,6 @@
 #include "Menu/Menu.h"
 #include "Render/Annotation.h"
 #include "Render/ExactDrawCOMBoundary.h"
-#include "Render/ExactDrawRuntimePreflight.h"
 #include "Render/FrameProfiler.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SharedData.h"
@@ -227,9 +226,6 @@ namespace cs::d3d11
 			// features must see the frozen delivery path before the first frame
 			InvokeOwner("FeatureManager shader-injection validation", [&] {
 				FeatureManager::Get().ValidateShaderInjectionsAll();
-			});
-			InvokeOwner("Exact draw COM diagnostic installation", [&] {
-				engine::face_transport::exact_draw::InstallRequestedCOMDrawObservation(*a_device, *a_immediateContext);
 			});
 			InvokeOwner("Debug-view selection", [] {
 				Menu::Get().ApplyDebugViewSelections();

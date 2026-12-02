@@ -7,6 +7,57 @@
 
 namespace cs::features::face_sdf
 {
+	// Schedule by distinct accepted frame, not publication callback count.
+	// A long absence or new resource restarts warm-up, not the process budget.
+	struct PayloadReadbackSchedule
+	{
+		static constexpr unsigned kSessionBudget = 6;
+		static constexpr unsigned kProcessBudget = 18;
+		unsigned processAttempts{};
+		unsigned sessionAttempts{};
+		unsigned acceptedFrames{};
+		unsigned nextSample = 30;
+		std::uint32_t lastFrame{};
+		std::uint64_t generation{};
+		bool selected{};
+		bool seen{};
+
+		void SetSelected(bool a_selected) noexcept
+		{
+			if (selected == a_selected)
+				return;
+			selected = a_selected;
+			sessionAttempts = 0;
+			acceptedFrames = 0;
+			nextSample = 30;
+			seen = false;
+		}
+
+		bool ObserveAccepted(std::uint32_t a_frame, std::uint64_t a_generation) noexcept
+		{
+			if (!selected || !a_generation || sessionAttempts >= kSessionBudget || processAttempts >= kProcessBudget)
+				return false;
+			if (!seen || generation != a_generation || a_frame < lastFrame || a_frame - lastFrame > 120) {
+				seen = true;
+				generation = a_generation;
+				acceptedFrames = 0;
+				nextSample = 30;
+			} else if (a_frame == lastFrame) {
+				return false;
+			}
+			lastFrame = a_frame;
+			++acceptedFrames;
+			return acceptedFrames >= nextSample;
+		}
+
+		void ConsumeAttempt() noexcept
+		{
+			++sessionAttempts;
+			++processAttempts;
+			nextSample = acceptedFrames + (sessionAttempts == 1 ? 120u : sessionAttempts == 2 ? 300u : 600u);
+		}
+	};
+
 	struct PayloadPixelStats
 	{
 		std::uint64_t pixels = 0;

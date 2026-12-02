@@ -125,18 +125,32 @@ namespace cs::engine::face_transport::exact_draw
 	template <class Policy>
 	struct COMDrawEntry
 	{
+		template <class Draw>
+		static void Forward(ID3D11DeviceContext* a_context, std::uintptr_t a_original, std::uintptr_t a_caller,
+			Method a_method, Draw&& a_draw) noexcept
+		{
+			if constexpr (requires { Policy::ForwardDraw(a_context, a_original, a_caller, a_method, a_draw); }) {
+				Policy::ForwardDraw(a_context, a_original, a_caller, a_method, a_draw);
+			} else {
+				Policy::Observe(a_context, a_original, a_caller, a_method);
+				a_draw();
+			}
+		}
+
 		static __declspec(noinline) void STDMETHODCALLTYPE Indexed(ID3D11DeviceContext* a_context, UINT a_count, UINT a_start, INT a_base) noexcept
 		{
 			const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
 			const auto original = Policy::Targets().indexed;
-			ForwardCOMDrawIndexed(original, a_context, caller, a_count, a_start, a_base, &Policy::Observe);
+			Forward(a_context, reinterpret_cast<std::uintptr_t>(original), caller, Method::kDrawIndexed,
+				[&]() noexcept { original(a_context, a_count, a_start, a_base); });
 		}
 
 		static __declspec(noinline) void STDMETHODCALLTYPE Draw(ID3D11DeviceContext* a_context, UINT a_count, UINT a_start) noexcept
 		{
 			const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
 			const auto original = Policy::Targets().draw;
-			ForwardCOMDraw(original, a_context, caller, a_count, a_start, &Policy::Observe);
+			Forward(a_context, reinterpret_cast<std::uintptr_t>(original), caller, Method::kDraw,
+				[&]() noexcept { original(a_context, a_count, a_start); });
 		}
 
 		static __declspec(noinline) void STDMETHODCALLTYPE Instanced(ID3D11DeviceContext* a_context, UINT a_count, UINT a_instances,
@@ -144,7 +158,8 @@ namespace cs::engine::face_transport::exact_draw
 		{
 			const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
 			const auto original = Policy::Targets().instanced;
-			ForwardCOMDrawIndexedInstanced(original, a_context, caller, a_count, a_instances, a_start, a_base, a_startInstance, &Policy::Observe);
+			Forward(a_context, reinterpret_cast<std::uintptr_t>(original), caller, Method::kDrawIndexedInstanced,
+				[&]() noexcept { original(a_context, a_count, a_instances, a_start, a_base, a_startInstance); });
 		}
 	};
 }

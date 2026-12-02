@@ -179,6 +179,30 @@ namespace
 
 int main()
 {
+	cs::features::face_sdf::PayloadReadbackSchedule schedule;
+	schedule.SetSelected(true);
+	for (std::uint32_t frame = 0; frame < 29; ++frame) {
+		CHECK(!schedule.ObserveAccepted(frame, 1));
+		CHECK(!schedule.ObserveAccepted(frame, 1));
+	}
+	CHECK(schedule.ObserveAccepted(29, 1));
+	schedule.ConsumeAttempt();
+	for (std::uint32_t frame = 30; frame < 149; ++frame)
+		CHECK(!schedule.ObserveAccepted(frame, 1));
+	CHECK(schedule.ObserveAccepted(149, 1));
+	schedule.ConsumeAttempt();
+	CHECK(!schedule.ObserveAccepted(1000, 1));
+	for (std::uint32_t frame = 1001; frame < 1029; ++frame)
+		CHECK(!schedule.ObserveAccepted(frame, 1));
+	CHECK(schedule.ObserveAccepted(1029, 1));
+	schedule.ConsumeAttempt();
+	schedule.SetSelected(false);
+	CHECK(!schedule.ObserveAccepted(1030, 1));
+	schedule.SetSelected(true);
+	CHECK(schedule.sessionAttempts == 0 && schedule.processAttempts == 3);
+	CHECK(!schedule.ObserveAccepted(1030, 2));
+	schedule.processAttempts = decltype(schedule)::kProcessBudget;
+	CHECK(!schedule.ObserveAccepted(1031, 2));
 	// Two rows, each with padding. A nonzero B byte is not necessarily valid.
 	const std::array<std::uint8_t, 24> rgba{
 		255, 0, 0, 255, 255, 0, 255, 255, 99, 99, 99, 99,

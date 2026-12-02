@@ -4,6 +4,7 @@
 #include "Render/ExactDrawCOMBoundary.h"
 #include "Render/ExactDrawRuntimePreflight.h"
 #include "Render/ExactDrawWriterRuntime.h"
+#include "Render/ImmediateTerrainDraw.h"
 
 #include <atomic>
 #include <d3d11_4.h>
@@ -16,6 +17,7 @@ namespace cs::engine::face_transport::exact_draw
 		auto* L = cs::log::Get("cs.hooks.exactdraw");
 		std::atomic_bool g_requested{ false };
 		std::atomic_bool g_installed{ false };
+		std::atomic_bool g_attempted{ false };
 
 		struct Binding
 		{
@@ -35,6 +37,29 @@ namespace cs::engine::face_transport::exact_draw
 			static const COMDrawTargets& Targets() noexcept
 			{
 				return g_binding.load(std::memory_order_acquire)->originals;
+			}
+
+			template <class Draw>
+			static void ForwardDraw(ID3D11DeviceContext* a_context, std::uintptr_t a_original, std::uintptr_t a_caller,
+				Method a_method, Draw&& a_draw) noexcept
+			{
+				std::optional<ImmediateTerrainDraw> terrain;
+				if (g_installed.load(std::memory_order_acquire) && HasPendingImmediateTerrainDraw()) {
+					const auto* binding = g_binding.load(std::memory_order_acquire);
+					if (a_context == binding->context && IsImmediateRoute(RuntimeWriterScope::CurrentRoute())) {
+						const auto& anchors = binding->anchors;
+						const auto site = ResolveCOMDrawSite(anchors.runtime, anchors.imageBase, anchors.imageSize, a_caller, a_method);
+						terrain = TakeImmediateTerrainDraw(a_context, site, a_method);
+					} else {
+						InvalidateImmediateTerrainDraw();
+					}
+				}
+				Observe(a_context, a_original, a_caller, a_method);
+				a_draw();
+				if (terrain) {
+					const bool executed = CompleteImmediateTerrainDraw(*terrain) && ExecuteColorInvalidation(terrain->request, a_draw);
+					ReportImmediateTerrainDraw(executed);
+				}
 			}
 
 			static void Observe(ID3D11DeviceContext* a_context, std::uintptr_t a_original,
@@ -100,6 +125,11 @@ namespace cs::engine::face_transport::exact_draw
 
 	void RequestCOMDrawObservation() noexcept { g_requested.store(true, std::memory_order_release); }
 
+	bool IsCOMDrawObservationPending() noexcept
+	{
+		return g_requested.load(std::memory_order_acquire) && !g_attempted.load(std::memory_order_acquire);
+	}
+
 	bool IsCOMDrawObservationInstalled() noexcept { return g_installed.load(std::memory_order_acquire); }
 
 	// Called only within the existing bounded writer-shadow log budget.
@@ -115,11 +145,17 @@ namespace cs::engine::face_transport::exact_draw
 			static_cast<unsigned>(route), GetImmediateContext() == binding->context, live.table == binding->originals.table,
 			live.indexed == &Entry::Indexed, live.draw == &Entry::Draw, live.instanced == &Entry::Instanced,
 			t_entries, t_routeEntries[static_cast<std::size_t>(route)]);
+		if (live.table != binding->originals.table || live.indexed != &Entry::Indexed ||
+			live.draw != &Entry::Draw || live.instanced != &Entry::Instanced) {
+			g_installed.store(false, std::memory_order_release);
+			L->warn("Exact draw COM ownership lost: original_indexed={} original_draw={} original_instanced={} observer_disabled=true retry=false",
+				live.indexed == binding->originals.indexed, live.draw == binding->originals.draw, live.instanced == binding->originals.instanced);
+		}
 	}
 
 	void InstallRequestedCOMDrawObservation(ID3D11Device* a_device, ID3D11DeviceContext* a_context)
 	{
-		if (!g_requested.load(std::memory_order_acquire))
+		if (!IsCOMDrawObservationPending() || g_attempted.exchange(true, std::memory_order_acq_rel))
 			return;
 		const auto reject = [](std::string_view a_reason) {
 			L->warn("Exact draw COM install: installed=false reason={} coverage_verified=false", a_reason);
@@ -170,7 +206,7 @@ namespace cs::engine::face_transport::exact_draw
 		const auto result = InstallCOMSlots(patches);
 		const bool installed = result == COMSlotInstallResult::kInstalled;
 		g_installed.store(installed, std::memory_order_release);
-		L->info("Exact draw COM install: installed={} result={} table={:#x} process_lifetime=true coverage_verified=false",
+		L->info("Exact draw COM install: installed={} result={} table={:#x} phase=first_prepass process_lifetime=true coverage_verified=false",
 			installed, static_cast<unsigned>(result), originals.table);
 	}
 }

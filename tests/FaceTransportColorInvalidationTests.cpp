@@ -4,6 +4,7 @@
 #include "Render/ExactDrawWriterToken.h"
 #include "Render/FaceTransportColorInvalidation.h"
 #include "Render/FaceTransportOutputStateWitness.h"
+#include "Render/ImmediateTerrainDraw.h"
 
 #ifdef NDEBUG
 #	undef NDEBUG
@@ -231,6 +232,48 @@ namespace
 
 int main()
 {
+	{
+		using cs::engine::face_transport::ImmediateTerrainQueue;
+		ImmediateTerrainQueue<int> ready;
+		assert(!ready.InvalidateCaptured());
+		assert(ready.BeginFlush());
+		assert(ready.Queue(42));
+		ready.EndFlush();
+		const auto request = ready.Take(true);
+		assert(request && *request == 42);
+		assert(ready.Complete(true));
+		assert(!ready.BeginFlush());
+		assert(!ready.Take(true));
+
+		ImmediateTerrainQueue<int> wrongSite;
+		assert(wrongSite.BeginFlush());
+		assert(wrongSite.Queue(7));
+		wrongSite.EndFlush();
+		assert(!wrongSite.Take(false));
+		assert(!wrongSite.Take(true));
+
+		ImmediateTerrainQueue<int> repeated;
+		assert(repeated.BeginFlush());
+		assert(repeated.Queue(7));
+		assert(!repeated.Queue(8));
+		repeated.EndFlush();
+		assert(!repeated.Take(true));
+
+		ImmediateTerrainQueue<int> nested;
+		assert(nested.BeginFlush());
+		assert(nested.Queue(9));
+		nested.EndFlush();
+		assert(nested.Take(true));
+		assert(nested.Reject());
+		assert(!nested.Complete(true));
+
+		ImmediateTerrainQueue<int> changed;
+		assert(changed.BeginFlush());
+		assert(changed.Queue(9));
+		assert(changed.InvalidateCaptured());
+		changed.EndFlush();
+		assert(!changed.Take(true));
+	}
 	using namespace cs::engine::face_transport;
 	winrt::com_ptr<ID3D11Device> device;
 	winrt::com_ptr<ID3D11DeviceContext> context;

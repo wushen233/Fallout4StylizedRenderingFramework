@@ -84,7 +84,7 @@ namespace cs::features
 		auto* L = cs::log::Get("cs.feature.facesdf");
 		constexpr std::size_t kSelectionStackCapacity = 16;
 
-		// Render-thread only. Three attempts per process, no blocking Map/Flush.
+		// Render-thread only. Warmed-up, spaced samples; no blocking Map/Flush.
 		// The copy is taken after successful RT6 publication, not at UI display time.
 		struct DebugPayloadProbe
 		{
@@ -93,11 +93,12 @@ namespace cs::features
 			std::uint64_t publication = 0;
 			std::uint64_t generation = 0;
 			std::uint32_t frame = 0;
-			unsigned attempts = 0;
+			face_sdf::PayloadReadbackSchedule schedule;
 			unsigned polls = 0;
 
 			void Poll(bool a_selected) noexcept
 			{
+				schedule.SetSelected(a_selected);
 				if (!staging)
 					return;
 				if (!a_selected || context != engine::GetImmediateContext() || ++polls > 120) {
@@ -127,7 +128,8 @@ namespace cs::features
 
 			void Queue(ID3D11ShaderResourceView* a_srv, const engine::PrepassExtraTargetPublication& a_publication) noexcept
 			{
-				if (staging || attempts >= 3 || !a_srv)
+				const bool due = schedule.ObserveAccepted(a_publication.frameSerial, a_publication.resourceGeneration);
+				if (staging || !due || !a_srv)
 					return;
 				auto* current = engine::GetImmediateContext();
 				auto* device = engine::GetDevice();
@@ -147,7 +149,7 @@ namespace cs::features
 				if (sourceDevice.get() != device || desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM || desc.SampleDesc.Count != 1 ||
 					desc.MipLevels != 1 || desc.ArraySize != 1 || !desc.Width || !desc.Height || desc.Width > 4096 || desc.Height > 4096)
 					return;
-				++attempts;
+				schedule.ConsumeAttempt();
 				desc.Usage = D3D11_USAGE_STAGING;
 				desc.BindFlags = 0;
 				desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
