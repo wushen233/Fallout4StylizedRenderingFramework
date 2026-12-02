@@ -43,10 +43,26 @@ try {
                 $prBaseIntegration = 'direct'
             } else {
                 $stackParents = (Read-Git rev-list --parents -n 1 $parents[1]).Trim() -split ' '
-                if ($stackParents.Count -ne 3 -or $stackParents[2] -cne $prBase) {
+                if ($stackParents.Count -ne 3) {
                     throw 'Checkout is not the expected PR merge commit'
                 }
-                $prBaseIntegration = 'stacked'
+                if ($stackParents[2] -ceq $prBase) {
+                    $prBaseIntegration = 'stacked'
+                } else {
+                    # A completed upstream integration may add a second merge
+                    # wrapper around the tested stacked base. Accept only the
+                    # exact right-parent chain, a content-neutral outer wrapper,
+                    # and a head already containing the inner integration.
+                    $inner = $stackParents[2]
+                    $innerParents = (Read-Git rev-list --parents -n 1 $inner).Trim() -split ' '
+                    if ($innerParents.Count -ne 3 -or $innerParents[2] -cne $prBase -or
+                        (Read-Git rev-parse "$($parents[1])^{tree}").Trim() -cne (Read-Git rev-parse "$inner^{tree}").Trim() -or
+                        (Read-Git merge-base $inner $prHead).Trim() -cne $inner -or
+                        $sourceTree -cne (Read-Git rev-parse "$prHead^{tree}").Trim()) {
+                        throw 'Checkout is not the expected PR merge commit'
+                    }
+                    $prBaseIntegration = 'stacked_content_neutral_wrapper'
+                }
             }
             $headTree = (Read-Git rev-parse "$prHead^{tree}").Trim()
             $sameTree = $sourceTree -ceq $headTree

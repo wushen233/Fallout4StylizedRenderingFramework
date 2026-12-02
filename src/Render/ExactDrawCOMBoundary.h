@@ -52,7 +52,13 @@ namespace cs::engine::face_transport::exact_draw
 		void* replacement{};
 	};
 
-	enum class COMSlotInstallResult { kInstalled, kRejected, kRolledBack, kRollbackConflict };
+	enum class COMSlotInstallResult
+	{
+		kInstalled,
+		kRejected,
+		kRolledBack,
+		kRollbackConflict
+	};
 
 	inline COMSlotInstallResult InstallCOMSlots(const std::array<COMSlotPatch, 3>& a_slots) noexcept
 	{
