@@ -45,11 +45,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool LODBlending::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
-	}
-
 	void LODBlending::Load()
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this)) {
@@ -60,20 +55,13 @@ namespace cs::features
 			FailLoad("LOD Blending prepass draw classifier installation failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void LODBlending::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
 		a_sink
-			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed))
-			.Field("registrations_ready", _registrationsReady.load(std::memory_order_relaxed));
+			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed));
 		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassLaneComponent::kX, "lod");
-	}
-
-	std::string_view LODBlending::GetRegistrationFailureMessage() const
-	{
-		return "shader contributions did not all register";
 	}
 
 	bool LODBlending::ValidateInjectionPrerequisites(std::string& a_error)
@@ -113,10 +101,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(LODBlending::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<LODBlending> _autoRegister;
 	}
 }

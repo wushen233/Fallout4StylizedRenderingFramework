@@ -35,11 +35,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool VanillaPBR::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
-	}
-
 	void VanillaPBR::Load()
 	{
 		if (!engine::RegisterFeatureShaderBindings(*this, [this](engine::ShaderReplacementRegistration& registration) {
@@ -52,13 +47,11 @@ namespace cs::features
 			FailLoad("Vanilla PBR shader contribution registration failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void VanillaPBR::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		if (_registrationsReady.load(std::memory_order_acquire))
-			_blurMatchCreated.store(_blurMatch.Create(a_device, *Log()), std::memory_order_release);
+		_blurMatchCreated.store(_blurMatch.Create(a_device, *Log()), std::memory_order_release);
 	}
 
 	void VanillaPBR::OnEnabledChanged(bool a_enabled) noexcept
@@ -139,19 +132,9 @@ namespace cs::features
 	}
 
 	std::span<const FeatureDebugView> VanillaPBR::GetDebugViews() const noexcept { return kDebugViews; }
-	void VanillaPBR::SetDebugView(std::string_view a_view) noexcept
-	{
-		_debugMode = a_view == "live"           ? 1u :
-		             a_view == "authored"       ? 2u :
-		             a_view == "environment"    ? 3u :
-		             a_view == "live-lod"       ? 4u :
-		             a_view == "live-light"     ? 5u :
-		             a_view == "live-occlusion" ? 6u :
-		                                          0u;
-	}
 	FullscreenDebugData VanillaPBR::GetFullscreenDebugData() const noexcept
 	{
-		return { .owner = FullscreenDebugOwner::VanillaPBR, .mode = _debugMode.load() };
+		return { .owner = FullscreenDebugOwner::VanillaPBR, .mode = GetDebugView() };
 	}
 	void VanillaPBR::CollectTelemetry(telemetry::Sink& a_sink) const
 	{
@@ -165,10 +148,6 @@ namespace cs::features
 	}
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(VanillaPBR::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<VanillaPBR> _autoRegister;
 	}
 }

@@ -39,7 +39,6 @@ namespace cs::features
 			return "Adds realistic cloud shadows that move across the landscape, creating dynamic lighting changes as clouds pass overhead, enhancing atmospheric immersion.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		void Prepass() override;
@@ -50,12 +49,11 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view a_view) noexcept override;
+		void OnDebugViewSelected(std::uint32_t) noexcept override;
 
 		void WriteSharedData(cs::render::SharedFeatureDataCB& a_feature, cs::render::FO4SharedDataCB&) override;
 
 	private:
-		std::string_view GetRegistrationFailureMessage() const override;
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		CloudShadows() = default;
 
@@ -104,9 +102,8 @@ namespace cs::features
 
 		cs::render::RgbaPreview _preview;
 		winrt::com_ptr<ID3D11ComputeShader> _previewCS;
-		std::atomic_bool _previewSelected{ false };
-		// 0 off, 1 sky overlay, 2 shadow term, 3 cloud layers.
-		std::atomic<std::uint32_t> _overlayMode{ 0 };
+		// 0 off, 1 sky overlay, 2 shadow term, 3 cloud layers; view 1 is the preview.
+		std::uint32_t OverlayMode() const noexcept { return GetDebugView() > 1 ? GetDebugView() - 1 : 0; }
 		cs::render::FullscreenPass _overlayPass;
 		std::array<winrt::com_ptr<ID3D11PixelShader>, 3> _overlayPS;
 		winrt::com_ptr<ID3D11BlendState> _overlayBlend;

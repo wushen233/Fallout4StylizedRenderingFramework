@@ -15,7 +15,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <exception>
 #include <format>
 #include <string>
 #include <string_view>
@@ -254,27 +253,16 @@ namespace cs
 
 		if (value->finalize) {
 			value->finalize = [this, feature = &a_feature, phase = std::string(a_phase), finalize = std::move(value->finalize)] {
-				if (!PrepareRuntimeCallback(*feature, phase))
-					return;
-				try {
-					finalize();
-				} catch (const std::exception& error) {
-					QuarantineRuntimeCallback(*feature, phase, error.what());
-					throw;
-				} catch (...) {
-					QuarantineRuntimeCallback(*feature, phase, "non-standard exception");
-					throw;
-				}
+				if (PrepareRuntimeCallback(*feature, phase))
+					QuarantineOnThrow(*feature, phase, finalize);
 			};
 		}
 		if (value->persist) {
 			value->persist = [this, feature = &a_feature, phase = std::string(a_phase), persist = std::move(value->persist)] {
 				try {
 					return persist();
-				} catch (const std::exception& error) {
-					QuarantineRuntimeCallback(*feature, phase, error.what());
 				} catch (...) {
-					QuarantineRuntimeCallback(*feature, phase, "non-standard exception");
+					QuarantineRuntimeCallback(*feature, phase, util::CurrentExceptionMessage());
 				}
 				return false;
 			};
@@ -318,10 +306,8 @@ namespace cs
 			if (settings::ApplyPreparedLiveSettings(transaction))
 				return true;
 			a_error = "the changes are live but could not be saved";
-		} catch (const std::exception& error) {
-			a_error = error.what();
 		} catch (...) {
-			a_error = "non-standard exception";
+			a_error = util::CurrentExceptionMessage();
 		}
 		return false;
 	}
@@ -377,10 +363,8 @@ namespace cs
 			try {
 				if (SaveFeature(*feature))
 					continue;
-			} catch (const std::exception& error) {
-				L->error("{} {} threw: {}", phase, feature->GetName(), error.what());
 			} catch (...) {
-				L->error("{} {} threw a non-standard exception", phase, feature->GetName());
+				L->error("{} {} threw: {}", phase, feature->GetName(), util::CurrentExceptionMessage());
 			}
 			failed += (failed.empty() ? "" : ", ");
 			failed += feature->GetName();
@@ -422,11 +406,8 @@ namespace cs
 		}
 		try {
 			(void)settings::ApplyPreparedLiveSettings(prepared);
-		} catch (const std::exception& error) {
-			a_error = error.what();
-			return false;
 		} catch (...) {
-			a_error = "non-standard exception";
+			a_error = util::CurrentExceptionMessage();
 			return false;
 		}
 		// Restart-only values become pending, never live.
@@ -458,10 +439,8 @@ namespace cs
 			try {
 				if (RestoreDefaults(*feature, reason))
 					continue;
-			} catch (const std::exception& error) {
-				reason = error.what();
 			} catch (...) {
-				reason = "non-standard exception";
+				reason = util::CurrentExceptionMessage();
 			}
 			failed += std::format("{}{}: {}", failed.empty() ? "" : "; ", feature->GetName(), reason);
 		}
@@ -473,7 +452,7 @@ namespace cs
 		std::span<const FeatureDebugSelection> a_selections)
 	{
 		render::CheckFrameBoundary("FeatureManager::ApplyDebugViews");
-		std::unordered_map<Feature*, std::string_view> selected;
+		std::unordered_map<Feature*, std::uint32_t> selected;
 		Feature* fullscreen = nullptr;
 		auto healthy = GetAll();
 		for (const auto& selection : a_selections) {
@@ -493,7 +472,7 @@ namespace cs
 					return false;
 				fullscreen = *featureIt;
 			}
-			selected.emplace(*featureIt, selection.view);
+			selected.emplace(*featureIt, static_cast<std::uint32_t>(viewIt - views.begin()) + 1);
 		}
 
 		_fullscreenDebugFeature.store(nullptr, std::memory_order_release);
@@ -502,10 +481,9 @@ namespace cs
 			if (!feature)
 				continue;
 			const auto selection = selected.find(feature);
-			feature->SetDebugView(
-				selection == selected.end() ?
-					std::string_view{} :
-					selection->second);
+			const auto previous = feature->_debugView.exchange(
+				selection == selected.end() ? 0 : selection->second, std::memory_order_acq_rel);
+			feature->OnDebugViewSelected(previous);
 			for (const auto target : feature->SetFullscreenDebugSelected(feature == fullscreen)) {
 				if (std::ranges::find(changedTargets, target) == changedTargets.end())
 					changedTargets.push_back(target);
@@ -567,10 +545,8 @@ namespace cs
 				feature->SetState({ .desiredActive = desiredActive,
 					.runtimeState = desiredActive ? FeatureRuntimeState::kPending : FeatureRuntimeState::kInactive,
 					.detail = deactivation ? std::string(deactivation->rule.reason) : std::string{} });
-			} catch (const std::exception& e) {
-				failConfiguration(feature, e.what());
 			} catch (...) {
-				failConfiguration(feature, "Feature configuration threw a non-standard exception");
+				failConfiguration(feature, util::CurrentExceptionMessage());
 			}
 		}
 	}
@@ -641,12 +617,10 @@ namespace cs
 					L->error("Feature {} reported degraded activation: {}", feature->GetName(), result.GetDetail());
 					break;
 				}
-			} catch (const std::exception& e) {
-				feature->ApplyActivationResult(ActivationResult::Degraded(e.what()));
-				L->error("Feature {} threw during Activate(): {}", feature->GetName(), e.what());
 			} catch (...) {
-				feature->ApplyActivationResult(ActivationResult::Degraded("Non-standard exception thrown during Activate()"));
-				L->error("Feature {} threw a non-standard exception during Activate()", feature->GetName());
+				const auto reason = util::CurrentExceptionMessage();
+				feature->ApplyActivationResult(ActivationResult::Degraded(reason));
+				L->error("Feature {} threw during Activate(): {}", feature->GetName(), reason);
 			}
 		}
 
@@ -705,15 +679,9 @@ namespace cs
 	bool ShaderInjectionFeature::ValidateShaderInjections(std::string& a_error)
 	{
 		_injectionsOperational.Set(InjectionGate::kValidated, false);
-		const bool valid = [&] {
-			if (!_registrationsReady.load(std::memory_order_acquire)) {
-				a_error = GetRegistrationFailureMessage();
-				return false;
-			}
-			return ValidateInjectionPrerequisites(a_error) &&
-			       engine::ValidateShaderInjectionRoutes(GetName(), a_error) &&
-			       PrepareInjectionVariants(a_error);
-		}();
+		const bool valid = ValidateInjectionPrerequisites(a_error) &&
+		                   engine::ValidateShaderInjectionRoutes(GetName(), a_error) &&
+		                   PrepareInjectionVariants(a_error);
 		{
 			std::scoped_lock lock(_injectionErrorMutex);
 			_injectionError = valid ? std::string{} : a_error;
@@ -758,10 +726,8 @@ namespace cs
 			bool valid = false;
 			try {
 				valid = feature->ValidateShaderInjections(reason);
-			} catch (const std::exception& e) {
-				reason = e.what();
 			} catch (...) {
-				reason = "non-standard exception";
+				reason = util::CurrentExceptionMessage();
 			}
 			if (valid) {
 				continue;

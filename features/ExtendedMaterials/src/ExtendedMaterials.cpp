@@ -73,11 +73,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool ExtendedMaterials::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
-	}
-
 	bool ExtendedMaterials::ShadowsActive() const noexcept
 	{
 		return _injectionsOperational.load(std::memory_order_acquire) && IsEnabled() && _settings.EnableShadows &&
@@ -98,20 +93,13 @@ namespace cs::features
 			FailLoad("Extended Materials prepass draw classifier installation failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void ExtendedMaterials::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
 		a_sink
-			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed))
-			.Field("registrations_ready", _registrationsReady.load(std::memory_order_relaxed));
+			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed));
 		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassLaneComponent::kZ, "eligible");
-	}
-
-	std::string_view ExtendedMaterials::GetRegistrationFailureMessage() const
-	{
-		return "shader contributions did not all register";
 	}
 
 	bool ExtendedMaterials::ValidateInjectionPrerequisites(std::string& a_error)
@@ -147,10 +135,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(ExtendedMaterials::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<ExtendedMaterials> _autoRegister;
 	}
 }
