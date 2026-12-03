@@ -165,10 +165,10 @@ jobs:
         run: xmake test -v -j 1 "RuntimeShaderTests/*"
 
       - name: Compile AE identity and AE/OG feature shaders
-        run: xmake test -j 1 "StockShaderIdentityTests/*"
+        run: xmake test -v -j 1 "StockShaderIdentityTests/*"
 
       - name: Compile OG identity shaders
-        run: xmake test -j 1 "StockShaderIdentityOGTests/*"
+        run: xmake test -v -j 1 "StockShaderIdentityOGTests/*"
 
       # Package the tested checkout for internal PRs, main pushes and manual runs.
       - name: Assemble package
