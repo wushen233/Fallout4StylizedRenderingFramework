@@ -1145,7 +1145,7 @@ namespace cs::features
 		engine::BindInjectionShaderResources(a_context, render::kFaceSdfViewSnapshotSlot.first, 1, &matrixWitness);
 		const auto* graphics = engine::GetGraphicsState();
 		const bool matchedFrame = graphics && _payloadFrameStamp.load(std::memory_order_acquire) ==
-		                                         ((static_cast<std::uint64_t>(graphics->frameCount) << 1) | 1u);
+		                                          ((static_cast<std::uint64_t>(graphics->frameCount) << 1) | 1u);
 		const bool requested = _lightingPreviewRequested.load(std::memory_order_acquire);
 		std::uint64_t generation = 0;
 		std::uint64_t publication = 0;
