@@ -26,7 +26,8 @@ namespace FO4Ambient
 	}
 
 #ifdef FO4CS_SUBSTRATE
-	float3 DiffuseAlbedo(float3 viewPosition, float3 normalWS, float3 albedo, float vertexAO)
+	float3 DiffuseAlbedo(float3 viewPosition, float3 normalWS, float3 albedo, float vertexAO,
+		out float3 dalcReference, out float3 lowDirectionalReference)
 	{
 		float3 vanillaDALC = FO4SharedData::GetAmbientLinear(normalWS);
 		float3 ambientScale = 1.0;
@@ -42,7 +43,11 @@ namespace FO4Ambient
 			skylightingDiffuse = Skylighting::GetCompositeDiffuse(skylightingSH, positionMS, normalWS);
 		}
 #	endif
-		float3 ambient = vanillaDALC * albedo * ambientScale;
+		dalcReference = vanillaDALC * albedo * ambientScale;
+		float3 dalcConstant = float3(FO4SharedData::DirectionalAmbient[0].w,
+			FO4SharedData::DirectionalAmbient[1].w, FO4SharedData::DirectionalAmbient[2].w);
+		lowDirectionalReference = pow(max(0.0, dalcConstant), 2.2) * albedo * ambientScale;
+		float3 ambient = dalcReference;
 #	ifdef IBL
 		[branch] if (SharedData::iblSettings.EnableIBL)
 		{

@@ -6,6 +6,7 @@
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
 #include "FO4/AmbientConsumer.hlsli"
 #include "FO4/FO4ShaderData.hlsli"
+#include "FO4/FaceSDF/StylizedAmbient.hlsli"
 #include "FO4/ScreenSpaceGI/Contracts.hlsli"
 
 namespace ScreenSpaceGI
@@ -25,7 +26,7 @@ namespace ScreenSpaceGI
 
 	// Upstream d330bf12d DeferredCompositeCS.hlsl:46-56,123-180.
 	float3 ComposeDiffuse(float2 screenPosition, float3 viewPosition, float3x3 viewToWorld,
-		float3 albedo, float3 diffuseColor, float vertexAOStore)
+		float3 albedo, float3 diffuseColor, float vertexAOStore, FaceSdfAmbientResponse response)
 	{
 		[branch] if (!Enabled) return diffuseColor;
 		int3 texel = int3(int2(screenPosition), 0);
@@ -43,7 +44,8 @@ namespace ScreenSpaceGI
 		float3 linAlbedo = albedo;
 		float3 multiBounceSSGIAo = MultiBounceAO(linAlbedo, ssgiAo);
 		// FO4: native diffuse folds in powered DALC without an upstream Masks.z channel.
-		float3 directionalAmbientColor = FO4Ambient::DiffuseAlbedo(viewPosition, normalWS, albedo, vertexAO);
+		float3 dalcReference, lowDirectionalReference;
+		float3 directionalAmbientColor = FO4Ambient::DiffuseAlbedo(viewPosition, normalWS, albedo, vertexAO, dalcReference, lowDirectionalReference);
 		float maxScale = 1.0;
 		if (directionalAmbientColor.x > 0.0)
 			maxScale = min(maxScale, diffuseColor.x / directionalAmbientColor.x);
@@ -54,9 +56,17 @@ namespace ScreenSpaceGI
 		directionalAmbientColor *= maxScale;
 		diffuseColor = max(0.0, diffuseColor - directionalAmbientColor);
 		diffuseColor *= sqrt(multiBounceSSGIAo);
-		diffuseColor += directionalAmbientColor * multiBounceSSGIAo;
+		const float3 addback = FaceSdfAmbientAddback(directionalAmbientColor, dalcReference * maxScale, lowDirectionalReference * maxScale, response);
+		diffuseColor += addback * multiBounceSSGIAo;
 		diffuseColor += ssgiIl * linAlbedo;
 		return diffuseColor;
+	}
+
+	float3 ComposeDiffuse(float2 screenPosition, float3 viewPosition, float3x3 viewToWorld,
+		float3 albedo, float3 diffuseColor, float vertexAOStore)
+	{
+		const FaceSdfAmbientResponse nativeResponse = { false, 1.0, 1.0, 1.0, 1.0 };
+		return ComposeDiffuse(screenPosition, viewPosition, viewToWorld, albedo, diffuseColor, vertexAOStore, nativeResponse);
 	}
 
 	// Upstream d330bf12d DeferredCompositeCS.hlsl:58-76,273-289.
