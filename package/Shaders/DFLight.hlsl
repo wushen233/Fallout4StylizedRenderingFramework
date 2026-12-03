@@ -16,7 +16,7 @@
 #endif
 #if defined(DIRECTIONAL) && defined(FACE_SDF) && !defined(SHADOW_ONLY)
 #	include "FO4/FaceSDF/LightConsumer.hlsli"
-#	define FO4_FACE_SDF_DECLARE_PIXEL() FaceSdfPixelState faceSdfPixel = FaceSdfReadPixelState(input.position.xy, LightVector.xyz, mul((float3x3)WorldToView, SharedData::DirLightDirection.xyz), WorldToView, ViewToClip, WorldToClip, abs(matSample.w * 255.0 - 1.0) < 0.25)
+#	define FO4_FACE_SDF_DECLARE_PIXEL(POSITION) FaceSdfPixelState faceSdfPixel = FaceSdfReadPixelState((POSITION).xy, LightVector.xyz, mul((float3x3)WorldToView, SharedData::DirLightDirection.xyz), WorldToView, ViewToClip, WorldToClip, abs(matSample.w * 255.0 - 1.0) < 0.25)
 #	define FO4_FACE_SDF_DIRECT_DIFFUSE(COLOR, BRDF, POSITION, DEPTH, LIGHT, SPECIAL, NATIVE_CONTACT) FaceSdfApplyDirectDiffuse(COLOR, BRDF, POSITION, DEPTH, faceSdfPixel, SPECIAL, NATIVE_CONTACT)
 #	define FO4_FACE_SDF_CASCADE(VISIBILITY) VISIBILITY = FaceSdfAdjustCascade(faceSdfPixel, VISIBILITY)
 #	define FO4_FACE_SDF_WEIGHT(VALUE, WEIGHT)      \
@@ -25,7 +25,7 @@
 		}
 #	define FO4_FACE_SDF_DEBUG(OUTPUT) FaceSdfDebugDirectional(faceSdfPixel, OUTPUT.diffuse.xyz, OUTPUT.specular.xyz)
 #else
-#	define FO4_FACE_SDF_DECLARE_PIXEL()
+#	define FO4_FACE_SDF_DECLARE_PIXEL(POSITION)
 #	define FO4_FACE_SDF_DIRECT_DIFFUSE(COLOR, BRDF, POSITION, DEPTH, LIGHT, SPECIAL, NATIVE_CONTACT) ((COLOR) * (BRDF))
 #	define FO4_FACE_SDF_CASCADE(VISIBILITY)
 #	define FO4_FACE_SDF_WEIGHT(VALUE, WEIGHT)
@@ -560,7 +560,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 posView = posViewH.xyz / posViewH.www;
 
 	float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
-	FO4_FACE_SDF_DECLARE_PIXEL();
+	FO4_FACE_SDF_DECLARE_PIXEL(input.position);
 	float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 	float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -2401,7 +2401,7 @@ float2 goboUV = float2(omniUV.x,
 		float3 posView = posViewH.xyz / posViewH.www;
 
 		float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
-		FO4_FACE_SDF_DECLARE_PIXEL();
+		FO4_FACE_SDF_DECLARE_PIXEL(input.position);
 		float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 		float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -3092,7 +3092,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float3 posView = posViewH.xyz / posViewH.www;
 
 		float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
-		FO4_FACE_SDF_DECLARE_PIXEL();
+		FO4_FACE_SDF_DECLARE_PIXEL(input.position);
 		float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 		float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -4237,7 +4237,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float3 posView = posViewH.xyz / posViewH.www;
 
 			float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
-			FO4_FACE_SDF_DECLARE_PIXEL();
+			FO4_FACE_SDF_DECLARE_PIXEL(input.position);
 			float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 			float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -5962,7 +5962,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #	endif
 
 			float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
-			FO4_FACE_SDF_DECLARE_PIXEL();
+			FO4_FACE_SDF_DECLARE_PIXEL(input.position);
 #	ifdef DIRECTIONAL
 			float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 #	elif defined(OG)
