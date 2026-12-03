@@ -411,13 +411,13 @@ namespace cs::engine
 			if (g_terrainLogSamples[bucket] >= 4)
 				return;
 			++g_terrainLogSamples[bucket];
-			L->info("Face terrain boundary: epoch={} frame={} world_batch={} world_bucket={} hold_checked={} landscape_eligible={} landscape_not_operational={} held={} decal_boundary={} replay={} depth_ready={} depth_fallback={} opaque_cb={} color_cb={} data_cb={} no_target={} queue_wrong_route={} queue_no_scope={} queue_occupied={} queued={} executed={} execution_rejected={}",
+			L->info("Face terrain boundary: epoch={} frame={} world_batch={} world_bucket={} hold_checked={} landscape_eligible={} landscape_not_operational={} held={} decal_boundary={} replay={} depth_ready={} depth_fallback={} opaque_cb={} color_cb={} data_cb={} no_target={} queue_wrong_route={} queue_no_scope={} queue_occupied={} queued={} executed={} execution_rejected={} native_color_marker_candidate={}",
 				pass.epoch, a_entry.frameSerial, pass.TerrainCount(TerrainEvent::kWorldBatch), pass.TerrainCount(TerrainEvent::kWorldBucket),
 				pass.TerrainCount(TerrainEvent::kHoldChecked), eligible, unavailable, pass.TerrainCount(TerrainEvent::kHeld), pass.TerrainCount(TerrainEvent::kDecalBoundary),
 				replay, pass.TerrainCount(TerrainEvent::kDepthCopyReady), pass.TerrainCount(TerrainEvent::kDepthCopyFallback),
 				pass.TerrainCount(TerrainEvent::kOpaqueCallback), pass.TerrainCount(TerrainEvent::kColorCallback), pass.TerrainCount(TerrainEvent::kDataCallback),
 				pass.TerrainCount(TerrainEvent::kNoTarget), pass.TerrainCount(TerrainEvent::kQueueWrongRoute), pass.TerrainCount(TerrainEvent::kQueueNoScope),
-				pass.TerrainCount(TerrainEvent::kQueueOccupied), pass.TerrainCount(TerrainEvent::kQueued), pass.TerrainCount(TerrainEvent::kExecuted), pass.TerrainCount(TerrainEvent::kExecutionRejected));
+				pass.TerrainCount(TerrainEvent::kQueueOccupied), pass.TerrainCount(TerrainEvent::kQueued), pass.TerrainCount(TerrainEvent::kExecuted), pass.TerrainCount(TerrainEvent::kExecutionRejected), pass.TerrainCount(TerrainEvent::kNativeColorMarkerCandidate));
 		}
 
 		void PublishTargets()
@@ -827,8 +827,16 @@ namespace cs::engine
 				om.depthBound, om.depthEnabled, om.depthWriteEnabled, om.depthReadOnly, om.depthFunc, om.stencilEnabled, om.stencilWriteMask);
 			if (static_cast<ShaderInjectionTarget>(a_target) == ShaderInjectionTarget::kEffect) {
 				const auto signature = om.pixelMatches ? face_transport::ReadEffectPixelSignature(a_expectedPS) : face_transport::EffectPixelSignature::kUnknown;
-				L->info("Face effect signature: epoch={} frame={} record={} pixel_id={:#x} ps_match={} signature={} coverage_verified=false",
-					entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, a_pixelId, om.pixelMatches, static_cast<unsigned>(signature));
+				const bool omCandidate = face_transport::IsEffectDecalOMCandidate(signature == face_transport::EffectPixelSignature::kColorOnly, scope, om);
+				winrt::com_ptr<ID3D11GeometryShader> geometry;
+				winrt::com_ptr<ID3D11HullShader> hull;
+				winrt::com_ptr<ID3D11DomainShader> domain;
+				a_context->GSGetShader(geometry.put(), nullptr, nullptr);
+				a_context->HSGetShader(hull.put(), nullptr, nullptr);
+				a_context->DSGetShader(domain.put(), nullptr, nullptr);
+				L->info("Face effect signature: epoch={} frame={} record={} pixel_id={:#x} ps_match={} signature={} om_candidate_only={} gs_bound={} hs_bound={} ds_bound={} other_stage_verified=false coverage_verified=false",
+					entry.passLifetime.epoch, entry.frameSerial, a_recordDraw, a_pixelId, om.pixelMatches, static_cast<unsigned>(signature),
+					omCandidate, static_cast<bool>(geometry), static_cast<bool>(hull), static_cast<bool>(domain));
 			}
 			return;
 		}
@@ -851,7 +859,7 @@ namespace cs::engine
 	bool ValidateParallaxFaceTransportConsumerView(
 		ID3D11DeviceContext* a_context,
 		std::uint64_t* a_resourceGeneration,
-		std::uint64_t* a_publicationId) noexcept
+		std::uint64_t* a_publicationId, bool a_preview) noexcept
 	{
 		if (a_resourceGeneration)
 			*a_resourceGeneration = 0;
@@ -904,11 +912,11 @@ namespace cs::engine
 				producer.MatchesDirectionalMRT3Candidate(consumerWitness), static_cast<unsigned>(mapping), found->passLifetime.writerVetoReasons);
 			using face_transport::TerrainEvent;
 			const auto& pass = found->passLifetime;
-			L->info("Face terrain attribution: epoch={} replay={} depth_ready={} depth_fallback={} opaque_cb={} color_cb={} data_cb={} no_target={} queue_wrong_route={} queue_no_scope={} queue_occupied={} queued={} executed={} execution_rejected={}",
+			L->info("Face terrain attribution: epoch={} replay={} depth_ready={} depth_fallback={} opaque_cb={} color_cb={} data_cb={} no_target={} queue_wrong_route={} queue_no_scope={} queue_occupied={} queued={} executed={} execution_rejected={} native_color_marker_candidate={}",
 				pass.epoch, pass.TerrainCount(TerrainEvent::kReplay), pass.TerrainCount(TerrainEvent::kDepthCopyReady), pass.TerrainCount(TerrainEvent::kDepthCopyFallback),
 				pass.TerrainCount(TerrainEvent::kOpaqueCallback), pass.TerrainCount(TerrainEvent::kColorCallback), pass.TerrainCount(TerrainEvent::kDataCallback),
 				pass.TerrainCount(TerrainEvent::kNoTarget), pass.TerrainCount(TerrainEvent::kQueueWrongRoute), pass.TerrainCount(TerrainEvent::kQueueNoScope),
-				pass.TerrainCount(TerrainEvent::kQueueOccupied), pass.TerrainCount(TerrainEvent::kQueued), pass.TerrainCount(TerrainEvent::kExecuted), pass.TerrainCount(TerrainEvent::kExecutionRejected));
+				pass.TerrainCount(TerrainEvent::kQueueOccupied), pass.TerrainCount(TerrainEvent::kQueued), pass.TerrainCount(TerrainEvent::kExecuted), pass.TerrainCount(TerrainEvent::kExecutionRejected), pass.TerrainCount(TerrainEvent::kNativeColorMarkerCandidate));
 			L->info("Face transport witness: epoch={} frame={} publication={} resource_raster_match={} shared_data_match={} light_match={} unsupported_writer={} vertex_matrix_snapshot={} pixel_matrix_snapshot={} matrix_values_verified=false",
 				found->passLifetime.epoch, found->frameSerial, found->publicationId, resourceAndRasterMatch,
 				viewMatches, lightMatches, found->passLifetime.unsupportedWriter,
@@ -916,7 +924,13 @@ namespace cs::engine
 		}
 		const bool verifiedView = found->viewIdentityVerified && resourceAndRasterMatch && viewMatches;
 		const bool verifiedWriters = found->writerCoverageVerified && !found->passLifetime.unsupportedWriter;
-		if (!face_transport::CanConsume(found->published, found->publicationState.GenerationMatches(), verifiedView, lightMatches, verifiedWriters, true))
+		const bool production = face_transport::CanConsume(found->published, found->publicationState.GenerationMatches(), verifiedView, lightMatches, verifiedWriters, true);
+		const auto epoch = found->passLifetime.epoch;
+		const bool snapshotsReady = found->producerVertexMatrices.Get(epoch) && found->producerPixelMatrices.Get(epoch);
+		const bool preview = face_transport::CanPreviewDirectionalLighting(a_preview, resourceAndRasterMatch,
+			viewMatches, lightMatches, snapshotsReady, found->passLifetime.writerVetoReasons,
+			found->passLifetime.TerrainCount(face_transport::TerrainEvent::kReplay) != 0);
+		if (!production && !preview)
 			return false;
 
 		ID3D11ShaderResourceView* target = nullptr;

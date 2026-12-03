@@ -1143,8 +1143,24 @@ namespace cs::features
 		                         !engine::ActiveShaderInjectionVariantHasDefine(engine::ShaderInjectionTarget::kBsdfLight, "SHADOW_ONLY");
 		auto* matrixWitness = directional && IsEnabled() ? engine::GetParallaxFaceTransportMatrixWitness(a_context, false, true) : nullptr;
 		engine::BindInjectionShaderResources(a_context, render::kFaceSdfViewSnapshotSlot.first, 1, &matrixWitness);
+		const auto* graphics = engine::GetGraphicsState();
+		const bool matchedFrame = graphics && _payloadFrameStamp.load(std::memory_order_acquire) ==
+		                                         ((static_cast<std::uint64_t>(graphics->frameCount) << 1) | 1u);
+		const bool requested = _lightingPreviewRequested.load(std::memory_order_acquire);
+		std::uint64_t generation = 0;
+		std::uint64_t publication = 0;
 		const bool valid = matrixWitness && directional && IsEnabled() && _resourcesReady.load(std::memory_order_acquire) &&
-		                   engine::ValidateParallaxFaceTransportConsumerView(a_context, nullptr, nullptr);
+		                   engine::ValidateParallaxFaceTransportConsumerView(a_context, &generation, &publication, requested && matchedFrame);
+		if (requested && directional) {
+			if (valid)
+				_lightingPreviewBinds.fetch_add(1, std::memory_order_relaxed);
+			const auto samples = _lightingPreviewSamples.load(std::memory_order_relaxed);
+			if (samples < 8 && (valid || samples < 2)) {
+				_lightingPreviewSamples.fetch_add(1, std::memory_order_relaxed);
+				L->info("Face SDF experimental lighting preview: admitted={} matched_frame={} matrix_snapshot={} generation={} publication={} gpu_matrix_guard=true coverage_verified=false",
+					valid, matchedFrame, matrixWitness != nullptr, generation, publication);
+			}
+		}
 		auto* buffer = valid ? _consumerConstants.get() : _consumerConstantsOff.get();
 		if (!buffer)
 			return;
@@ -1174,6 +1190,8 @@ namespace cs::features
 			.Field("active_profiles", IsEnabled() ? CountActiveProfiles() : 0)
 			.Field("resources_ready", _resourcesReady.load(std::memory_order_relaxed))
 			.Field("consumer_ready", _consumerReady.load(std::memory_order_relaxed))
+			.Field("experimental_lighting_preview", _lightingPreviewRequested.load(std::memory_order_relaxed))
+			.Field("experimental_lighting_preview_binds", _lightingPreviewBinds.load(std::memory_order_relaxed))
 			.Field("profile_match_route", std::string_view("immediate_setup_geometry_and_command_buffer_single_draw_records"))
 			.Field("immediate_setup_calls", _immediateSetupCalls.load(std::memory_order_relaxed))
 			.Field("immediate_null_render_pass", _immediateNullPass.load(std::memory_order_relaxed))
@@ -1255,6 +1273,14 @@ namespace cs::features
 	{
 		const auto summary = GetFeatureSummary();
 		dmui::ui::TextWrapped("%s", summary.c_str());
+		bool preview = _lightingPreviewRequested.load(std::memory_order_acquire);
+		if (dmui::ui::Checkbox("Experimental Directional Lighting Preview (session only)", &preview)) {
+			_lightingPreviewSamples.store(0, std::memory_order_relaxed);
+			_lightingPreviewRequested.store(preview, std::memory_order_release);
+			L->info("Face SDF experimental lighting preview requested={} production_coverage_verified=false", preview);
+		}
+		dmui::ui::TextWrapped("Development preview only: writer coverage is not certified. Non-prepass-only veto is allowed; terrain replay and other vetoes remain blocked. Exact GPU view and marker checks remain active.");
+		dmui::ui::TextDisabled("Preview admitted binds: %llu", static_cast<unsigned long long>(_lightingPreviewBinds.load(std::memory_order_relaxed)));
 		const auto immediateDiagnostics = std::format(
 			"Immediate: setup={} matched={} binds={}; Face descriptor/material candidates={}/{} samples={}; no-Face={} incomplete={} null pass/geometry/name={}/{}/{}; rejects shape/material/owner/race={}/{}/{}/{}; RT6 unavailable={}",
 			static_cast<unsigned long long>(_immediateSetupCalls.load(std::memory_order_relaxed)),

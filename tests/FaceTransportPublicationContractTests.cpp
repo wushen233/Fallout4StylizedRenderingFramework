@@ -9,6 +9,17 @@
 int main()
 {
 	using cs::engine::face_transport::CanConsume;
+	using cs::engine::face_transport::CanPreviewDirectionalLighting;
+	constexpr auto nonPrepass = static_cast<std::uint32_t>(cs::engine::face_transport::WriterVetoReason::kNonPrepass);
+	assert(CanPreviewDirectionalLighting(true, true, true, true, true, nonPrepass, false));
+	assert(CanPreviewDirectionalLighting(true, true, true, true, true, 0, false));
+	assert(!CanPreviewDirectionalLighting(false, true, true, true, true, nonPrepass, false));
+	assert(!CanPreviewDirectionalLighting(true, false, true, true, true, nonPrepass, false));
+	assert(!CanPreviewDirectionalLighting(true, true, false, true, true, nonPrepass, false));
+	assert(!CanPreviewDirectionalLighting(true, true, true, false, true, nonPrepass, false));
+	assert(!CanPreviewDirectionalLighting(true, true, true, true, false, nonPrepass, false));
+	assert(!CanPreviewDirectionalLighting(true, true, true, true, true, nonPrepass | 0x10u, false));
+	assert(!CanPreviewDirectionalLighting(true, true, true, true, true, nonPrepass, true));
 	using cs::engine::face_transport::CanExposeProducerPayloadDebug;
 	using cs::engine::face_transport::CanPublish;
 	using cs::engine::face_transport::CanWriteSharedTarget;

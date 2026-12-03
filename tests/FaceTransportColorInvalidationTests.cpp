@@ -5,6 +5,7 @@
 #include "Render/FaceTransportColorInvalidation.h"
 #include "Render/FaceTransportOutputStateWitness.h"
 #include "Render/ImmediateTerrainDraw.h"
+#include "Render/TerrainColorMarkerBlend.h"
 
 #ifdef NDEBUG
 #	undef NDEBUG
@@ -539,6 +540,62 @@ int main()
 		}
 		context->IASetIndexBuffer(nullptr, DXGI_FORMAT_R32_UINT, 0);
 		assert(ReadCOMDrawTargets(context.get()).table == originals.table);
+	}
+	// WARP test of native color attenuation at the accepted ramp boundary.
+	// The synthetic PS writes the same RT6 values as a terrain color draw.
+	{
+		auto legacy = ColorInvalidationBlendDesc();
+		auto& rt6 = legacy.RenderTarget[6];
+		rt6.BlendEnable = TRUE;
+		rt6.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+		rt6.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+		rt6.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED;
+		const auto legacyState = makeBlend(legacy);
+		const auto nativeState = makeBlend(TerrainColorMarkerBlendDesc(legacy));
+		const auto rampCode = Compile(
+			"float4 main(float4 p : SV_Position) : SV_Target6 {"
+			" float alpha = (p.x < 1) ? 0.0 : (p.x < 2) ? 0.0039 : (p.x < 3) ? 1.0/255.0 :"
+			" (p.x < 4) ? 0.004 : (p.x < 5) ? 0.1 : (p.x < 6) ? 0.5 : (p.x < 7) ? 0.999 : 1.0;"
+			" if (alpha < 1.0/255.0 || alpha >= 1.0) discard; return float4(0.25,0,0,alpha); }",
+			"ps_5_0");
+		winrt::com_ptr<ID3D11PixelShader> rampPS;
+		assert(SUCCEEDED(device->CreatePixelShader(rampCode->GetBufferPointer(), rampCode->GetBufferSize(), nullptr, rampPS.put())));
+		const auto renderRamp = [&](ID3D11BlendState* a_state, const float* a_clear) {
+			context->ClearRenderTargetView(marker.rtv.get(), a_clear);
+			context->OMSetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), dsv.get());
+			context->OMSetDepthStencilState(invalidationDepth.get(), 0);
+			context->OMSetBlendState(a_state, originalBlendFactor, 0xFFFFFFFFu);
+			context->PSSetShader(rampPS.get(), nullptr, 0);
+			context->Draw(3, 0);
+			context->OMSetRenderTargets(0, nullptr, nullptr);
+			context->CopyResource(staging.get(), marker.texture.get());
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			assert(SUCCEEDED(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped)));
+			std::array<std::array<unsigned char, 4>, kWidth * kHeight> pixels{};
+			for (UINT y = 0; y < kHeight; ++y)
+				std::memcpy(pixels.data() + y * kWidth, static_cast<const unsigned char*>(mapped.pData) + mapped.RowPitch * y, kWidth * 4);
+			context->Unmap(staging.get(), 0);
+			return pixels;
+		};
+		const float initial[4]{ 0.8f, 0.6f, 1.0f, 0.4f };
+		const auto legacyPixels = renderRamp(legacyState.get(), initial);
+		const auto nativePixels = renderRamp(nativeState.get(), initial);
+		for (UINT y = 0; y < kHeight; ++y) {
+			for (UINT x = 0; x < kWidth; ++x) {
+				const auto& before = legacyPixels[y * kWidth + x];
+				const auto& after = nativePixels[y * kWidth + x];
+				assert(before[0] == after[0] && before[3] == after[3] && after[3] == 102);
+				assert(before[2] == 255);
+				if (x >= 2 && x <= 6)
+					assert(after[2] < 255 && after[1] <= before[1]);
+				else
+					assert(after == before);
+			}
+		}
+		const float alreadyInvalid[4]{ 0.8f, 0.6f, 254.0f / 255.0f, 0.4f };
+		const auto invalidPixels = renderRamp(nativeState.get(), alreadyInvalid);
+		for (const auto& pixel : invalidPixels)
+			assert(pixel[2] <= 254);
 	}
 	VerifyEffectDecalPreservation(device.get(), context.get(), vs.get());
 }

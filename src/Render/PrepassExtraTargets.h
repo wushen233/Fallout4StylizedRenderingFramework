@@ -102,7 +102,7 @@ namespace cs::engine
 	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept;
 	void ObserveParallaxFaceTransportNonPrepass(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, std::uint8_t a_target, std::uint32_t a_pixelId, bool a_recordDraw) noexcept;
 	[[nodiscard]] bool ValidateParallaxFaceTransportConsumerView(
-		ID3D11DeviceContext* a_context, std::uint64_t* a_resourceGeneration, std::uint64_t* a_publicationId) noexcept;
+		ID3D11DeviceContext* a_context, std::uint64_t* a_resourceGeneration, std::uint64_t* a_publicationId, bool a_preview = false) noexcept;
 	// Plugs the target bind into a feature's kDeferredPrepass registration.
 	void AttachPrepassExtraTargets(ShaderReplacementRegistration& a_registration);
 	// The target's SRV for a compute consumer; null unless written this frame.

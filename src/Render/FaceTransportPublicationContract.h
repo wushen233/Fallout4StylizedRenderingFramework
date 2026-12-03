@@ -334,6 +334,7 @@ namespace cs::engine::face_transport
 		kLandscapeNotOperational,
 		kHeld,
 		kDecalBoundary,
+		kNativeColorMarkerCandidate,
 		kCount
 	};
 
@@ -420,6 +421,18 @@ namespace cs::engine::face_transport
 			       resourceGeneration != 0 && resourceGeneration == a_generation && publicationId != 0 && publicationId == a_publication;
 		}
 	};
+
+	// Explicit non-production, session-only preview. The shader still checks
+	// actual matrix values, sun direction and exact marker. Do not promote
+	// viewIdentityVerified, writerCoverageVerified or publication eligibility.
+	constexpr bool CanPreviewDirectionalLighting(bool a_requested, bool a_resourceRasterMatch,
+		bool a_sharedDataMatch, bool a_lightMatch, bool a_snapshotsReady,
+		std::uint32_t a_writerVetoMask, bool a_terrainReplay) noexcept
+	{
+		constexpr auto permittedVeto = static_cast<std::uint32_t>(WriterVetoReason::kNonPrepass);
+		return a_requested && a_resourceRasterMatch && a_sharedDataMatch && a_lightMatch && a_snapshotsReady &&
+		       !a_terrainReplay && (a_writerVetoMask & ~permittedVeto) == 0;
+	}
 
 	constexpr bool CanConsume(
 		bool a_published,

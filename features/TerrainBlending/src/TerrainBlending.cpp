@@ -16,6 +16,7 @@
 #include "Render/RendererContext.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SharedData.h"
+#include "Render/TerrainColorMarkerBlend.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
 
@@ -57,6 +58,7 @@ namespace cs::features
 			std::array<winrt::com_ptr<ID3D11BlendState>, 4> blend;
 			std::array<winrt::com_ptr<ID3D11Buffer>, 4> passBuffer;
 			winrt::com_ptr<ID3D11VertexShader> offsetDepthVS;
+			winrt::com_ptr<ID3D11BlendState> nativeColorMarkerBlend;
 			winrt::com_ptr<ID3D11PixelShader> invalidateColorPS;
 			winrt::com_ptr<ID3D11BlendState> invalidateColorBlend;
 			winrt::com_ptr<ID3D11DepthStencilState> invalidateColorDepth;
@@ -186,6 +188,9 @@ namespace cs::features
 		CreateReplayState(a_device, kData, DataBlendDesc());
 		CreateReplayState(a_device, kOpaque, OpaqueBlendDesc());
 		// Optional Face SDF interoperability. Failure must not disable Terrain.
+		const auto nativeColor = engine::face_transport::TerrainColorMarkerBlendDesc(ColorBlendDesc());
+		if (SUCCEEDED(a_device->CreateBlendState(&nativeColor, g_replay.nativeColorMarkerBlend.put())))
+			cs::render::annotation::SetName(g_replay.nativeColorMarkerBlend.get(), "TerrainBlending/NativeColorMarkerBlend");
 		const auto invalidationBlend = engine::face_transport::ColorInvalidationBlendDesc();
 		const auto invalidationDepth = engine::face_transport::ColorInvalidationDepthDesc();
 		if (SUCCEEDED(a_device->CreateBlendState(&invalidationBlend, g_replay.invalidateColorBlend.put())) && SUCCEEDED(a_device->CreateDepthStencilState(&invalidationDepth, g_replay.invalidateColorDepth.put()))) {
@@ -360,10 +365,14 @@ namespace cs::features
 		// The draw scope restores the captured blend state after the draw.
 		cs::engine::CaptureShaderInjectionBlendState(a_context);
 		constexpr float blendFactor[4]{};
-		a_context->OMSetBlendState(g_replay.blend[pass].get(), blendFactor, 0xFFFFFFFFu);
+		auto* target = pass == kColor ? engine::GetParallaxFaceTransportWritingRTV(a_context) : nullptr;
+		const bool nativeMarker = target && g_replay.nativeColorMarkerBlend &&
+		                          engine::ActiveShaderInjectionVariantHasDefine(engine::ShaderInjectionTarget::kDeferredPrepass, "FO4_TERRAIN_BLENDING");
+		a_context->OMSetBlendState(nativeMarker ? g_replay.nativeColorMarkerBlend.get() : g_replay.blend[pass].get(), blendFactor, 0xFFFFFFFFu);
 		if (pass == kColor) {
-			auto* target = engine::GetParallaxFaceTransportWritingRTV(a_context);
-			if (target) {
+			if (nativeMarker) {
+				engine::ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kNativeColorMarkerCandidate);
+			} else if (target) {
 				const engine::face_transport::ColorInvalidationRequest request{
 					.context = a_context,
 					.target = target,

@@ -137,6 +137,9 @@ namespace cs::features
 		winrt::com_ptr<ID3D11Buffer> _consumerConstantsOff;
 		std::atomic_bool _consumerReady{ false };
 		std::atomic_bool _producerDebugSelected{ false };
+		std::atomic_bool _lightingPreviewRequested{ false };
+		std::atomic<std::uint64_t> _lightingPreviewBinds{ 0 };
+		std::atomic<unsigned> _lightingPreviewSamples{ 0 };
 		std::atomic<std::uint64_t> _payloadFrameStamp{ 0 };
 		std::atomic<std::shared_ptr<const PublishedDebugPayload>> _publishedDebugPayload;
 		engine::PrepassExtraTargetId _transportTarget{};
