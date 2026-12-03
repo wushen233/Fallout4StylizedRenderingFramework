@@ -127,6 +127,7 @@ int main(int a_argc, char** a_argv)
 	for (const bool admitted : { false, true }) {
 		{
 			ScopedIndependentShadowBindings scope(context.get(), shadowConstants.get(), payload.srv.get(), normal.srv.get(), admitted);
+			assert(scope.GetStatus() == (admitted ? ScopedIndependentShadowBindings::Status::kBound : ScopedIndependentShadowBindings::Status::kDisabled));
 			winrt::com_ptr<ID3D11Buffer> current;
 			winrt::com_ptr<ID3D11ShaderResourceView> currentPayload;
 			winrt::com_ptr<ID3D11ShaderResourceView> currentMatrix;
@@ -144,6 +145,26 @@ int main(int a_argc, char** a_argv)
 		context->PSGetShaderResources(66, 1, restoredPayload.put());
 		context->PSGetShaderResources(68, 1, restoredMatrix.put());
 		assert(restored.get() == cb.get() && restoredPayload.get() == previousResource && restoredMatrix.get() == previousResource);
+	}
+	{
+		winrt::com_ptr<ID3D11DeviceContext1> context1;
+		assert(SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(context1.put()))));
+		D3D11_BUFFER_DESC rangedDesc = cbDesc;
+		rangedDesc.ByteWidth = 512;
+		winrt::com_ptr<ID3D11Buffer> ranged;
+		assert(SUCCEEDED(device->CreateBuffer(&rangedDesc, nullptr, ranged.put())));
+		auto* rangedPtr = ranged.get();
+		const UINT first = 16, count = 16;
+		context1->PSSetConstantBuffers1(8, 1, &rangedPtr, &first, &count);
+		{
+			ScopedIndependentShadowBindings refused(context.get(), shadowConstants.get(), nullptr, normal.srv.get(), true);
+			assert(refused.GetStatus() == ScopedIndependentShadowBindings::Status::kFailed);
+		}
+		UINT restoredFirst = 0, restoredCount = 0;
+		winrt::com_ptr<ID3D11Buffer> restored;
+		context1->PSGetConstantBuffers1(8, 1, restored.put(), &restoredFirst, &restoredCount);
+		assert(restored.get() == ranged.get() && restoredFirst == first && restoredCount == count);
+		context->PSSetConstantBuffers(8, 1, &bound);
 	}
 	ID3D11ShaderResourceView* clearShadowSrv = nullptr;
 	context->PSSetShaderResources(66, 1, &clearShadowSrv);

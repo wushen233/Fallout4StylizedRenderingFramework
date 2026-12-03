@@ -472,6 +472,15 @@ namespace cs::engine::face_transport
 	class ScopedIndependentShadowBindings
 	{
 	public:
+		enum class Status
+		{
+			kFailed,
+			kDisabled,
+			kBound
+		};
+
+		[[nodiscard]] Status GetStatus() const noexcept { return _status; }
+
 		ScopedIndependentShadowBindings(ID3D11DeviceContext* a_context, ID3D11Buffer* a_constants,
 			ID3D11ShaderResourceView* a_payload, ID3D11ShaderResourceView* a_matrix, bool a_admitted) noexcept
 		{
@@ -490,18 +499,34 @@ namespace cs::engine::face_transport
 			_context->PSGetShaderResources(66, 1, _previousPayload.put());
 			_context->PSGetShaderResources(68, 1, _previousMatrix.put());
 
-			const bool active = a_admitted && a_payload && a_matrix && a_constants != _previousConstants.get();
-			const IndependentShadowConstants constants{ active, active, active };
 			if (a_constants == _previousConstants.get()) {
 				_context = nullptr;
 				return;
 			}
-			_context->UpdateSubresource(a_constants, 0, nullptr, &constants, 0, 0);
+
+			const IndependentShadowConstants disabled{};
+			_context->UpdateSubresource(a_constants, 0, nullptr, &disabled, 0, 0);
 			_context->PSSetConstantBuffers(8, 1, &a_constants);
+			const bool active = a_admitted && a_payload && a_matrix;
 			ID3D11ShaderResourceView* payload = active ? a_payload : nullptr;
 			ID3D11ShaderResourceView* matrix = active ? a_matrix : nullptr;
 			_context->PSSetShaderResources(66, 1, &payload);
 			_context->PSSetShaderResources(68, 1, &matrix);
+			winrt::com_ptr<ID3D11Buffer> verifiedConstants;
+			winrt::com_ptr<ID3D11ShaderResourceView> verifiedPayload;
+			winrt::com_ptr<ID3D11ShaderResourceView> verifiedMatrix;
+			_context->PSGetConstantBuffers(8, 1, verifiedConstants.put());
+			_context->PSGetShaderResources(66, 1, verifiedPayload.put());
+			_context->PSGetShaderResources(68, 1, verifiedMatrix.put());
+			if (verifiedConstants.get() != a_constants || verifiedPayload.get() != payload || verifiedMatrix.get() != matrix)
+				return;
+			if (!active) {
+				_status = a_admitted ? Status::kFailed : Status::kDisabled;
+				return;
+			}
+			const IndependentShadowConstants enabled{ 1, 1, 1 };
+			_context->UpdateSubresource(a_constants, 0, nullptr, &enabled, 0, 0);
+			_status = Status::kBound;
 		}
 
 		ScopedIndependentShadowBindings(const ScopedIndependentShadowBindings&) = delete;
@@ -520,6 +545,7 @@ namespace cs::engine::face_transport
 		}
 
 	private:
+		Status _status = Status::kFailed;
 		winrt::com_ptr<ID3D11DeviceContext1> _context;
 		winrt::com_ptr<ID3D11Buffer> _previousConstants;
 		winrt::com_ptr<ID3D11ShaderResourceView> _previousPayload;

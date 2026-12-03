@@ -1262,6 +1262,8 @@ namespace cs::features
 			.Field("visual_force_fully_lit", visual.forceFullyLit)
 			.Field("visual_direct_contrast", visual.directContrast)
 			.Field("visual_shadow_map_bypass", visual.shadowMapBypass)
+			.Field("independent_cascade_bypass_requested", visual.independentCascadeBypass)
+			.Field("independent_cascade_bypass_operational", false)
 			.Field("visual_lighting_debug", static_cast<std::uint32_t>(visual.lightingDebug))
 			.Field("profile_match_route", std::string_view("immediate_setup_geometry_and_command_buffer_single_draw_records"))
 			.Field("immediate_setup_calls", _immediateSetupCalls.load(std::memory_order_relaxed))
@@ -1400,6 +1402,11 @@ namespace cs::features
 		const float contrastMax = 4.0f;
 		changed |= dmui::ui::SliderScalar("SDF direct contrast", &calibration.directContrast, &contrastMin, &contrastMax, "%.2f", {});
 		changed |= dmui::ui::Checkbox("Bypass cascade shadow map (diagnostic)", &calibration.shadowMapBypass);
+		if (preview && (calibration.lightingMode == face_sdf::LightingMode::kHybrid || calibration.lightingMode == face_sdf::LightingMode::kReplace)) {
+			changed |= dmui::ui::Checkbox("Independent cascade shadow bypass (diagnostic)", &calibration.independentCascadeBypass);
+			dmui::ui::TextWrapped("%s", "Independent cascade receiver unavailable");
+		}
+
 		using face_sdf::LightingDebugMode;
 		const char* debugNames[]{ "Off", "Consumer validity", "Applied SDF factor", "Cascade shadow visibility", "Consumer rejection reason" };
 		constexpr auto debugCount = static_cast<std::uint32_t>(std::size(debugNames));

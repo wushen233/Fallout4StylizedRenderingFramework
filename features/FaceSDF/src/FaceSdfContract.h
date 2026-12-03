@@ -60,6 +60,7 @@ namespace cs::features::face_sdf
 		float specularWeight = 1.0f;
 		bool forceFullyLit = false;
 		bool shadowMapBypass = false;
+		bool independentCascadeBypass = false;
 		LightingDebugMode lightingDebug = LightingDebugMode::kOff;
 	};
 
