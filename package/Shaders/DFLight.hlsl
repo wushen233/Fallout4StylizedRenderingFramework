@@ -5073,7 +5073,6 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #		include "FO4/FaceSDF/ShadowReceiver.hlsli"
 #	endif
 
-
 #	if defined(FILTER_POISSON) || defined(FILTER_PCSSPOISSON)
 #		include "Common/ShadowPoissonKernel.hlsli"
 #	endif
