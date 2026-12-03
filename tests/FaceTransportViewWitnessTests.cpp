@@ -42,6 +42,34 @@ namespace
 
 int main(int a_argc, char** a_argv)
 {
+	using cs::engine::face_transport::AccumulationWitness;
+	using cs::engine::face_transport::IsIndependentCascadeBlend;
+	D3D11_BLEND_DESC1 cascade{};
+	auto& blend = cascade.RenderTarget[0];
+	blend.BlendEnable = TRUE;
+	blend.SrcBlend = D3D11_BLEND_DEST_COLOR;
+	blend.DestBlend = D3D11_BLEND_ZERO;
+	blend.BlendOp = D3D11_BLEND_OP_ADD;
+	blend.SrcBlendAlpha = D3D11_BLEND_ONE;
+	blend.DestBlendAlpha = D3D11_BLEND_ZERO;
+	blend.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+	blend.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+	assert(IsIndependentCascadeBlend(cascade));
+	cascade.IndependentBlendEnable = TRUE;
+	assert(!IsIndependentCascadeBlend(cascade));
+	cascade.IndependentBlendEnable = FALSE;
+	blend.LogicOpEnable = TRUE;
+	assert(!IsIndependentCascadeBlend(cascade));
+	blend.LogicOpEnable = FALSE;
+	blend.RenderTargetWriteMask = 0;
+	assert(!IsIndependentCascadeBlend(cascade));
+	AccumulationWitness empty;
+	assert(!empty.Matches({ 1, 2, 3, 4 }, {}));
+	empty.Observe({ 1, 2, 3, 4 }, {});
+	assert(!empty.Matches({ 1, 2, 3, 4 }, {}));
+	empty.Reset();
+	assert(!empty.Matches({ 1, 2, 3, 4 }, {}));
+
 	assert(a_argc == 2);
 	using namespace cs::engine::face_transport;
 	winrt::com_ptr<ID3D11Device> device;
@@ -87,6 +115,33 @@ int main(int a_argc, char** a_argv)
 	context->PSSetConstantBuffers(12, 1, &bound);
 
 	const D3D11_VIEWPORT vp{ 0, 0, static_cast<float>(kExtent), static_cast<float>(kExtent), 0, 1 };
+	context->RSSetViewports(1, &vp);
+	const std::array<ID3D11RenderTargetView*, 2> accumulation{ albedo.rtv.get(), normal.rtv.get() };
+	context->OMSetRenderTargets(static_cast<UINT>(accumulation.size()), accumulation.data(), nullptr);
+	const auto firstTargets = ReadAccumulationTargets(context.get(), kExtent, kExtent);
+	const AccumulationPublication key{ 1, 2, 3, 4 };
+	AccumulationWitness witness;
+	witness.Observe(key, firstTargets);
+	assert(witness.Matches(key, firstTargets));
+	witness.Observe(key, firstTargets);
+	assert(witness.Matches(key, firstTargets));
+	assert(!witness.Matches({ 2, 2, 3, 4 }, firstTargets));
+	assert(!witness.Matches({ 1, 3, 3, 4 }, firstTargets));
+	assert(!witness.Matches({ 1, 2, 4, 4 }, firstTargets));
+	assert(!witness.Matches({ 1, 2, 3, 5 }, firstTargets));
+	const std::array<ID3D11RenderTargetView*, 2> otherAccumulation{ albedo.rtv.get(), unrelated.rtv.get() };
+	context->OMSetRenderTargets(static_cast<UINT>(otherAccumulation.size()), otherAccumulation.data(), nullptr);
+	const auto otherTargets = ReadAccumulationTargets(context.get(), kExtent, kExtent);
+	assert(!witness.Matches(key, otherTargets));
+	witness.Observe(key, otherTargets);
+	assert(!witness.Matches(key, firstTargets));
+	witness.Reset();
+	witness.Observe(key, firstTargets);
+	auto offset = vp;
+	offset.TopLeftX = 1.0f;
+	context->RSSetViewports(1, &offset);
+	context->OMSetRenderTargets(static_cast<UINT>(accumulation.size()), accumulation.data(), nullptr);
+	assert(!witness.Matches(key, ReadAccumulationTargets(context.get(), kExtent, kExtent)));
 	context->RSSetViewports(1, &vp);
 	const std::array<ID3D11RenderTargetView*, 7> outputs{ albedo.rtv.get(), normal.rtv.get(), material.rtv.get(), auxiliary.rtv.get(), nullptr, nullptr, payload.rtv.get() };
 	context->OMSetRenderTargets(static_cast<UINT>(outputs.size()), outputs.data(), dsv.get());

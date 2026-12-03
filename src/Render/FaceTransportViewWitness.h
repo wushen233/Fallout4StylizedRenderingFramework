@@ -442,6 +442,94 @@ namespace cs::engine::face_transport
 		return result;
 	}
 
+	// Exact view objects retain the complete RTV subresource and format. The
+	// resource identity checks additionally constrain each view to mip 0 and
+	// to the same one-slice extent as the publication.
+	struct AccumulationTargets
+	{
+		std::array<winrt::com_ptr<ID3D11RenderTargetView>, 2> views;
+		RasterMapping raster;
+
+		[[nodiscard]] bool Matches(const AccumulationTargets& a_other) const noexcept
+		{
+			return views[0] && views[1] && views[0].get() == a_other.views[0].get() &&
+			       views[1].get() == a_other.views[1].get() && raster.Matches(a_other.raster);
+		}
+	};
+
+	struct AccumulationPublication
+	{
+		std::uint32_t frame = 0;
+		std::uint64_t epoch = 0;
+		std::uint64_t generation = 0;
+		std::uint64_t publication = 0;
+		bool operator==(const AccumulationPublication&) const = default;
+	};
+
+	class AccumulationWitness
+	{
+	public:
+		void Reset() noexcept { *this = {}; }
+
+		// Call only at a verified draw boundary. An incompatible observation
+		// poisons this lifetime rather than replacing the original targets.
+		void Observe(const AccumulationPublication& a_key, AccumulationTargets a_targets) noexcept
+		{
+			if (_ambiguous)
+				return;
+			if (!a_key.epoch || !a_key.generation || !a_key.publication || !a_targets.Matches(a_targets)) {
+				_ambiguous = true;
+				return;
+			}
+			if (!_key.epoch) {
+				_key = a_key;
+				_targets = std::move(a_targets);
+			} else if (_key != a_key || !_targets.Matches(a_targets)) {
+				_ambiguous = true;
+			}
+		}
+
+		[[nodiscard]] bool Matches(const AccumulationPublication& a_key, const AccumulationTargets& a_targets) const noexcept
+		{
+			return !_ambiguous && _key.epoch && _key == a_key && _targets.Matches(a_targets);
+		}
+
+	private:
+		AccumulationPublication _key;
+		AccumulationTargets _targets;
+		bool _ambiguous = false;
+	};
+
+	inline AccumulationTargets ReadAccumulationTargets(ID3D11DeviceContext* a_context, UINT a_width, UINT a_height) noexcept
+	{
+		if (!a_context)
+			return {};
+		std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> raw{};
+		a_context->OMGetRenderTargets(static_cast<UINT>(raw.size()), raw.data(), nullptr);
+		std::array<winrt::com_ptr<ID3D11RenderTargetView>, raw.size()> owned;
+		for (std::size_t i = 0; i < raw.size(); ++i)
+			owned[i].attach(raw[i]);
+		for (std::size_t i = 2; i < owned.size(); ++i)
+			if (owned[i])
+				return {};
+		const auto first = RenderTargetIdentity(owned[0].get(), a_width, a_height);
+		const auto second = RenderTargetIdentity(owned[1].get(), a_width, a_height);
+		if (!first || !second || first.get() == second.get())
+			return {};
+		return { { std::move(owned[0]), std::move(owned[1]) }, ReadRasterMapping(a_context) };
+	}
+
+	inline bool IsIndependentCascadeBlend(const D3D11_BLEND_DESC1& a_desc) noexcept
+	{
+		const auto& target = a_desc.RenderTarget[0];
+		return !a_desc.AlphaToCoverageEnable && !a_desc.IndependentBlendEnable &&
+		       target.BlendEnable && !target.LogicOpEnable &&
+		       target.SrcBlend == D3D11_BLEND_DEST_COLOR && target.DestBlend == D3D11_BLEND_ZERO &&
+		       target.BlendOp == D3D11_BLEND_OP_ADD &&
+		       target.SrcBlendAlpha == D3D11_BLEND_ONE && target.DestBlendAlpha == D3D11_BLEND_ZERO &&
+		       target.BlendOpAlpha == D3D11_BLEND_OP_ADD && target.RenderTargetWriteMask == D3D11_COLOR_WRITE_ENABLE_ALL;
+	}
+
 	inline ViewWitness ReadProducerWitness(ID3D11DeviceContext* a_context, UINT a_width, UINT a_height, std::uint64_t a_epoch) noexcept
 	{
 		ViewWitness result;

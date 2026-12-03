@@ -1,11 +1,11 @@
 #include "Render/PrepassExtraTargets.h"
 
 #include "Log.h"
-#include "Render/FaceSdfShaderBindingContract.h"
 #include "LogThrottle.h"
 #include "Render/EffectDecalShaderMetadata.h"
 #include "Render/Engine.h"
 #include "Render/ExactDrawWriterRuntime.h"
+#include "Render/FaceSdfShaderBindingContract.h"
 #include "Render/FaceTransportOutputStateWitness.h"
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/FaceTransportViewWitness.h"
