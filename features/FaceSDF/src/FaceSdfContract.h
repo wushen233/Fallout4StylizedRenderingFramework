@@ -38,7 +38,8 @@ namespace cs::features::face_sdf
 		kOff = 0,
 		kConsumerValidity = 1,
 		kAppliedFactor = 2,
-		kShadowMapVisibility = 3
+		kShadowMapVisibility = 3,
+		kRejectionReason = 4
 	};
 
 	// Session-wide calibration relative to each immutable authored profile.
@@ -116,7 +117,7 @@ namespace cs::features::face_sdf
 		if (mode > static_cast<std::uint32_t>(LightingMode::kReplace) || !std::isfinite(a_visual.hybridWeight))
 			return {};
 		const auto debugMode = static_cast<std::uint32_t>(a_visual.lightingDebug);
-		if (debugMode > static_cast<std::uint32_t>(LightingDebugMode::kShadowMapVisibility) ||
+		if (debugMode > static_cast<std::uint32_t>(LightingDebugMode::kRejectionReason) ||
 			!std::isfinite(a_visual.directIntensity) || !std::isfinite(a_visual.shadowFloor) ||
 			!std::isfinite(a_visual.nativeWrapWeight) || !std::isfinite(a_visual.nativeFresnelWeight) ||
 			!std::isfinite(a_visual.specularWeight))

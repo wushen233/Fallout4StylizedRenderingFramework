@@ -1397,10 +1397,11 @@ namespace cs::features
 		changed |= dmui::ui::Checkbox("Force fully lit (SDF factor only)", &calibration.forceFullyLit);
 		changed |= dmui::ui::Checkbox("Bypass cascade shadow map (diagnostic)", &calibration.shadowMapBypass);
 		using face_sdf::LightingDebugMode;
-		const char* debugNames[]{ "Off", "Consumer validity", "Applied SDF factor", "Cascade shadow visibility" };
+		const char* debugNames[]{ "Off", "Consumer validity", "Applied SDF factor", "Cascade shadow visibility", "Consumer rejection reason" };
+		constexpr auto debugCount = static_cast<std::uint32_t>(std::size(debugNames));
 		const auto debugIndex = static_cast<std::uint32_t>(calibration.lightingDebug);
-		dmui::ui::TextWrapped("Directional pass debug: %s; not a final-frame mask", debugNames[debugIndex < 4 ? debugIndex : 0]);
-		for (std::uint32_t i = 0; i < 4; ++i) {
+		dmui::ui::TextWrapped("Directional pass debug: %s; not a final-frame mask", debugNames[debugIndex < debugCount ? debugIndex : 0]);
+		for (std::uint32_t i = 0; i < debugCount; ++i) {
 			const auto label = std::format("{}##FaceSdfLightingDebug", debugNames[i]);
 			if (dmui::ui::Button(label.c_str())) {
 				calibration.lightingDebug = static_cast<LightingDebugMode>(i);

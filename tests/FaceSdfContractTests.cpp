@@ -75,6 +75,9 @@ int main()
 	const auto production = MakeLightingConstants(true, false, lightingVisual);
 	assert(production.preview == 0 && production.mode == 0 && production.directIntensity == 1.0f);
 	assert(production.forceFullyLit == 0 && production.shadowMapBypass == 0 && production.debugMode == 0);
+	lightingVisual.lightingDebug = LightingDebugMode::kRejectionReason;
+	assert(MakeLightingConstants(true, true, lightingVisual).debugMode == 4);
+	assert(MakeLightingConstants(true, false, lightingVisual).debugMode == 0);
 	lightingVisual.specularWeight = std::numeric_limits<float>::quiet_NaN();
 	assert(MakeLightingConstants(true, true, lightingVisual).valid == 0);
 	lightingVisual.specularWeight = 1.0f;

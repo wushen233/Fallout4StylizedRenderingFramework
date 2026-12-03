@@ -21,42 +21,45 @@ cbuffer FaceSdfConsumer : register(b8)
 	uint FaceSdfLightingDebugMode;
 };
 
-bool FaceSdfTryReadFactor(float2 pixelPosition, float3 lightDirectionView, float3 sunDirectionView, float4x4 worldToView, float4x4 viewToClip, float4x4 worldToClip, out float factor)
+uint FaceSdfReadFactorStatus(float2 pixelPosition, float3 lightDirectionView, float3 sunDirectionView, float4x4 worldToView, float4x4 viewToClip, float4x4 worldToClip, out float factor)
 {
 	factor = 1.0;
-	if (FaceSdfConsumerValid == 0 || any(!isfinite(float4(lightDirectionView, 1.0))))
-		return false;
+	if (FaceSdfConsumerValid == 0)
+		return 1;
+	if (any(!isfinite(float4(lightDirectionView, 1.0))))
+		return 2;
 	const float lightLengthSq = dot(lightDirectionView, lightDirectionView);
 	const float sunLengthSq = dot(sunDirectionView, sunDirectionView);
 	if (!isfinite(lightLengthSq) || !isfinite(sunLengthSq) || lightLengthSq < 1.0e-8 || sunLengthSq < 1.0e-8)
-		return false;
+		return 2;
 	const float3 light = lightDirectionView * rsqrt(lightLengthSq);
 	const float3 sun = sunDirectionView * rsqrt(sunLengthSq);
 	if (dot(light, sun) < 0.9995)
-		return false;
+		return 2;
 
 	uint width, height;
 	ExtendedMaterials::ParallaxShadowTexture.GetDimensions(width, height);
 	if (width == 0 || height == 0)
-		return false;
+		return 3;
 	// A different viewport/extent must not sample a valid marker at the edge.
 	if (any(!isfinite(pixelPosition)) || any(pixelPosition < 0.0) || any(pixelPosition >= float2(width, height)))
-		return false;
+		return 3;
 	const uint2 texel = (uint2)pixelPosition;
 	const float4 payload = ExtendedMaterials::ParallaxShadowTexture.Load(int3(texel, 0));
 	// Exact UNORM marker only; this is not a substitute for writer coverage.
 	if (!all(isfinite(payload)) || payload.b != 1.0)
-		return false;
+		return 4;
 	// No CPU pointer comparison can establish the actual b12 contents.
 	if (!FaceSdfViewMatches(worldToView, viewToClip, worldToClip))
-		return false;
+		return 5;
 	factor = saturate(payload.g);
-	return true;
+	return 0;
 }
 
 struct FaceSdfPixelState
 {
 	bool applied;
+	uint rejection;
 	bool refine;
 	float factor;
 	float cascadeVisibility;
@@ -68,9 +71,11 @@ FaceSdfPixelState FaceSdfReadPixelState(float2 pixelPosition, float3 lightDirect
 	FaceSdfPixelState state;
 	state.factor = 1.0;
 	state.cascadeVisibility = 1.0;
-	state.applied = FaceSdfTryReadFactor(pixelPosition, lightDirectionView, sunDirectionView, worldToView, viewToClip, worldToClip, state.factor);
-	state.applied = state.applied && FaceSdfLightingMode <= 2 &&
+	state.rejection = FaceSdfReadFactorStatus(pixelPosition, lightDirectionView, sunDirectionView, worldToView, viewToClip, worldToClip, state.factor);
+	state.applied = state.rejection == 0 && FaceSdfLightingMode <= 2 &&
 	                (FaceSdfLightingMode == 0 || (!specialMaterial && (FaceSdfLightingMode == 2 || FaceSdfHybridWeight > 0.0)));
+	if (!state.applied && state.rejection == 0)
+		state.rejection = specialMaterial && FaceSdfLightingMode != 0 ? 6 : 7;
 	state.refine = state.applied && FaceSdfPreviewEnabled != 0 && FaceSdfLightingMode != 0;
 	if (state.refine) {
 		if (FaceSdfForceFullyLit != 0)
@@ -92,6 +97,11 @@ void FaceSdfDebugDirectional(FaceSdfPixelState state, inout float3 diffuse, inou
 {
 	if (FaceSdfConsumerValid == 0 || FaceSdfPreviewEnabled == 0 || FaceSdfLightingDebugMode == 0)
 		return;
+	if (FaceSdfLightingDebugMode == 4) {
+		diffuse = (float(state.rejection) / 7.0).xxx;
+		specular = 0.0;
+		return;
+	}
 	float value = 0.0;
 	if (state.applied) {
 		if (FaceSdfLightingDebugMode == 1)
