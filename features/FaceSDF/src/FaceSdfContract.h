@@ -52,6 +52,7 @@ namespace cs::features::face_sdf
 		bool swapSides = false;
 		LightingMode lightingMode = LightingMode::kMultiply;
 		float hybridWeight = 0.8f;
+		float directContrast = 1.0f;
 		float directIntensity = 1.0f;
 		float shadowFloor = 0.0f;
 		float nativeWrapWeight = 1.0f;
@@ -80,7 +81,7 @@ namespace cs::features::face_sdf
 	}
 
 	// b8 is 64-byte aligned by the engine buffer helper. HLSL uses the first
-	// 48 bytes; padding is deterministic for the upload cache.
+	// 52 bytes; padding is deterministic for the upload cache.
 	struct alignas(16) LightingConstants
 	{
 		std::uint32_t valid = 0;
@@ -95,7 +96,8 @@ namespace cs::features::face_sdf
 		std::uint32_t forceFullyLit = 0;
 		std::uint32_t shadowMapBypass = 0;
 		std::uint32_t debugMode = 0;
-		std::uint32_t padding[4]{};
+		float directContrast = 1.0f;
+		std::uint32_t padding[3]{};
 
 		bool operator==(const LightingConstants&) const = default;
 	};
@@ -104,6 +106,7 @@ namespace cs::features::face_sdf
 	static_assert(offsetof(LightingConstants, directIntensity) == 16);
 	static_assert(offsetof(LightingConstants, specularWeight) == 32);
 	static_assert(offsetof(LightingConstants, debugMode) == 44);
+	static_assert(offsetof(LightingConstants, directContrast) == 48);
 
 	inline LightingConstants MakeLightingConstants(bool a_valid, bool a_preview, const VisualCalibration& a_visual) noexcept
 	{
@@ -118,12 +121,13 @@ namespace cs::features::face_sdf
 			return {};
 		const auto debugMode = static_cast<std::uint32_t>(a_visual.lightingDebug);
 		if (debugMode > static_cast<std::uint32_t>(LightingDebugMode::kRejectionReason) ||
-			!std::isfinite(a_visual.directIntensity) || !std::isfinite(a_visual.shadowFloor) ||
+			!std::isfinite(a_visual.directIntensity) || !std::isfinite(a_visual.directContrast) || !std::isfinite(a_visual.shadowFloor) ||
 			!std::isfinite(a_visual.nativeWrapWeight) || !std::isfinite(a_visual.nativeFresnelWeight) ||
 			!std::isfinite(a_visual.specularWeight))
 			return {};
 		result.mode = mode;
 		result.preview = 1;
+		result.directContrast = std::clamp(a_visual.directContrast, 1.0f, 4.0f);
 		result.directIntensity = std::clamp(a_visual.directIntensity, 0.0f, 2.0f);
 		result.shadowFloor = std::clamp(a_visual.shadowFloor, 0.0f, 1.0f);
 		result.nativeWrapWeight = std::clamp(a_visual.nativeWrapWeight, 0.0f, 1.0f);

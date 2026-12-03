@@ -75,6 +75,12 @@ int main()
 	const auto production = MakeLightingConstants(true, false, lightingVisual);
 	assert(production.preview == 0 && production.mode == 0 && production.directIntensity == 1.0f);
 	assert(production.forceFullyLit == 0 && production.shadowMapBypass == 0 && production.debugMode == 0);
+	lightingVisual.directContrast = 8.0f;
+	assert(MakeLightingConstants(true, true, lightingVisual).directContrast == 4.0f);
+	assert(MakeLightingConstants(true, false, lightingVisual).directContrast == 1.0f);
+	lightingVisual.directContrast = std::numeric_limits<float>::infinity();
+	assert(MakeLightingConstants(true, true, lightingVisual).valid == 0);
+	lightingVisual.directContrast = 1.0f;
 	lightingVisual.lightingDebug = LightingDebugMode::kRejectionReason;
 	assert(MakeLightingConstants(true, true, lightingVisual).debugMode == 4);
 	assert(MakeLightingConstants(true, false, lightingVisual).debugMode == 0);

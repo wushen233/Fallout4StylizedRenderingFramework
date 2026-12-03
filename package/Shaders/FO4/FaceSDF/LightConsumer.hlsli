@@ -19,6 +19,7 @@ cbuffer FaceSdfConsumer : register(b8)
 	uint FaceSdfForceFullyLit;
 	uint FaceSdfShadowMapBypass;
 	uint FaceSdfLightingDebugMode;
+	float FaceSdfDirectContrast;
 };
 
 uint FaceSdfReadFactorStatus(float2 pixelPosition, float3 lightDirectionView, float3 sunDirectionView, float4x4 worldToView, float4x4 viewToClip, float4x4 worldToClip, out float factor)
@@ -80,8 +81,12 @@ FaceSdfPixelState FaceSdfReadPixelState(float2 pixelPosition, float3 lightDirect
 	if (state.refine) {
 		if (FaceSdfForceFullyLit != 0)
 			state.factor = 1.0;
-		else if (FaceSdfShadowFloor != 0.0)
-			state.factor = lerp(FaceSdfShadowFloor, 1.0, state.factor);
+		else {
+			if (FaceSdfDirectContrast != 1.0)
+				state.factor = saturate((state.factor - 0.5) * FaceSdfDirectContrast + 0.5);
+			if (FaceSdfShadowFloor != 0.0)
+				state.factor = lerp(FaceSdfShadowFloor, 1.0, state.factor);
+		}
 	}
 	return state;
 }

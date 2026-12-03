@@ -1260,6 +1260,7 @@ namespace cs::features
 			.Field("visual_native_fresnel_weight", visual.nativeFresnelWeight)
 			.Field("visual_specular_weight", visual.specularWeight)
 			.Field("visual_force_fully_lit", visual.forceFullyLit)
+			.Field("visual_direct_contrast", visual.directContrast)
 			.Field("visual_shadow_map_bypass", visual.shadowMapBypass)
 			.Field("visual_lighting_debug", static_cast<std::uint32_t>(visual.lightingDebug))
 			.Field("profile_match_route", std::string_view("immediate_setup_geometry_and_command_buffer_single_draw_records"))
@@ -1395,6 +1396,9 @@ namespace cs::features
 		changed |= dmui::ui::SliderScalar("Native Fresnel diffuse weight", &calibration.nativeFresnelWeight, &unitMin, &unitMax, "%.2f", {});
 		changed |= dmui::ui::SliderScalar("Direct specular weight", &calibration.specularWeight, &unitMin, &intensityMax, "%.2f", {});
 		changed |= dmui::ui::Checkbox("Force fully lit (SDF factor only)", &calibration.forceFullyLit);
+		const float contrastMin = 1.0f;
+		const float contrastMax = 4.0f;
+		changed |= dmui::ui::SliderScalar("SDF direct contrast", &calibration.directContrast, &contrastMin, &contrastMax, "%.2f", {});
 		changed |= dmui::ui::Checkbox("Bypass cascade shadow map (diagnostic)", &calibration.shadowMapBypass);
 		using face_sdf::LightingDebugMode;
 		const char* debugNames[]{ "Off", "Consumer validity", "Applied SDF factor", "Cascade shadow visibility", "Consumer rejection reason" };
