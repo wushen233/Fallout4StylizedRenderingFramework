@@ -524,6 +524,7 @@ namespace cs::engine::face_transport
 				_status = a_admitted ? Status::kFailed : Status::kDisabled;
 				return;
 			}
+			_activeConstants.copy_from(a_constants);
 			const IndependentShadowConstants enabled{ 1, 1, 1 };
 			_context->UpdateSubresource(a_constants, 0, nullptr, &enabled, 0, 0);
 			_status = Status::kBound;
@@ -536,6 +537,10 @@ namespace cs::engine::face_transport
 		{
 			if (!_context)
 				return;
+			if (_activeConstants) {
+				const IndependentShadowConstants disabled{};
+				_context->UpdateSubresource(_activeConstants.get(), 0, nullptr, &disabled, 0, 0);
+			}
 			auto* constants = _previousConstants.get();
 			auto* payload = _previousPayload.get();
 			auto* matrix = _previousMatrix.get();
@@ -546,6 +551,7 @@ namespace cs::engine::face_transport
 
 	private:
 		Status _status = Status::kFailed;
+		winrt::com_ptr<ID3D11Buffer> _activeConstants;
 		winrt::com_ptr<ID3D11DeviceContext1> _context;
 		winrt::com_ptr<ID3D11Buffer> _previousConstants;
 		winrt::com_ptr<ID3D11ShaderResourceView> _previousPayload;

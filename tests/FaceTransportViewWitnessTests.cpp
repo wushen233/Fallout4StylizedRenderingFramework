@@ -483,4 +483,95 @@ int main(int a_argc, char** a_argv)
 	compare(nonFinite, vertexSnapshot.View(3), 0);
 	compare(original, nullptr, 0);
 	compare(original, vertexSnapshot.View(4), 0);
+	const auto compileDrawStage = [&](const char* a_entry, const char* a_profile) {
+		winrt::com_ptr<ID3DBlob> bytecode;
+		winrt::com_ptr<ID3DBlob> messages;
+		const auto hr = D3DCompileFromFile(shaderPath.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+			a_entry, a_profile, 0, 0, bytecode.put(), messages.put());
+		if (FAILED(hr) && messages)
+			std::fprintf(stderr, "%s\n", static_cast<const char*>(messages->GetBufferPointer()));
+		assert(SUCCEEDED(hr));
+		return bytecode;
+	};
+	const auto vsCode = compileDrawStage("ShadowTestVS", "vs_5_0");
+	const auto psCode = compileDrawStage("ShadowTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11VertexShader> vs;
+	winrt::com_ptr<ID3D11PixelShader> ps;
+	assert(SUCCEEDED(device->CreateVertexShader(vsCode->GetBufferPointer(), vsCode->GetBufferSize(), nullptr, vs.put())));
+	assert(SUCCEEDED(device->CreatePixelShader(psCode->GetBufferPointer(), psCode->GetBufferSize(), nullptr, ps.put())));
+	context->ClearState();
+	D3D11_TEXTURE2D_DESC td{};
+	td.Width = td.Height = td.MipLevels = td.ArraySize = td.SampleDesc.Count = 1;
+	td.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	td.BindFlags = D3D11_BIND_RENDER_TARGET;
+	winrt::com_ptr<ID3D11Texture2D> target;
+	assert(SUCCEEDED(device->CreateTexture2D(&td, nullptr, target.put())));
+	winrt::com_ptr<ID3D11RenderTargetView> targetView;
+	assert(SUCCEEDED(device->CreateRenderTargetView(target.get(), nullptr, targetView.put())));
+	td.BindFlags = 0;
+	td.Usage = D3D11_USAGE_STAGING;
+	td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	winrt::com_ptr<ID3D11Texture2D> pixels;
+	assert(SUCCEEDED(device->CreateTexture2D(&td, nullptr, pixels.put())));
+	td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.CPUAccessFlags = 0;
+	const auto createMarker = [&](float a_marker) {
+		const std::array<float, 4> rgba{ 0, 0, a_marker, 0 };
+		const D3D11_SUBRESOURCE_DATA data{ rgba.data(), sizeof(rgba), 0 };
+		winrt::com_ptr<ID3D11Texture2D> tex;
+		winrt::com_ptr<ID3D11ShaderResourceView> srv;
+		assert(SUCCEEDED(device->CreateTexture2D(&td, &data, tex.put())));
+		assert(SUCCEEDED(device->CreateShaderResourceView(tex.get(), nullptr, srv.put())));
+		return srv;
+	};
+	const auto face = createMarker(1);
+	const auto nonFace = createMarker(0);
+	const D3D11_VIEWPORT onePixel{ 0, 0, 1, 1, 0, 1 };
+	context->RSSetViewports(1, &onePixel);
+	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	context->VSSetShader(vs.get(), nullptr, 0);
+	context->PSSetShader(ps.get(), nullptr, 0);
+	context->PSSetConstantBuffers(12, 1, &bound);
+	const std::array<float, 4> native{ 0.25f, 0.5f, 0.75f, 0.375f };
+	const std::array<float, 4> bypassed{ 1, 1, 1, 0.375f };
+	const auto draw = [&](const auto& a_expected) {
+		auto* rtv = targetView.get();
+		const float sentinel[4]{ -1, -1, -1, -1 };
+		context->ClearRenderTargetView(rtv, sentinel);
+		context->OMSetRenderTargets(1, &rtv, nullptr);
+		context->Draw(3, 0);
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		context->CopyResource(pixels.get(), target.get());
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		assert(SUCCEEDED(context->Map(pixels.get(), 0, D3D11_MAP_READ, 0, &mapped)));
+		assert(std::equal(a_expected.begin(), a_expected.end(), static_cast<const float*>(mapped.pData)));
+		context->Unmap(pixels.get(), 0);
+	};
+	context->UpdateSubresource(cb.get(), 0, nullptr, original.data(), 0, 0);
+	const auto run = [&](ID3D11ShaderResourceView* a_marker, ID3D11ShaderResourceView* a_matrix, bool a_requested, const auto& a_expected) {
+		ScopedIndependentShadowBindings scope(context.get(), shadowConstants.get(), a_marker, a_matrix, a_requested);
+		draw(a_expected);
+	};
+	run(face.get(), vertexSnapshot.View(3), true, bypassed);
+	run(nonFace.get(), vertexSnapshot.View(3), true, native);
+	run(face.get(), vertexSnapshot.View(3), false, native);
+	run(face.get(), nullptr, true, native);
+	run(face.get(), vertexSnapshot.View(4), true, native);
+	{
+		ScopedIndependentShadowBindings outer(context.get(), shadowConstants.get(), face.get(), vertexSnapshot.View(3), true);
+		ScopedIndependentShadowBindings inner(context.get(), shadowConstants.get(), face.get(), vertexSnapshot.View(3), true);
+		assert(inner.GetStatus() == ScopedIndependentShadowBindings::Status::kFailed);
+		draw(bypassed);
+	}
+	auto* reused = shadowConstants.get();
+	auto* marker = face.get();
+	auto* matrix = vertexSnapshot.View(3);
+	context->PSSetConstantBuffers(8, 1, &reused);
+	context->PSSetShaderResources(66, 1, &marker);
+	context->PSSetShaderResources(68, 1, &matrix);
+	draw(native);
+	const IndependentShadowConstants wrongAbi{ 1, 1, 1, 0 };
+	context->UpdateSubresource(reused, 0, nullptr, &wrongAbi, 0, 0);
+	draw(native);
 }
