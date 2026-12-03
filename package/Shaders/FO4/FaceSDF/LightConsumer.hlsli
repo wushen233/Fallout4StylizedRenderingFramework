@@ -10,7 +10,15 @@ cbuffer FaceSdfConsumer : register(b8)
 	uint FaceSdfConsumerValid;
 	uint FaceSdfLightingMode;  // 0 Multiply, 1 Hybrid, 2 Replace
 	float FaceSdfHybridWeight;
-	uint FaceSdfConsumerReserved;
+	uint FaceSdfPreviewEnabled;
+	float FaceSdfDirectIntensity;
+	float FaceSdfShadowFloor;
+	float FaceSdfNativeWrapWeight;
+	float FaceSdfNativeFresnelWeight;
+	float FaceSdfSpecularWeight;
+	uint FaceSdfForceFullyLit;
+	uint FaceSdfShadowMapBypass;
+	uint FaceSdfLightingDebugMode;
 };
 
 bool FaceSdfTryReadFactor(float2 pixelPosition, float3 lightDirectionView, float3 sunDirectionView, float4x4 worldToView, float4x4 viewToClip, float4x4 worldToClip, out float factor)
@@ -46,14 +54,66 @@ bool FaceSdfTryReadFactor(float2 pixelPosition, float3 lightDirectionView, float
 	return true;
 }
 
+struct FaceSdfPixelState
+{
+	bool applied;
+	bool refine;
+	float factor;
+	float cascadeVisibility;
+};
+
+FaceSdfPixelState FaceSdfReadPixelState(float2 pixelPosition, float3 lightDirectionView, float3 sunDirectionView,
+	float4x4 worldToView, float4x4 viewToClip, float4x4 worldToClip, bool specialMaterial)
+{
+	FaceSdfPixelState state;
+	state.factor = 1.0;
+	state.cascadeVisibility = 1.0;
+	state.applied = FaceSdfTryReadFactor(pixelPosition, lightDirectionView, sunDirectionView, worldToView, viewToClip, worldToClip, state.factor);
+	state.applied = state.applied && FaceSdfLightingMode <= 2 &&
+		(FaceSdfLightingMode == 0 || (!specialMaterial && (FaceSdfLightingMode == 2 || FaceSdfHybridWeight > 0.0)));
+	state.refine = state.applied && FaceSdfPreviewEnabled != 0 && FaceSdfLightingMode != 0;
+	if (state.refine) {
+		if (FaceSdfForceFullyLit != 0)
+			state.factor = 1.0;
+		else if (FaceSdfShadowFloor != 0.0)
+			state.factor = lerp(FaceSdfShadowFloor, 1.0, state.factor);
+	}
+	return state;
+}
+
+float FaceSdfAdjustCascade(inout FaceSdfPixelState state, float visibility)
+{
+	state.cascadeVisibility = visibility;
+	return state.refine && FaceSdfShadowMapBypass != 0 ? 1.0 : visibility;
+}
+
+// Debug changes only the directional contribution, not the final composed frame.
+void FaceSdfDebugDirectional(FaceSdfPixelState state, inout float3 diffuse, inout float3 specular)
+{
+	if (FaceSdfConsumerValid == 0 || FaceSdfPreviewEnabled == 0 || FaceSdfLightingDebugMode == 0)
+		return;
+	float value = 0.0;
+	if (state.applied) {
+		if (FaceSdfLightingDebugMode == 1)
+			value = 1.0;
+		else if (FaceSdfLightingDebugMode == 2)
+			value = state.factor;
+		else if (FaceSdfLightingDebugMode == 3)
+			value = state.cascadeVisibility;
+	}
+	diffuse = value.xxx;
+	specular = 0.0;
+}
+
 float3 FaceSdfApplyDirectDiffuse(float3 sunColor, float nativeBrdf, float3 pixelPosition, float rawDepth,
-	float3 lightDirectionView, float3 sunDirectionView, float4x4 worldToView, float4x4 viewToClip, float4x4 worldToClip,
-	bool specialMaterial, bool nativeFrontContactApplied)
+	FaceSdfPixelState state, bool specialMaterial, bool nativeFrontContactApplied)
 {
 	const float3 nativeDiffuse = sunColor * nativeBrdf;
-	float factor;
-	if (!FaceSdfTryReadFactor(pixelPosition.xy, lightDirectionView, sunDirectionView, worldToView, viewToClip, worldToClip, factor))
+	if (!state.applied)
 		return nativeDiffuse;
+	const float factor = state.factor;
+	if (state.refine && FaceSdfDirectIntensity != 1.0)
+		sunColor *= FaceSdfDirectIntensity;
 	float replacementContact = 1.0;
 #if defined(SCREEN_SPACE_SHADOWS)
 	// Native back-facing normals skip front contact shadow. A replacement

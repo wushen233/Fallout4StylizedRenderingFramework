@@ -549,7 +549,7 @@ namespace cs::features
 			DX::ThrowIfFailed(a_device->CreateBuffer(&drawOffDesc, &drawOffData, _drawConstantsOff.put()));
 			cs::render::annotation::SetName(_drawConstantsOff.get(), "FaceSDF/DrawConstantsOff");
 			using ConsumerConstants = face_sdf::LightingConstants;
-			static_assert(sizeof(ConsumerConstants) == buffer::GetCBufferSize(16));
+			static_assert(sizeof(ConsumerConstants) == buffer::GetCBufferSize(48));
 			auto consumerDesc = buffer::ConstantBufferDesc<ConsumerConstants>();
 			consumerDesc.Usage = D3D11_USAGE_DEFAULT;
 			consumerDesc.CPUAccessFlags = 0;
@@ -1254,6 +1254,14 @@ namespace cs::features
 			.Field("visual_swap_sides", visual.swapSides)
 			.Field("visual_lighting_mode", static_cast<std::uint32_t>(visual.lightingMode))
 			.Field("visual_hybrid_weight", visual.hybridWeight)
+			.Field("visual_direct_intensity", visual.directIntensity)
+			.Field("visual_shadow_floor", visual.shadowFloor)
+			.Field("visual_native_wrap_weight", visual.nativeWrapWeight)
+			.Field("visual_native_fresnel_weight", visual.nativeFresnelWeight)
+			.Field("visual_specular_weight", visual.specularWeight)
+			.Field("visual_force_fully_lit", visual.forceFullyLit)
+			.Field("visual_shadow_map_bypass", visual.shadowMapBypass)
+			.Field("visual_lighting_debug", static_cast<std::uint32_t>(visual.lightingDebug))
 			.Field("profile_match_route", std::string_view("immediate_setup_geometry_and_command_buffer_single_draw_records"))
 			.Field("immediate_setup_calls", _immediateSetupCalls.load(std::memory_order_relaxed))
 			.Field("immediate_null_render_pass", _immediateNullPass.load(std::memory_order_relaxed))
@@ -1379,17 +1387,39 @@ namespace cs::features
 		changed |= dmui::ui::SliderScalar("Edge softness multiplier", &calibration.softnessScale, &softnessMin, &softnessMax, "%.2f", {});
 		changed |= dmui::ui::SliderScalar("Threshold bias (angle maps, degrees)", &calibration.thresholdBiasDegrees, &biasMin, &biasMax, "%.1f", {});
 		changed |= dmui::ui::Checkbox("Swap left/right threshold channels", &calibration.swapSides);
+		dmui::ui::TextWrapped("V3 refinement: admitted Hybrid/Replace pixels only. Bypass and debug are session-only diagnostics.");
+		const float unitMin = 0.0f, unitMax = 1.0f, intensityMax = 2.0f;
+		changed |= dmui::ui::SliderScalar("Direct light intensity", &calibration.directIntensity, &unitMin, &intensityMax, "%.2f", {});
+		changed |= dmui::ui::SliderScalar("SDF shadow floor", &calibration.shadowFloor, &unitMin, &unitMax, "%.2f", {});
+		changed |= dmui::ui::SliderScalar("Native wrap / transmission weight", &calibration.nativeWrapWeight, &unitMin, &unitMax, "%.2f", {});
+		changed |= dmui::ui::SliderScalar("Native Fresnel diffuse weight", &calibration.nativeFresnelWeight, &unitMin, &unitMax, "%.2f", {});
+		changed |= dmui::ui::SliderScalar("Direct specular weight", &calibration.specularWeight, &unitMin, &intensityMax, "%.2f", {});
+		changed |= dmui::ui::Checkbox("Force fully lit (SDF factor only)", &calibration.forceFullyLit);
+		changed |= dmui::ui::Checkbox("Bypass cascade shadow map (diagnostic)", &calibration.shadowMapBypass);
+		using face_sdf::LightingDebugMode;
+		const char* debugNames[]{ "Off", "Consumer validity", "Applied SDF factor", "Cascade shadow visibility" };
+		const auto debugIndex = static_cast<std::uint32_t>(calibration.lightingDebug);
+		dmui::ui::TextWrapped("Directional pass debug: %s; not a final-frame mask", debugNames[debugIndex < 4 ? debugIndex : 0]);
+		for (std::uint32_t i = 0; i < 4; ++i) {
+			const auto label = std::format("{}##FaceSdfLightingDebug", debugNames[i]);
+			if (dmui::ui::Button(label.c_str())) {
+				calibration.lightingDebug = static_cast<LightingDebugMode>(i);
+				changed = true;
+			}
+		}
 		if (dmui::ui::Button("Reset visual calibration")) {
 			calibration = {};
 			changed = true;
 		}
 		if (changed) {
-			if (previousCalibration.lightingMode != calibration.lightingMode || previousCalibration.hybridWeight != calibration.hybridWeight)
-				_lightingPreviewSamples.store(0, std::memory_order_relaxed);
+			_lightingPreviewSamples.store(0, std::memory_order_relaxed);
 			_visualCalibration.store(std::make_shared<const face_sdf::VisualCalibration>(calibration), std::memory_order_release);
 			L->info("Face SDF calibration: mode={} hybrid={} strength={} softness={} bias_degrees={} swap_sides={}",
 				static_cast<std::uint32_t>(calibration.lightingMode), calibration.hybridWeight, calibration.strengthScale,
 				calibration.softnessScale, calibration.thresholdBiasDegrees, calibration.swapSides);
+			L->info("Face SDF V3: direct={} floor={} wrap={} fresnel={} specular={} force_lit={} cascade_bypass={} debug={}",
+				calibration.directIntensity, calibration.shadowFloor, calibration.nativeWrapWeight, calibration.nativeFresnelWeight,
+				calibration.specularWeight, calibration.forceFullyLit, calibration.shadowMapBypass, static_cast<std::uint32_t>(calibration.lightingDebug));
 		}
 		const auto immediateDiagnostics = std::format(
 			"Immediate: setup={} matched={} binds={}; Face descriptor/material candidates={}/{} samples={}; no-Face={} incomplete={} null pass/geometry/name={}/{}/{}; rejects shape/material/owner/race={}/{}/{}/{}; RT6 unavailable={}",

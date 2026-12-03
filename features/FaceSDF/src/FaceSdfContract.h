@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -31,6 +33,14 @@ namespace cs::features::face_sdf
 		kReplace = 2
 	};
 
+	enum class LightingDebugMode : std::uint32_t
+	{
+		kOff = 0,
+		kConsumerValidity = 1,
+		kAppliedFactor = 2,
+		kShadowMapVisibility = 3
+	};
+
 	// Session-wide calibration relative to each immutable authored profile.
 	// Do not rotate the basis or the actual directional light vector.
 	struct VisualCalibration
@@ -41,6 +51,14 @@ namespace cs::features::face_sdf
 		bool swapSides = false;
 		LightingMode lightingMode = LightingMode::kMultiply;
 		float hybridWeight = 0.8f;
+		float directIntensity = 1.0f;
+		float shadowFloor = 0.0f;
+		float nativeWrapWeight = 1.0f;
+		float nativeFresnelWeight = 1.0f;
+		float specularWeight = 1.0f;
+		bool forceFullyLit = false;
+		bool shadowMapBypass = false;
+		LightingDebugMode lightingDebug = LightingDebugMode::kOff;
 	};
 
 	template <std::size_t N>
@@ -61,17 +79,30 @@ namespace cs::features::face_sdf
 	}
 
 	// b8 is 64-byte aligned by the engine buffer helper. HLSL uses the first
-	// 16 bytes; padding is deterministic for the upload cache.
+	// 48 bytes; padding is deterministic for the upload cache.
 	struct alignas(16) LightingConstants
 	{
 		std::uint32_t valid = 0;
 		std::uint32_t mode = 0;
 		float hybridWeight = 0.0f;
-		std::uint32_t padding[13]{};
+		std::uint32_t preview = 0;
+		float directIntensity = 1.0f;
+		float shadowFloor = 0.0f;
+		float nativeWrapWeight = 1.0f;
+		float nativeFresnelWeight = 1.0f;
+		float specularWeight = 1.0f;
+		std::uint32_t forceFullyLit = 0;
+		std::uint32_t shadowMapBypass = 0;
+		std::uint32_t debugMode = 0;
+		std::uint32_t padding[4]{};
 
 		bool operator==(const LightingConstants&) const = default;
 	};
 	static_assert(sizeof(LightingConstants) == 64);
+	static_assert(offsetof(LightingConstants, preview) == 12);
+	static_assert(offsetof(LightingConstants, directIntensity) == 16);
+	static_assert(offsetof(LightingConstants, specularWeight) == 32);
+	static_assert(offsetof(LightingConstants, debugMode) == 44);
 
 	inline LightingConstants MakeLightingConstants(bool a_valid, bool a_preview, const VisualCalibration& a_visual) noexcept
 	{
@@ -84,7 +115,22 @@ namespace cs::features::face_sdf
 		const auto mode = static_cast<std::uint32_t>(a_visual.lightingMode);
 		if (mode > static_cast<std::uint32_t>(LightingMode::kReplace) || !std::isfinite(a_visual.hybridWeight))
 			return {};
+		const auto debugMode = static_cast<std::uint32_t>(a_visual.lightingDebug);
+		if (debugMode > static_cast<std::uint32_t>(LightingDebugMode::kShadowMapVisibility) ||
+			!std::isfinite(a_visual.directIntensity) || !std::isfinite(a_visual.shadowFloor) ||
+			!std::isfinite(a_visual.nativeWrapWeight) || !std::isfinite(a_visual.nativeFresnelWeight) ||
+			!std::isfinite(a_visual.specularWeight))
+			return {};
 		result.mode = mode;
+		result.preview = 1;
+		result.directIntensity = std::clamp(a_visual.directIntensity, 0.0f, 2.0f);
+		result.shadowFloor = std::clamp(a_visual.shadowFloor, 0.0f, 1.0f);
+		result.nativeWrapWeight = std::clamp(a_visual.nativeWrapWeight, 0.0f, 1.0f);
+		result.nativeFresnelWeight = std::clamp(a_visual.nativeFresnelWeight, 0.0f, 1.0f);
+		result.specularWeight = std::clamp(a_visual.specularWeight, 0.0f, 2.0f);
+		result.forceFullyLit = a_visual.forceFullyLit ? 1u : 0u;
+		result.shadowMapBypass = a_visual.shadowMapBypass ? 1u : 0u;
+		result.debugMode = debugMode;
 		if (a_visual.lightingMode == LightingMode::kHybrid)
 			result.hybridWeight = std::clamp(a_visual.hybridWeight, 0.0f, 1.0f);
 		return result;
