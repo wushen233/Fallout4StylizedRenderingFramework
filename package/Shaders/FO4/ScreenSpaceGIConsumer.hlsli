@@ -44,8 +44,9 @@ namespace ScreenSpaceGI
 		float3 linAlbedo = albedo;
 		float3 multiBounceSSGIAo = MultiBounceAO(linAlbedo, ssgiAo);
 		// FO4: native diffuse folds in powered DALC without an upstream Masks.z channel.
-		float3 dalcReference, lowDirectionalReference;
-		float3 directionalAmbientColor = FO4Ambient::DiffuseAlbedo(viewPosition, normalWS, albedo, vertexAO, dalcReference, lowDirectionalReference);
+		float3 dalcReference, lowDirectionalReference, nativeIrradiance, dalcIrradiance, lowDirectionalIrradiance, probeScale;
+		float3 directionalAmbientColor = FO4Ambient::DiffuseAlbedo(viewPosition, normalWS, albedo, vertexAO, dalcReference, lowDirectionalReference,
+			nativeIrradiance, dalcIrradiance, lowDirectionalIrradiance, probeScale);
 		float maxScale = 1.0;
 		if (directionalAmbientColor.x > 0.0)
 			maxScale = min(maxScale, diffuseColor.x / directionalAmbientColor.x);
@@ -56,7 +57,8 @@ namespace ScreenSpaceGI
 		directionalAmbientColor *= maxScale;
 		diffuseColor = max(0.0, diffuseColor - directionalAmbientColor);
 		diffuseColor *= sqrt(multiBounceSSGIAo);
-		const float3 addback = FaceSdfAmbientAddback(directionalAmbientColor, dalcReference * maxScale, lowDirectionalReference * maxScale, response);
+		const float3 addback = FaceSdfAmbientAddback(directionalAmbientColor, dalcReference * maxScale, lowDirectionalReference * maxScale, response,
+			albedo, probeScale, maxScale, nativeIrradiance, dalcIrradiance, lowDirectionalIrradiance);
 		diffuseColor += addback * multiBounceSSGIAo;
 		diffuseColor += ssgiIl * linAlbedo;
 		return diffuseColor;

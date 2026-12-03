@@ -694,13 +694,14 @@ float4 main(float4 p : SV_Position) : SV_Target0 {
 	if (x == 2) r.intensity = 0.5;
 	if (x == 3) r.iblInfluence = 0;
 	if (x == 4) r.normalInfluence = 0;
-	if (x == 5) r.colorInfluence = 0;
+	if (x == 5 || x == 6) r.colorInfluence = 0;
 	if (x == 7) r.intensity = 0;
 	float3 fittedNative = float3(0.2, 0.4, 0.6);
 	float3 fittedDalc = float3(0.4, 0.2, 0.1);
 	float3 lowDirectional = float3(0.3, 0.3, 0.3);
 	float3 accumulated = fittedNative + 0.2;
-	float3 addback = FaceSdfAmbientAddback(fittedNative, fittedDalc, lowDirectional, r);
+	float3 albedo = x == 6 ? float3(1, 0.5, 0) : 1.0;
+	float3 addback = FaceSdfAmbientAddback(fittedNative, fittedDalc, lowDirectional, r, albedo, 1, 1, fittedNative, fittedDalc, lowDirectional);
 	return float4((accumulated - fittedNative) * 0.5 + addback * 0.25 + 0.05, 1.0);
 }
 )";
@@ -730,7 +731,7 @@ float4 main(float4 p : SV_Position) : SV_Target0 {
 		assert(SUCCEEDED(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped)));
 		constexpr float gray = 0.2f * 0.2126f + 0.4f * 0.7152f + 0.6f * 0.0722f;
 		constexpr std::array<std::array<float, 3>, 8> expectedAddback{ { { 0.2f, 0.4f, 0.6f }, { 0, 0, 0 }, { 0.1f, 0.2f, 0.3f }, { 0.4f, 0.2f, 0.1f },
-			{ 0.3f, 0.3f, 0.3f }, { gray, gray, gray }, { 0.2f, 0.4f, 0.6f }, { 0.2f, 0.4f, 0.6f } } };
+			{ 0.3f, 0.3f, 0.3f }, { gray, gray, gray }, { gray, gray * 0.5f, 0 }, { 0.2f, 0.4f, 0.6f } } };
 		const auto* row = static_cast<const unsigned char*>(mapped.pData);
 		for (UINT x = 0; x < kWidth; ++x) {
 			for (unsigned channel = 0; channel < 3; ++channel)
