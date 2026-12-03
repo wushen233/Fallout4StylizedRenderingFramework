@@ -6,6 +6,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <filesystem>
 #include <limits>
@@ -42,6 +43,34 @@ namespace
 
 int main(int a_argc, char** a_argv)
 {
+	using cs::engine::face_transport::AccumulationWitness;
+	using cs::engine::face_transport::IsIndependentCascadeBlend;
+	D3D11_BLEND_DESC1 cascade{};
+	auto& blend = cascade.RenderTarget[0];
+	blend.BlendEnable = TRUE;
+	blend.SrcBlend = D3D11_BLEND_DEST_COLOR;
+	blend.DestBlend = D3D11_BLEND_ZERO;
+	blend.BlendOp = D3D11_BLEND_OP_ADD;
+	blend.SrcBlendAlpha = D3D11_BLEND_ONE;
+	blend.DestBlendAlpha = D3D11_BLEND_ZERO;
+	blend.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+	blend.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+	assert(IsIndependentCascadeBlend(cascade));
+	cascade.IndependentBlendEnable = TRUE;
+	assert(!IsIndependentCascadeBlend(cascade));
+	cascade.IndependentBlendEnable = FALSE;
+	blend.LogicOpEnable = TRUE;
+	assert(!IsIndependentCascadeBlend(cascade));
+	blend.LogicOpEnable = FALSE;
+	blend.RenderTargetWriteMask = 0;
+	assert(!IsIndependentCascadeBlend(cascade));
+	AccumulationWitness empty;
+	assert(!empty.Matches({ 1, 2, 3, 4 }, {}));
+	empty.Observe({ 1, 2, 3, 4 }, {});
+	assert(!empty.Matches({ 1, 2, 3, 4 }, {}));
+	empty.Reset();
+	assert(!empty.Matches({ 1, 2, 3, 4 }, {}));
+
 	assert(a_argc == 2);
 	using namespace cs::engine::face_transport;
 	winrt::com_ptr<ID3D11Device> device;
@@ -86,7 +115,89 @@ int main(int a_argc, char** a_argv)
 	auto* bound = cb.get();
 	context->PSSetConstantBuffers(12, 1, &bound);
 
+	D3D11_BUFFER_DESC shadowDesc{};
+	shadowDesc.ByteWidth = sizeof(IndependentShadowConstants);
+	shadowDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	winrt::com_ptr<ID3D11Buffer> shadowConstants;
+	assert(SUCCEEDED(device->CreateBuffer(&shadowDesc, nullptr, shadowConstants.put())));
+	context->PSSetConstantBuffers(8, 1, &bound);
+	auto* previousResource = unrelated.srv.get();
+	context->PSSetShaderResources(66, 1, &previousResource);
+	context->PSSetShaderResources(68, 1, &previousResource);
+	for (const bool admitted : { false, true }) {
+		{
+			ScopedIndependentShadowBindings scope(context.get(), shadowConstants.get(), payload.srv.get(), normal.srv.get(), admitted);
+			assert(scope.GetStatus() == (admitted ? ScopedIndependentShadowBindings::Status::kBound : ScopedIndependentShadowBindings::Status::kDisabled));
+			winrt::com_ptr<ID3D11Buffer> current;
+			winrt::com_ptr<ID3D11ShaderResourceView> currentPayload;
+			winrt::com_ptr<ID3D11ShaderResourceView> currentMatrix;
+			context->PSGetConstantBuffers(8, 1, current.put());
+			context->PSGetShaderResources(66, 1, currentPayload.put());
+			context->PSGetShaderResources(68, 1, currentMatrix.put());
+			assert(current.get() == shadowConstants.get());
+			assert(currentPayload.get() == (admitted ? payload.srv.get() : nullptr));
+			assert(currentMatrix.get() == (admitted ? normal.srv.get() : nullptr));
+		}
+		winrt::com_ptr<ID3D11Buffer> restored;
+		winrt::com_ptr<ID3D11ShaderResourceView> restoredPayload;
+		winrt::com_ptr<ID3D11ShaderResourceView> restoredMatrix;
+		context->PSGetConstantBuffers(8, 1, restored.put());
+		context->PSGetShaderResources(66, 1, restoredPayload.put());
+		context->PSGetShaderResources(68, 1, restoredMatrix.put());
+		assert(restored.get() == cb.get() && restoredPayload.get() == previousResource && restoredMatrix.get() == previousResource);
+	}
+	{
+		winrt::com_ptr<ID3D11DeviceContext1> context1;
+		assert(SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(context1.put()))));
+		D3D11_BUFFER_DESC rangedDesc = cbDesc;
+		rangedDesc.ByteWidth = 512;
+		winrt::com_ptr<ID3D11Buffer> ranged;
+		assert(SUCCEEDED(device->CreateBuffer(&rangedDesc, nullptr, ranged.put())));
+		auto* rangedPtr = ranged.get();
+		const UINT first = 16, count = 16;
+		context1->PSSetConstantBuffers1(8, 1, &rangedPtr, &first, &count);
+		{
+			ScopedIndependentShadowBindings refused(context.get(), shadowConstants.get(), nullptr, normal.srv.get(), true);
+			assert(refused.GetStatus() == ScopedIndependentShadowBindings::Status::kFailed);
+		}
+		UINT restoredFirst = 0, restoredCount = 0;
+		winrt::com_ptr<ID3D11Buffer> restored;
+		context1->PSGetConstantBuffers1(8, 1, restored.put(), &restoredFirst, &restoredCount);
+		assert(restored.get() == ranged.get() && restoredFirst == first && restoredCount == count);
+		context->PSSetConstantBuffers(8, 1, &bound);
+	}
+	ID3D11ShaderResourceView* clearShadowSrv = nullptr;
+	context->PSSetShaderResources(66, 1, &clearShadowSrv);
+	context->PSSetShaderResources(68, 1, &clearShadowSrv);
+
 	const D3D11_VIEWPORT vp{ 0, 0, static_cast<float>(kExtent), static_cast<float>(kExtent), 0, 1 };
+	context->RSSetViewports(1, &vp);
+	const std::array<ID3D11RenderTargetView*, 2> accumulation{ albedo.rtv.get(), normal.rtv.get() };
+	context->OMSetRenderTargets(static_cast<UINT>(accumulation.size()), accumulation.data(), nullptr);
+	const auto firstTargets = ReadAccumulationTargets(context.get(), kExtent, kExtent);
+	const AccumulationPublication key{ 1, 2, 3, 4 };
+	AccumulationWitness witness;
+	witness.Observe(key, firstTargets);
+	assert(witness.Matches(key, firstTargets));
+	witness.Observe(key, firstTargets);
+	assert(witness.Matches(key, firstTargets));
+	assert(!witness.Matches({ 2, 2, 3, 4 }, firstTargets));
+	assert(!witness.Matches({ 1, 3, 3, 4 }, firstTargets));
+	assert(!witness.Matches({ 1, 2, 4, 4 }, firstTargets));
+	assert(!witness.Matches({ 1, 2, 3, 5 }, firstTargets));
+	const std::array<ID3D11RenderTargetView*, 2> otherAccumulation{ albedo.rtv.get(), unrelated.rtv.get() };
+	context->OMSetRenderTargets(static_cast<UINT>(otherAccumulation.size()), otherAccumulation.data(), nullptr);
+	const auto otherTargets = ReadAccumulationTargets(context.get(), kExtent, kExtent);
+	assert(!witness.Matches(key, otherTargets));
+	witness.Observe(key, otherTargets);
+	assert(!witness.Matches(key, firstTargets));
+	witness.Reset();
+	witness.Observe(key, firstTargets);
+	auto offset = vp;
+	offset.TopLeftX = 1.0f;
+	context->RSSetViewports(1, &offset);
+	context->OMSetRenderTargets(static_cast<UINT>(accumulation.size()), accumulation.data(), nullptr);
+	assert(!witness.Matches(key, ReadAccumulationTargets(context.get(), kExtent, kExtent)));
 	context->RSSetViewports(1, &vp);
 	const std::array<ID3D11RenderTargetView*, 7> outputs{ albedo.rtv.get(), normal.rtv.get(), material.rtv.get(), auxiliary.rtv.get(), nullptr, nullptr, payload.rtv.get() };
 	context->OMSetRenderTargets(static_cast<UINT>(outputs.size()), outputs.data(), dsv.get());
@@ -294,6 +405,28 @@ int main(int a_argc, char** a_argv)
 	const std::filesystem::path shaderPath(a_argv[1]);
 	winrt::com_ptr<ID3DBlob> code;
 	winrt::com_ptr<ID3DBlob> errors;
+	const auto lightPath = shaderPath.parent_path().parent_path() / L"package/Shaders/DFLight.hlsl";
+	const D3D_SHADER_MACRO shadowDefines[]{
+		{ "OG", "1" }, { "DIRECTIONAL", "1" }, { "SHADOW", "1" }, { "SHADOW_ONLY", "1" },
+		{ "DIRSPLITS", "1" }, { "FILTER_PCF9", "1" }, { "BSDFLIGHT_PS_SHADOW_ONLY", "1" },
+		{ "FACE_SDF_INDEPENDENT_CASCADE_EXPERIMENT", "1" }, { nullptr, nullptr }
+	};
+	winrt::com_ptr<ID3DBlob> shadowCode;
+	winrt::com_ptr<ID3DBlob> shadowErrors;
+	const auto shadowCompile = D3DCompileFromFile(lightPath.c_str(), shadowDefines, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+		"main", "ps_5_0", 0, 0, shadowCode.put(), shadowErrors.put());
+	if (FAILED(shadowCompile) && shadowErrors)
+		std::fprintf(stderr, "%s\n", static_cast<const char*>(shadowErrors->GetBufferPointer()));
+	assert(SUCCEEDED(shadowCompile));
+	winrt::com_ptr<ID3D11ShaderReflection> reflection;
+	assert(SUCCEEDED(D3DReflect(shadowCode->GetBufferPointer(), shadowCode->GetBufferSize(), __uuidof(ID3D11ShaderReflection), reflection.put_void())));
+	for (const auto& [name, slot] : std::array<std::pair<const char*, UINT>, 3>{ { { "FaceSdfConsumer", 8 }, { "ParallaxShadowTexture", 66 }, { "FaceSdfViewSnapshot", 68 } } }) {
+		D3D11_SHADER_INPUT_BIND_DESC binding{};
+		assert(SUCCEEDED(reflection->GetResourceBindingDescByName(name, &binding)) && binding.BindPoint == slot);
+	}
+	D3D11_SHADER_BUFFER_DESC shadowBuffer{};
+	assert(SUCCEEDED(reflection->GetConstantBufferByName("FaceSdfConsumer")->GetDesc(&shadowBuffer)));
+	assert(shadowBuffer.Size == sizeof(IndependentShadowConstants));
 	const auto compile = D3DCompileFromFile(shaderPath.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE, "main", "cs_5_0", 0, 0, code.put(), errors.put());
 	if (FAILED(compile) && errors)
 		std::fprintf(stderr, "%s\n", static_cast<const char*>(errors->GetBufferPointer()));
@@ -350,4 +483,137 @@ int main(int a_argc, char** a_argv)
 	compare(nonFinite, vertexSnapshot.View(3), 0);
 	compare(original, nullptr, 0);
 	compare(original, vertexSnapshot.View(4), 0);
+	const auto compileDrawStage = [&](const char* a_entry, const char* a_profile) {
+		winrt::com_ptr<ID3DBlob> bytecode;
+		winrt::com_ptr<ID3DBlob> messages;
+		const auto hr = D3DCompileFromFile(shaderPath.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+			a_entry, a_profile, 0, 0, bytecode.put(), messages.put());
+		if (FAILED(hr) && messages)
+			std::fprintf(stderr, "%s\n", static_cast<const char*>(messages->GetBufferPointer()));
+		assert(SUCCEEDED(hr));
+		return bytecode;
+	};
+	const auto vsCode = compileDrawStage("ShadowTestVS", "vs_5_0");
+	const auto psCode = compileDrawStage("ShadowTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11VertexShader> vs;
+	winrt::com_ptr<ID3D11PixelShader> ps;
+	assert(SUCCEEDED(device->CreateVertexShader(vsCode->GetBufferPointer(), vsCode->GetBufferSize(), nullptr, vs.put())));
+	assert(SUCCEEDED(device->CreatePixelShader(psCode->GetBufferPointer(), psCode->GetBufferSize(), nullptr, ps.put())));
+	context->ClearState();
+	D3D11_TEXTURE2D_DESC td{};
+	td.Width = td.Height = td.MipLevels = td.ArraySize = td.SampleDesc.Count = 1;
+	td.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+	td.BindFlags = D3D11_BIND_RENDER_TARGET;
+	winrt::com_ptr<ID3D11Texture2D> target;
+	assert(SUCCEEDED(device->CreateTexture2D(&td, nullptr, target.put())));
+	winrt::com_ptr<ID3D11RenderTargetView> targetView;
+	assert(SUCCEEDED(device->CreateRenderTargetView(target.get(), nullptr, targetView.put())));
+	td.BindFlags = 0;
+	td.Usage = D3D11_USAGE_STAGING;
+	td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	winrt::com_ptr<ID3D11Texture2D> pixels;
+	assert(SUCCEEDED(device->CreateTexture2D(&td, nullptr, pixels.put())));
+	td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.CPUAccessFlags = 0;
+	const auto createMarker = [&](float a_marker) {
+		const std::array<float, 4> rgba{ 0, 0, a_marker, 0 };
+		const D3D11_SUBRESOURCE_DATA data{ rgba.data(), sizeof(rgba), 0 };
+		winrt::com_ptr<ID3D11Texture2D> tex;
+		winrt::com_ptr<ID3D11ShaderResourceView> srv;
+		assert(SUCCEEDED(device->CreateTexture2D(&td, &data, tex.put())));
+		assert(SUCCEEDED(device->CreateShaderResourceView(tex.get(), nullptr, srv.put())));
+		return srv;
+	};
+	const auto face = createMarker(1);
+	const auto nonFace = createMarker(0);
+	const D3D11_VIEWPORT onePixel{ 0, 0, 1, 1, 0, 1 };
+	context->RSSetViewports(1, &onePixel);
+	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	context->VSSetShader(vs.get(), nullptr, 0);
+	context->PSSetShader(ps.get(), nullptr, 0);
+	context->PSSetConstantBuffers(12, 1, &bound);
+	const std::array<float, 4> native{ 0.25f, 0.5f, 0.75f, 0.375f };
+	const std::array<float, 4> bypassed{ 1, 1, 1, 0.375f };
+	const auto draw = [&](const auto& a_expected) {
+		auto* rtv = targetView.get();
+		const float sentinel[4]{ -1, -1, -1, -1 };
+		context->ClearRenderTargetView(rtv, sentinel);
+		context->OMSetRenderTargets(1, &rtv, nullptr);
+		context->Draw(3, 0);
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		context->CopyResource(pixels.get(), target.get());
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		assert(SUCCEEDED(context->Map(pixels.get(), 0, D3D11_MAP_READ, 0, &mapped)));
+		assert(std::equal(a_expected.begin(), a_expected.end(), static_cast<const float*>(mapped.pData)));
+		context->Unmap(pixels.get(), 0);
+	};
+	context->UpdateSubresource(cb.get(), 0, nullptr, original.data(), 0, 0);
+	const auto run = [&](ID3D11ShaderResourceView* a_marker, ID3D11ShaderResourceView* a_matrix, bool a_requested, const auto& a_expected) {
+		ScopedIndependentShadowBindings scope(context.get(), shadowConstants.get(), a_marker, a_matrix, a_requested);
+		draw(a_expected);
+	};
+	run(face.get(), vertexSnapshot.View(3), true, bypassed);
+	run(nonFace.get(), vertexSnapshot.View(3), true, native);
+	run(face.get(), vertexSnapshot.View(3), false, native);
+	run(face.get(), nullptr, true, native);
+	run(face.get(), vertexSnapshot.View(4), true, native);
+	{
+		ScopedIndependentShadowBindings outer(context.get(), shadowConstants.get(), face.get(), vertexSnapshot.View(3), true);
+		ScopedIndependentShadowBindings inner(context.get(), shadowConstants.get(), face.get(), vertexSnapshot.View(3), true);
+		assert(inner.GetStatus() == ScopedIndependentShadowBindings::Status::kFailed);
+		draw(bypassed);
+	}
+	auto* reused = shadowConstants.get();
+	auto* marker = face.get();
+	auto* matrix = vertexSnapshot.View(3);
+	context->PSSetConstantBuffers(8, 1, &reused);
+	context->PSSetShaderResources(66, 1, &marker);
+	context->PSSetShaderResources(68, 1, &matrix);
+	draw(native);
+	const IndependentShadowConstants wrongAbi{ 1, 1, 1, 0 };
+	context->UpdateSubresource(reused, 0, nullptr, &wrongAbi, 0, 0);
+	draw(native);
+	const auto ambientCode = compileDrawStage("AmbientTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> ambientPs;
+	assert(SUCCEEDED(device->CreatePixelShader(ambientCode->GetBufferPointer(), ambientCode->GetBufferSize(), nullptr, ambientPs.put())));
+	context->PSSetShader(ambientPs.get(), nullptr, 0);
+	struct AmbientConstants
+	{
+		std::array<float, 4> values;
+		UINT valid, abi, width, height;
+	};
+	static_assert(sizeof(AmbientConstants) == 32);
+	shadowDesc.ByteWidth = sizeof(AmbientConstants);
+	winrt::com_ptr<ID3D11Buffer> ambientConstants;
+	assert(SUCCEEDED(device->CreateBuffer(&shadowDesc, nullptr, ambientConstants.put())));
+	shadowDesc.ByteWidth = 16;
+	winrt::com_ptr<ID3D11Buffer> ssgiEnabled;
+	assert(SUCCEEDED(device->CreateBuffer(&shadowDesc, nullptr, ssgiEnabled.put())));
+	auto* ambientBuffer = ambientConstants.get();
+	auto* ssgiBuffer = ssgiEnabled.get();
+	context->PSSetConstantBuffers(8, 1, &ambientBuffer);
+	context->PSSetConstantBuffers(10, 1, &ssgiBuffer);
+	const auto ambientDraw = [&](AmbientConstants a_constants, ID3D11ShaderResourceView* a_face,
+								 ID3D11ShaderResourceView* a_matrix, UINT a_ssgi, const auto& a_expected) {
+		const std::array<UINT, 4> enabled{ a_ssgi };
+		context->UpdateSubresource(ssgiBuffer, 0, nullptr, enabled.data(), 0, 0);
+		context->UpdateSubresource(ambientBuffer, 0, nullptr, &a_constants, 0, 0);
+		context->PSSetShaderResources(66, 1, &a_face);
+		context->PSSetShaderResources(68, 1, &a_matrix);
+		draw(a_expected);
+	};
+	const AmbientConstants adjusted{ { 0.5f, 1, 1, 1 }, 1, 0x46414331u, 1, 1 };
+	const std::array<float, 4> halfAmbient{ 0.125f, 0.25f, 0.375f, 0.375f };
+	ambientDraw(adjusted, face.get(), vertexSnapshot.View(3), 1, halfAmbient);
+	ambientDraw(adjusted, nonFace.get(), vertexSnapshot.View(3), 1, native);
+	ambientDraw(adjusted, face.get(), vertexSnapshot.View(4), 1, native);
+	ambientDraw(adjusted, nullptr, vertexSnapshot.View(3), 1, native);
+	ambientDraw(adjusted, face.get(), vertexSnapshot.View(3), 0, native);
+	auto blocked = adjusted;
+	blocked.valid = 0;
+	ambientDraw(blocked, face.get(), vertexSnapshot.View(3), 1, native);
+	blocked = adjusted;
+	blocked.values[0] = 1.0f;
+	ambientDraw(blocked, face.get(), vertexSnapshot.View(3), 1, native);
 }

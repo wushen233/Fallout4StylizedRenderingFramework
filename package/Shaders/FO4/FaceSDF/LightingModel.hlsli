@@ -1,6 +1,13 @@
 #ifndef FO4_FACE_SDF_LIGHTING_MODEL
 #define FO4_FACE_SDF_LIGHTING_MODEL
 
+float3 FaceSdfTintReplacementSun(float3 sunColor, float3 shadowTint, float3 litTint, float response)
+{
+	if (all(shadowTint == 1.0) && all(litTint == 1.0))
+		return sunColor;
+	return sunColor * lerp(shadowTint, litTint, response);
+}
+
 // Only the primary direct diffuse lobe. The caller still applies native
 // shadow-map/world-shadow/caustics/attenuation and adds the other lobes.
 float3 FaceSdfComposeDirectDiffuse(float3 nativeDiffuse, float3 sunColor, bool valid, float factor,

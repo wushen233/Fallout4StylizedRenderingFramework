@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstring>
 #include <d3dcompiler.h>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -627,7 +628,9 @@ float4 main(float4 p : SV_Position) : SV_Target0 {
 		if (x == 3) factor = 1.0;
 		if (x == 5) factor = asfloat(0x7fc00000);
 	}
-	float3 diffuse = FaceSdfComposeDirectDiffuse(nativeDiffuse, sunColor, valid, factor, mode, weight, contact, x == 7);
+	float3 tint = y == 3 && x == 4 ? float3(0.5, 0.75, 1.0) : 1.0;
+	float3 tintedSun = FaceSdfTintReplacementSun(sunColor, tint, 1.0, 0.5);
+	float3 diffuse = FaceSdfComposeDirectDiffuse(nativeDiffuse, tintedSun, valid, factor, mode, weight, contact, x == 7);
 	float visibility = y == 1 ? 0.0 : y == 2 ? 0.5 : 1.0;
 	return float4(diffuse * visibility, 1.0);
 }
@@ -668,10 +671,72 @@ float4 main(float4 p : SV_Position) : SV_Target0 {
 				                                                                 expected[x];
 				for (unsigned channel = 0; channel < 3; ++channel) {
 					const float actual = row[x * 4 + channel] / 255.0f;
-					assert(std::abs(actual - value * visibility * channelScale[channel]) <= 1.0f / 255.0f);
+					constexpr std::array tintScale{ 0.75f, 0.875f, 1.0f };
+					const float tint = y == 3 && x == 4 ? tintScale[channel] : 1.0f;
+					assert(std::abs(actual - value * visibility * channelScale[channel] * tint) <= 1.0f / 255.0f);
 				}
 				assert(row[x * 4 + 3] == 255);
 			}
+		}
+		context->Unmap(staging.get(), 0);
+		context->ClearState();
+	}
+	{
+		const auto modelPath = std::filesystem::path(argv[1]).parent_path() / "StylizedAmbient.hlsli";
+		std::ifstream modelFile(modelPath, std::ios::binary);
+		assert(modelFile);
+		std::string source((std::istreambuf_iterator<char>(modelFile)), std::istreambuf_iterator<char>());
+		source += R"(
+float4 main(float4 p : SV_Position) : SV_Target0 {
+	uint x = (uint)p.x;
+	FaceSdfAmbientResponse r = { x != 7, 1.0, 1.0, 1.0, 1.0 };
+	if (x == 1) r.intensity = 0;
+	if (x == 2) r.intensity = 0.5;
+	if (x == 3) r.iblInfluence = 0;
+	if (x == 4) r.normalInfluence = 0;
+	if (x == 5 || x == 6) r.colorInfluence = 0;
+	if (x == 7) r.intensity = 0;
+	float3 fittedNative = float3(0.2, 0.4, 0.6);
+	float3 fittedDalc = float3(0.4, 0.2, 0.1);
+	float3 lowDirectional = float3(0.3, 0.3, 0.3);
+	float3 accumulated = fittedNative + 0.2;
+	float3 albedo = x == 6 ? float3(1, 0.5, 0) : 1.0;
+	float3 addback = FaceSdfAmbientAddback(fittedNative, fittedDalc, lowDirectional, r, albedo, 1, 1, fittedNative, fittedDalc, lowDirectional);
+	return float4((accumulated - fittedNative) * 0.5 + addback * 0.25 + 0.05, 1.0);
+}
+)";
+		const auto code = Compile(source.c_str(), "ps_5_0");
+		winrt::com_ptr<ID3D11PixelShader> ps;
+		assert(SUCCEEDED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, ps.put())));
+		const auto output = MakeTarget(device.get());
+		D3D11_RASTERIZER_DESC ambientRaster{};
+		ambientRaster.FillMode = D3D11_FILL_SOLID;
+		ambientRaster.CullMode = D3D11_CULL_NONE;
+		ambientRaster.DepthClipEnable = TRUE;
+		winrt::com_ptr<ID3D11RasterizerState> rs;
+		assert(SUCCEEDED(device->CreateRasterizerState(&ambientRaster, rs.put())));
+		context->RSSetState(rs.get());
+		context->RSSetViewports(1, &vp);
+		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		context->VSSetShader(vs.get(), nullptr, 0);
+		context->PSSetShader(ps.get(), nullptr, 0);
+		const float sentinel[4]{ 0, 0, 0, 0 };
+		context->ClearRenderTargetView(output.rtv.get(), sentinel);
+		auto* rtv = output.rtv.get();
+		context->OMSetRenderTargets(1, &rtv, nullptr);
+		context->Draw(3, 0);
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		context->CopyResource(staging.get(), output.texture.get());
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		assert(SUCCEEDED(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped)));
+		constexpr float gray = 0.2f * 0.2126f + 0.4f * 0.7152f + 0.6f * 0.0722f;
+		constexpr std::array<std::array<float, 3>, 8> expectedAddback{ { { 0.2f, 0.4f, 0.6f }, { 0, 0, 0 }, { 0.1f, 0.2f, 0.3f }, { 0.4f, 0.2f, 0.1f },
+			{ 0.3f, 0.3f, 0.3f }, { gray, gray, gray }, { gray, gray * 0.5f, 0 }, { 0.2f, 0.4f, 0.6f } } };
+		const auto* row = static_cast<const unsigned char*>(mapped.pData);
+		for (UINT x = 0; x < kWidth; ++x) {
+			for (unsigned channel = 0; channel < 3; ++channel)
+				assert(std::abs(row[x * 4 + channel] / 255.0f - (0.15f + 0.25f * expectedAddback[x][channel])) <= 1.0f / 255.0f);
+			assert(row[x * 4 + 3] == 255);
 		}
 		context->Unmap(staging.get(), 0);
 		context->ClearState();

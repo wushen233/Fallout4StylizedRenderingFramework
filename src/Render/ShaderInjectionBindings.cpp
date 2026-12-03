@@ -21,6 +21,7 @@
 #include <atomic>
 #include <cstring>
 #include <d3d11.h>
+#include <d3d11_1.h>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -285,6 +286,7 @@ namespace cs::engine
 
 	ScopedShaderInjectionBindings::~ScopedShaderInjectionBindings() noexcept
 	{
+		RestoreCompositeSlots();
 		const auto finish = [this] {
 			t_bindings = _previous;
 			if (_stage == ShaderStage::kPixel && (!_previous || _previous->GetStage() != ShaderStage::kPixel))
@@ -792,6 +794,8 @@ namespace cs::engine
 			const auto* variant = bound->pixelVariant.get();
 			const util::ScopedValue scope{ t_activeVariant, variant };
 			DispatchTarget(*bound->published, a_context, variant->samplers.load(std::memory_order_relaxed));
+			StageFaceSdfMainWitness(a_context);
+			StageFaceSdfShadowReceiver(a_context);
 		}
 		// Feature callbacks may alter outputs, so sample after injection dispatch.
 		ObserveWriter(a_context, writer, a_recordDraw, matchedFace.Matched());
@@ -834,6 +838,140 @@ namespace cs::engine
 			return;
 		}
 		ObserveExactDraw(a_context, a_originalTarget, static_cast<std::uint32_t>(*site), static_cast<std::uint32_t>(a_method));
+	}
+
+	void ScopedShaderInjectionBindings::RestoreCompositeSlots() noexcept
+	{
+		if (!_compositeContext)
+			return;
+		_compositeContext->PSSetConstantBuffers1(8, 1, &_compositePreviousBuffer, &_compositeFirst, &_compositeCount);
+		_compositeContext->PSSetShaderResources(66, 1, &_compositePreviousPayload);
+		_compositeContext->PSSetShaderResources(68, 1, &_compositePreviousMatrix);
+		if (_compositePreviousBuffer)
+			std::exchange(_compositePreviousBuffer, nullptr)->Release();
+		if (_compositePreviousPayload)
+			std::exchange(_compositePreviousPayload, nullptr)->Release();
+		if (_compositePreviousMatrix)
+			std::exchange(_compositePreviousMatrix, nullptr)->Release();
+		std::exchange(_compositeContext, nullptr)->Release();
+	}
+
+	bool ScopedShaderInjectionBindings::BindCompositeSlots(ID3D11DeviceContext* a_context, ID3D11Buffer* a_constants,
+		ID3D11ShaderResourceView* a_payload, ID3D11ShaderResourceView* a_matrix) noexcept
+	{
+		if (_stage != ShaderStage::kPixel || _compositeContext || !a_context || !a_constants || !a_payload || !a_matrix ||
+			FAILED(a_context->QueryInterface(IID_PPV_ARGS(&_compositeContext))))
+			return false;
+		_compositeContext->PSGetConstantBuffers1(8, 1, &_compositePreviousBuffer, &_compositeFirst, &_compositeCount);
+		_compositeContext->PSGetShaderResources(66, 1, &_compositePreviousPayload);
+		_compositeContext->PSGetShaderResources(68, 1, &_compositePreviousMatrix);
+		a_context->PSSetShaderResources(66, 1, &a_payload);
+		a_context->PSSetShaderResources(68, 1, &a_matrix);
+		winrt::com_ptr<ID3D11ShaderResourceView> payload, matrix;
+		a_context->PSGetShaderResources(66, 1, payload.put());
+		a_context->PSGetShaderResources(68, 1, matrix.put());
+		if (payload.get() != a_payload || matrix.get() != a_matrix) {
+			RestoreCompositeSlots();
+			return false;
+		}
+		a_context->PSSetConstantBuffers(8, 1, &a_constants);
+		winrt::com_ptr<ID3D11Buffer> constants;
+		UINT first = 0, count = 0;
+		_compositeContext->PSGetConstantBuffers1(8, 1, constants.put(), &first, &count);
+		if (constants.get() != a_constants || first != 0 || count < 2) {
+			RestoreCompositeSlots();
+			return false;
+		}
+		return true;
+	}
+
+	bool BindScopedFaceSdfCompositeSlots(ID3D11DeviceContext* a_context, ID3D11Buffer* a_constants,
+		ID3D11ShaderResourceView* a_payload, ID3D11ShaderResourceView* a_matrix) noexcept
+	{
+		return t_bindings && t_bindings->BindCompositeSlots(a_context, a_constants, a_payload, a_matrix);
+	}
+
+	bool IsActualFaceSdfCompositeShader(ID3D11DeviceContext* a_context) noexcept
+	{
+		const auto* bound = FindBoundPixelBinding();
+		if (!a_context || !t_bindings || t_bindings->GetStage() != ShaderStage::kPixel ||
+			!bound || !bound->replaced.pixel || bound->target != ShaderInjectionTarget::kBsdfComposite ||
+			t_activeVariant != bound->pixelVariant.get() || !bound->pixelVariant->effectiveDefines.contains("FACE_SDF_COMPOSITE_AMBIENT"))
+			return false;
+		winrt::com_ptr<ID3D11PixelShader> actual;
+		winrt::com_ptr<ID3D11ClassInstance> instance;
+		UINT count = 1;
+		a_context->PSGetShader(actual.put(), instance.put(), &count);
+		return count == 0 && !instance && actual.get() == reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
+	}
+
+	bool IsActualFaceSdfReceiverShader(ID3D11DeviceContext* a_context, bool a_shadow) noexcept
+	{
+		const auto* bound = FindBoundPixelBinding();
+		if (!a_context || !bound || !bound->replaced.pixel || bound->pixelId != (a_shadow ? 0x00250202u : 0x01200202u) ||
+			bound->target != ShaderInjectionTarget::kBsdfLight || t_activeVariant != bound->pixelVariant.get())
+			return false;
+		const auto& defines = bound->pixelVariant->effectiveDefines;
+		if (!defines.contains("DIRECTIONAL") || !defines.contains("FACE_SDF") || defines.contains("SHADOW_ONLY") != a_shadow ||
+			(a_shadow && !defines.contains("FACE_SDF_INDEPENDENT_CASCADE_EXPERIMENT")))
+			return false;
+		winrt::com_ptr<ID3D11PixelShader> actual;
+		winrt::com_ptr<ID3D11ClassInstance> instance;
+		UINT count = 1;
+		a_context->PSGetShader(actual.put(), instance.put(), &count);
+		return count == 0 && !instance && actual.get() == reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
+	}
+
+	void ObserveFaceSdfLightingDrawBoundary(ID3D11DeviceContext* a_context, std::uintptr_t a_caller, unsigned a_method) noexcept
+	{
+		const auto* bound = t_bound;
+		if (!a_context || !bound || bound->target != ShaderInjectionTarget::kBsdfLight ||
+			bound != FindBoundPixelBinding() || !bound->replaced.pixel || a_context != GetImmediateContext())
+			return;
+		const auto& defines = bound->pixelVariant->effectiveDefines;
+		const bool shadow = defines.contains("SHADOW_ONLY");
+		if (!defines.contains("FACE_SDF") || !defines.contains("DIRECTIONAL") ||
+			(shadow && (!defines.contains("BSDFLIGHT_PS_SHADOW_ONLY") || defines.contains("AMBIENT") || defines.contains("BLENDSPLIT"))))
+			return;
+
+		winrt::com_ptr<ID3D11PixelShader> actual;
+		UINT classCount = 1;
+		winrt::com_ptr<ID3D11ClassInstance> classInstance;
+		a_context->PSGetShader(actual.put(), classInstance.put(), &classCount);
+		if (classCount != 0 || classInstance || actual.get() != reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader))
+			return;
+		const auto expectedDescriptor = shadow ? 0x00250202u : 0x01200202u;
+		static std::array<std::atomic_bool, 2> logged{};
+		if (bound->pixelId == expectedDescriptor && !logged[shadow].load(std::memory_order_relaxed)) {
+			MEMORY_BASIC_INFORMATION page{};
+			if (VirtualQuery(reinterpret_cast<const void*>(a_caller), &page, sizeof(page)) == sizeof(page) &&
+				page.State == MEM_COMMIT && page.Type == MEM_IMAGE) {
+				const auto base = reinterpret_cast<std::uintptr_t>(page.AllocationBase);
+				const auto region = reinterpret_cast<std::uintptr_t>(page.BaseAddress);
+				if (a_caller >= base && a_caller >= region && !logged[shadow].exchange(true, std::memory_order_relaxed)) {
+					std::array<wchar_t, MAX_PATH> module{};
+					GetModuleFileNameW(static_cast<HMODULE>(page.AllocationBase), module.data(), static_cast<DWORD>(module.size()));
+					std::array<unsigned char, 24> bytes{};
+					const auto before = std::min<std::uintptr_t>(16, a_caller - region);
+					const auto start = a_caller - before;
+					const auto size = std::min<std::size_t>(before + 8, page.RegionSize - (start - region));
+					SIZE_T read = 0;
+					std::string hex;
+					if (ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(start), bytes.data(), size, &read) && read == size) {
+						for (std::size_t i = 0; i < read; ++i)
+							hex += std::format("{:02X}", bytes[i]);
+					}
+					// Render the basename only. The address is the post-CALL continuation.
+					std::string name;
+					const auto path = std::wstring_view(module.data(), wcsnlen(module.data(), module.size()));
+					for (auto ch : path.substr(path.find_last_of(L"/\\") + 1))
+						name += ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?';
+					cs::log::Get("cs.hooks.exactdraw")->info("FaceSDF native caller: family={} descriptor={:#x} actual_ps={} method={} continuation={:#x} module={} base={:#x} continuation_rva={:#x} window_rva={:#x} bytes={}", shadow ? "shadow" : "main", bound->pixelId, static_cast<const void*>(actual.get()), a_method, a_caller, name, base, a_caller - base, start - base, hex);
+				}
+			}
+		}
+		const util::ScopedValue scope{ t_activeVariant, bound->pixelVariant.get() };
+		ObserveFaceSdfAccumulationDraw(a_context, shadow, bound->pixelId);
 	}
 
 	bool ActiveShaderInjectionVariantHasDefine(

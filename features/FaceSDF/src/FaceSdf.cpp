@@ -1,4 +1,5 @@
 #include "FaceSdf.h"
+#include "Menu/SettingsEdit.h"
 
 #include "FaceSdfContract.h"
 #include "FaceSdfPayloadReadback.h"
@@ -420,9 +421,23 @@ namespace cs::features
 		return &instance;
 	}
 
+	void FaceSDF::PublishLightingSettings()
+	{
+		std::scoped_lock lock(_lightingSettingsMutex);
+		const auto previous = _visualCalibration.load(std::memory_order_acquire);
+		auto current = previous ? *previous : face_sdf::VisualCalibration{};
+		face_sdf::ApplyLightingSettings(_live.Get(), current);
+		_visualCalibration.store(std::make_shared<const face_sdf::VisualCalibration>(current), std::memory_order_release);
+		const auto preview = _live.Get().experimentalPreview;
+		if (_lightingPreviewRequested.exchange(preview, std::memory_order_acq_rel) != preview)
+			_lightingPreviewSamples.store(0, std::memory_order_relaxed);
+	}
+
 	bool FaceSDF::Configure(const toml::table& a_config, std::string& a_error)
 	{
-		a_error.clear();
+		if (!_live.Configure(a_config, a_error))
+			return false;
+		PublishLightingSettings();
 		const auto directory = std::filesystem::path("Data") / "F4SE" / "Plugins" / "FO4CommunityShaders" / "FaceSDF" / "Profiles";
 		auto catalog = face_sdf::DiscoverProfiles(a_config.get("profiles"), directory);
 		_profilesDiscovered.store(catalog.entriesDiscovered, std::memory_order_release);
@@ -464,6 +479,12 @@ namespace cs::features
 				} else if (a_registration.targetId == engine::ShaderInjectionTarget::kBsdfLight) {
 					a_registration.bind = [this](ID3D11DeviceContext* a_context) { BindLighting(a_context); };
 					a_registration.bindWhileDisabled = true;
+				} else if (a_registration.targetId == engine::ShaderInjectionTarget::kBsdfComposite) {
+					a_registration.bind = [this](ID3D11DeviceContext* a_context) {
+						if (IsEnabled() && _lightingPreviewRequested.load(std::memory_order_acquire) &&
+							engine::BindFaceSdfCompositeAmbient(a_context))
+							_ambientBindings.fetch_add(1, std::memory_order_relaxed);
+					};
 				}
 			})) {
 			FailLoad("Face SDF shader contribution registration failed.");
@@ -549,7 +570,7 @@ namespace cs::features
 			DX::ThrowIfFailed(a_device->CreateBuffer(&drawOffDesc, &drawOffData, _drawConstantsOff.put()));
 			cs::render::annotation::SetName(_drawConstantsOff.get(), "FaceSDF/DrawConstantsOff");
 			using ConsumerConstants = face_sdf::LightingConstants;
-			static_assert(sizeof(ConsumerConstants) == buffer::GetCBufferSize(48));
+			static_assert(sizeof(ConsumerConstants) == buffer::GetCBufferSize(96));
 			auto consumerDesc = buffer::ConstantBufferDesc<ConsumerConstants>();
 			consumerDesc.Usage = D3D11_USAGE_DEFAULT;
 			consumerDesc.CPUAccessFlags = 0;
@@ -1219,6 +1240,14 @@ namespace cs::features
 			}
 		}
 		engine::BindInjectionConstantBuffers(a_context, render::kFaceSdfConsumerConstantsSlot.first, 1, &buffer);
+		if (lighting.valid && lighting.preview && lighting.mode != 0) {
+			engine::SetFaceSdfCompositeAmbient(visual.ambientResponse);
+			if (visual.independentCascadeBypass || visual.ambientResponse != std::array<float, 4>{ 1, 1, 1, 1 })
+				engine::RequestFaceSdfMainWitness();
+		}
+		if (requested && matchedFrame && visual.independentCascadeBypass && IsEnabled() &&
+			_resourcesReady.load(std::memory_order_acquire) && (visual.lightingMode == face_sdf::LightingMode::kReplace || (visual.lightingMode == face_sdf::LightingMode::kHybrid && visual.hybridWeight > 0.0f)))
+			engine::RequestFaceSdfShadowReceiver();
 	}
 
 	bool FaceSDF::ValidateInjectionPrerequisites(std::string& a_error)
@@ -1260,7 +1289,10 @@ namespace cs::features
 			.Field("visual_native_fresnel_weight", visual.nativeFresnelWeight)
 			.Field("visual_specular_weight", visual.specularWeight)
 			.Field("visual_force_fully_lit", visual.forceFullyLit)
+			.Field("visual_direct_contrast", visual.directContrast)
 			.Field("visual_shadow_map_bypass", visual.shadowMapBypass)
+			.Field("independent_cascade_bypass_requested", visual.independentCascadeBypass)
+			.Field("independent_cascade_binding_successes", engine::FaceSdfShadowBindingsSucceeded())
 			.Field("visual_lighting_debug", static_cast<std::uint32_t>(visual.lightingDebug))
 			.Field("profile_match_route", std::string_view("immediate_setup_geometry_and_command_buffer_single_draw_records"))
 			.Field("immediate_setup_calls", _immediateSetupCalls.load(std::memory_order_relaxed))
@@ -1343,83 +1375,87 @@ namespace cs::features
 	{
 		const auto summary = GetFeatureSummary();
 		dmui::ui::TextWrapped("%s", summary.c_str());
-		bool preview = _lightingPreviewRequested.load(std::memory_order_acquire);
-		if (dmui::ui::Checkbox("Experimental Directional Lighting Preview (session only)", &preview)) {
-			_lightingPreviewSamples.store(0, std::memory_order_relaxed);
-			_lightingPreviewRequested.store(preview, std::memory_order_release);
-			L->info("Face SDF experimental lighting preview requested={} production_coverage_verified=false", preview);
-		}
-		dmui::ui::TextWrapped("Development preview only: writer coverage is not certified. Non-prepass-only veto is allowed; terrain replay and other vetoes remain blocked. Exact GPU view and marker checks remain active.");
-		dmui::ui::TextDisabled("Preview admitted binds: %llu", static_cast<unsigned long long>(_lightingPreviewBinds.load(std::memory_order_relaxed)));
-		dmui::ui::TextWrapped("Visual calibration (session only; relative to profile defaults)");
-		const auto currentCalibration = _visualCalibration.load(std::memory_order_acquire);
-		const auto previousCalibration = currentCalibration ? *currentCalibration : face_sdf::VisualCalibration{};
-		auto calibration = previousCalibration;
-		const float strengthMin = 0.0f, strengthMax = 2.0f;
-		const float softnessMin = 0.25f, softnessMax = 4.0f;
-		const float biasMin = -45.0f, biasMax = 45.0f;
 		using face_sdf::LightingMode;
-		const char* lightingModeName = "Multiply";
-		if (calibration.lightingMode == LightingMode::kHybrid)
-			lightingModeName = "Hybrid";
-		else if (calibration.lightingMode == LightingMode::kReplace)
-			lightingModeName = "Replace";
-		dmui::ui::TextWrapped("Primary direct diffuse mode: %s (experimental preview only)", lightingModeName);
-		bool changed = false;
-		if (dmui::ui::Button("Multiply##FaceSdfLightingMode")) {
-			calibration.lightingMode = LightingMode::kMultiply;
-			changed = true;
+		using face_sdf::Settings;
+		settings::SettingsEdit edit{ *this };
+		const auto settingsRows = edit.Bind(_live);
+		auto& draft = settingsRows.Values();
+
+		dmui::ui::TextWrapped("Persistent lighting settings");
+		settingsRows(&Settings::strengthScale);
+		settingsRows(&Settings::softnessScale);
+		settingsRows(&Settings::thresholdBiasDegrees);
+		settingsRows(&Settings::swapSides);
+		dmui::ui::TextWrapped("Experimental lighting settings");
+		settingsRows(&Settings::experimentalPreview);
+		for (const auto& [label, mode] : std::array{
+				 std::pair{ "Multiply##FaceSdfLightingMode", LightingMode::kMultiply },
+				 std::pair{ "Hybrid##FaceSdfLightingMode", LightingMode::kHybrid },
+				 std::pair{ "Replace##FaceSdfLightingMode", LightingMode::kReplace } }) {
+			if (dmui::ui::Button(label)) {
+				draft.lightingMode = mode;
+				edit.Apply({ true, true });
+			}
 		}
-		if (dmui::ui::Button("Hybrid##FaceSdfLightingMode")) {
-			calibration.lightingMode = LightingMode::kHybrid;
-			changed = true;
+		const auto modeName = draft.lightingMode == LightingMode::kReplace ? "Replace" : draft.lightingMode == LightingMode::kHybrid ? "Hybrid" :
+		                                                                                                                               "Multiply";
+		dmui::ui::TextWrapped("Lighting mode: %s", modeName);
+		if (draft.lightingMode == LightingMode::kHybrid)
+			settingsRows(&Settings::hybridWeight);
+		settingsRows(&Settings::directIntensity);
+		settingsRows(&Settings::shadowFloor);
+		settingsRows(&Settings::directContrast);
+		settingsRows(&Settings::litTint);
+		settingsRows(&Settings::shadowTint);
+		dmui::ui::TextWrapped("Ambient Lighting (experimental OG + SSGI composite)");
+		settingsRows(&Settings::ambientIntensity);
+		settingsRows(&Settings::ambientNormalInfluence);
+		settingsRows(&Settings::iblInfluence);
+		settingsRows(&Settings::ambientColorInfluence);
+		const auto ambientStatus = std::format("Ambient successful CPU bindings this session: {}", _ambientBindings.load(std::memory_order_relaxed));
+		dmui::ui::TextWrapped("%s", ambientStatus.c_str());
+		settingsRows(&Settings::nativeWrapWeight);
+		settingsRows(&Settings::nativeFresnelWeight);
+		settingsRows(&Settings::specularWeight);
+		if (draft.experimentalPreview && draft.lightingMode != LightingMode::kMultiply)
+			settingsRows(&Settings::independentCascadeBypass);
+		const auto bindingStatus = std::format("Independent cascade successful CPU bindings this session: {}", engine::FaceSdfShadowBindingsSucceeded());
+		dmui::ui::TextWrapped("%s", bindingStatus.c_str());
+		if (dmui::ui::Button("Reset Lighting Settings")) {
+			draft = _live.DefaultSettings();
+			edit.Apply({ true, true });
 		}
-		if (dmui::ui::Button("Replace##FaceSdfLightingMode")) {
-			calibration.lightingMode = LightingMode::kReplace;
-			changed = true;
-		}
-		if (calibration.lightingMode == LightingMode::kHybrid) {
-			const float minimum = 0.0f, maximum = 1.0f;
-			changed |= dmui::ui::SliderScalar("Native to SDF diffuse blend", &calibration.hybridWeight, &minimum, &maximum, "%.2f", {});
-		}
-		dmui::ui::TextWrapped("Hybrid/Replace reshape primary direct diffuse before shadow visibility. Other lighting lobes remain native. Strength changes shadow contrast; Hybrid blend 0 or strength 0 restores native diffuse.");
-		changed |= dmui::ui::SliderScalar("SDF strength multiplier", &calibration.strengthScale, &strengthMin, &strengthMax, "%.2f", {});
-		changed |= dmui::ui::SliderScalar("Edge softness multiplier", &calibration.softnessScale, &softnessMin, &softnessMax, "%.2f", {});
-		changed |= dmui::ui::SliderScalar("Threshold bias (angle maps, degrees)", &calibration.thresholdBiasDegrees, &biasMin, &biasMax, "%.1f", {});
-		changed |= dmui::ui::Checkbox("Swap left/right threshold channels", &calibration.swapSides);
-		dmui::ui::TextWrapped("V3 refinement: admitted Hybrid/Replace pixels only. Bypass and debug are session-only diagnostics.");
-		const float unitMin = 0.0f, unitMax = 1.0f, intensityMax = 2.0f;
-		changed |= dmui::ui::SliderScalar("Direct light intensity", &calibration.directIntensity, &unitMin, &intensityMax, "%.2f", {});
-		changed |= dmui::ui::SliderScalar("SDF shadow floor", &calibration.shadowFloor, &unitMin, &unitMax, "%.2f", {});
-		changed |= dmui::ui::SliderScalar("Native wrap / transmission weight", &calibration.nativeWrapWeight, &unitMin, &unitMax, "%.2f", {});
-		changed |= dmui::ui::SliderScalar("Native Fresnel diffuse weight", &calibration.nativeFresnelWeight, &unitMin, &unitMax, "%.2f", {});
-		changed |= dmui::ui::SliderScalar("Direct specular weight", &calibration.specularWeight, &unitMin, &intensityMax, "%.2f", {});
-		changed |= dmui::ui::Checkbox("Force fully lit (SDF factor only)", &calibration.forceFullyLit);
-		changed |= dmui::ui::Checkbox("Bypass cascade shadow map (diagnostic)", &calibration.shadowMapBypass);
+
+		dmui::ui::TextWrapped("Session-only diagnostics");
+		const auto previous = _visualCalibration.load(std::memory_order_acquire);
+		auto diagnostics = previous ? *previous : face_sdf::VisualCalibration{};
+		bool changed = dmui::ui::Checkbox("Force fully lit (SDF factor only)", &diagnostics.forceFullyLit);
+		changed |= dmui::ui::Checkbox("Main cascade shadow map bypass", &diagnostics.shadowMapBypass);
 		using face_sdf::LightingDebugMode;
-		const char* debugNames[]{ "Off", "Consumer validity", "Applied SDF factor", "Cascade shadow visibility" };
-		const auto debugIndex = static_cast<std::uint32_t>(calibration.lightingDebug);
-		dmui::ui::TextWrapped("Directional pass debug: %s; not a final-frame mask", debugNames[debugIndex < 4 ? debugIndex : 0]);
-		for (std::uint32_t i = 0; i < 4; ++i) {
+		const std::array debugNames{ "Off", "Consumer validity", "Applied SDF factor", "Cascade shadow visibility", "Consumer rejection reason" };
+		const auto debugIndex = static_cast<std::size_t>(diagnostics.lightingDebug);
+		dmui::ui::TextWrapped("Directional pass debug: %s", debugNames[debugIndex < debugNames.size() ? debugIndex : 0]);
+		for (std::size_t i = 0; i < debugNames.size(); ++i) {
 			const auto label = std::format("{}##FaceSdfLightingDebug", debugNames[i]);
 			if (dmui::ui::Button(label.c_str())) {
-				calibration.lightingDebug = static_cast<LightingDebugMode>(i);
+				diagnostics.lightingDebug = static_cast<LightingDebugMode>(i);
 				changed = true;
 			}
 		}
-		if (dmui::ui::Button("Reset visual calibration")) {
-			calibration = {};
+		if (dmui::ui::Button("Reset Diagnostics")) {
+			diagnostics.forceFullyLit = false;
+			diagnostics.shadowMapBypass = false;
+			diagnostics.lightingDebug = LightingDebugMode::kOff;
 			changed = true;
 		}
 		if (changed) {
-			_lightingPreviewSamples.store(0, std::memory_order_relaxed);
+			std::scoped_lock lock(_lightingSettingsMutex);
+			const auto latest = _visualCalibration.load(std::memory_order_acquire);
+			auto calibration = latest ? *latest : face_sdf::VisualCalibration{};
+			calibration.forceFullyLit = diagnostics.forceFullyLit;
+			calibration.shadowMapBypass = diagnostics.shadowMapBypass;
+			calibration.lightingDebug = diagnostics.lightingDebug;
 			_visualCalibration.store(std::make_shared<const face_sdf::VisualCalibration>(calibration), std::memory_order_release);
-			L->info("Face SDF calibration: mode={} hybrid={} strength={} softness={} bias_degrees={} swap_sides={}",
-				static_cast<std::uint32_t>(calibration.lightingMode), calibration.hybridWeight, calibration.strengthScale,
-				calibration.softnessScale, calibration.thresholdBiasDegrees, calibration.swapSides);
-			L->info("Face SDF V3: direct={} floor={} wrap={} fresnel={} specular={} force_lit={} cascade_bypass={} debug={}",
-				calibration.directIntensity, calibration.shadowFloor, calibration.nativeWrapWeight, calibration.nativeFresnelWeight,
-				calibration.specularWeight, calibration.forceFullyLit, calibration.shadowMapBypass, static_cast<std::uint32_t>(calibration.lightingDebug));
 		}
 		const auto immediateDiagnostics = std::format(
 			"Immediate: setup={} matched={} binds={}; Face descriptor/material candidates={}/{} samples={}; no-Face={} incomplete={} null pass/geometry/name={}/{}/{}; rejects shape/material/owner/race={}/{}/{}/{}; RT6 unavailable={}",

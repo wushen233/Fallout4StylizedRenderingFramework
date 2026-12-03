@@ -5,6 +5,7 @@
 #include "Render/ExactDrawRuntimePreflight.h"
 #include "Render/ExactDrawWriterRuntime.h"
 #include "Render/ImmediateTerrainDraw.h"
+#include "Render/ShaderInjection.h"
 
 #include <atomic>
 #include <d3d11_4.h>
@@ -55,6 +56,15 @@ namespace cs::engine::face_transport::exact_draw
 					}
 				}
 				Observe(a_context, a_original, a_caller, a_method);
+				if (!terrain && g_installed.load(std::memory_order_acquire)) {
+					thread_local bool observingReceiver = false;
+					const auto* binding = g_binding.load(std::memory_order_acquire);
+					if (!observingReceiver && a_context == binding->context) {
+						observingReceiver = true;
+						ObserveFaceSdfLightingDrawBoundary(a_context, a_caller, static_cast<unsigned>(a_method));
+						observingReceiver = false;
+					}
+				}
 				a_draw();
 				if (terrain) {
 					const bool executed = CompleteImmediateTerrainDraw(*terrain) && ExecuteColorInvalidation(terrain->request, a_draw);

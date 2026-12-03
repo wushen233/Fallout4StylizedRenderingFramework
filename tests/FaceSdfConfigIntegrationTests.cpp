@@ -1,3 +1,4 @@
+#include "FaceSdfSettings.h"
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsRegistry.h"
 
@@ -30,7 +31,8 @@ namespace
 	void Run(const std::filesystem::path& a_path)
 	{
 		auto registry = cs::settings::BuildCoreRegistry();
-		cs::settings::AddFeatureSections(registry, "FaceSDF", {}, false, false, { "profiles" });
+		using namespace cs::features::face_sdf;
+		cs::settings::AddFeatureSections(registry, "FaceSDF", cs::settings::MakeSchemaView(kLightingSettingsSchema), false, false, { "profiles" });
 		Write(a_path,
 			"[features.FaceSDF]\nload = true\nenabled = false\nunknown_sibling = 'discard'\n"
 			"[[features.FaceSDF.profiles]]\nid = 'avatars.shinano:face.default'\nrace_plugin = 'Avatars_Race.esp'\n"
@@ -62,11 +64,42 @@ namespace
 		CHECK(replaced["features"]["FaceSDF"]["profiles"].as_array()->size() == 1);
 		CHECK(replaced["features"]["FaceSDF"]["enabled"].value<bool>().value_or(false) == false);
 
+		Settings configured;
+		std::string error;
+		CHECK(cs::settings::Parse(kLightingSettingsSchema, *replaced["features"]["FaceSDF"].as_table(), configured, error));
+		CHECK(!configured.experimentalPreview && configured.litTint[0] == 1.0f);
+		configured.experimentalPreview = configured.swapSides = configured.independentCascadeBypass = true;
+		configured.lightingMode = LightingMode::kReplace;
+		configured.hybridWeight = configured.shadowFloor = 0.25f;
+		configured.strengthScale = configured.softnessScale = 1.5f;
+		configured.thresholdBiasDegrees = -12.5f;
+		configured.directIntensity = configured.nativeWrapWeight = configured.nativeFresnelWeight = configured.specularWeight = 0.5f;
+		configured.directContrast = 2.0f;
+		configured.litTint = { 0.5f, 0.75f, 1.0f };
+		configured.shadowTint = { 1.0f, 0.0f, 0.25f };
+		configured.ambientIntensity = configured.ambientNormalInfluence = configured.iblInfluence = configured.ambientColorInfluence = 0.5f;
+		const auto full = cs::settings::SerializeFull(kLightingSettingsSchema, configured);
+		CHECK(full.size() == 20);
+		CHECK(!full.contains("ForceFullyLit") && !full.contains("ShadowMapBypass") && !full.contains("LightingDebug"));
+		constexpr std::array settingsSection{ std::string_view("features"), std::string_view("FaceSDF"), std::string_view("settings") };
+		CHECK(cs::feature_config::UpdateOwnedSettings(settingsSection, full, cs::feature_config::SectionWrite::kMerge));
+		const auto roundTrip = cs::feature_config::LoadFile(a_path).table;
+		Settings readback;
+		CHECK(cs::settings::Parse(kLightingSettingsSchema, *roundTrip["features"]["FaceSDF"].as_table(), readback, error));
+		CHECK(cs::settings::SerializeFull(kLightingSettingsSchema, readback) == full);
+		CHECK(roundTrip["features"]["FaceSDF"]["profiles"].as_array()->size() == 1);
+		CHECK(!cs::settings::ParseTable(kLightingSettingsSchema, toml::table{ { "DirectIntensity", "invalid" } }, readback, error));
+		CHECK(!cs::settings::ParseTable(kLightingSettingsSchema, toml::table{ { "DirectIntensity", std::numeric_limits<double>::infinity() } }, readback, error));
+		CHECK(cs::feature_config::UpdateOwnedSettings(settingsSection, cs::settings::SerializeFull(kLightingSettingsSchema, Settings{}),
+			cs::feature_config::SectionWrite::kMerge));
 		const auto reloaded = cs::feature_config::InitializeAt(a_path, registry);
 		CHECK(reloaded.error.empty());
 		const auto final = cs::feature_config::LoadFile(a_path).table;
 		CHECK(final["features"]["FaceSDF"]["profiles"].as_array()->size() == 1);
 		CHECK(final["features"]["FaceSDF"]["enabled"].value<bool>().value_or(false) == false);
+		Settings reset;
+		CHECK(cs::settings::Parse(kLightingSettingsSchema, *final["features"]["FaceSDF"].as_table(), reset, error));
+		CHECK(cs::settings::SerializeFull(kLightingSettingsSchema, reset) == cs::settings::SerializeFull(kLightingSettingsSchema, Settings{}));
 	}
 }
 

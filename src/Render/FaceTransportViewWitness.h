@@ -442,6 +442,198 @@ namespace cs::engine::face_transport
 		return result;
 	}
 
+	// Exact view objects retain the complete RTV subresource and format. The
+	// resource identity checks additionally constrain each view to mip 0 and
+	// to the same one-slice extent as the publication.
+	struct AccumulationTargets
+	{
+		std::array<winrt::com_ptr<ID3D11RenderTargetView>, 2> views;
+		RasterMapping raster;
+
+		[[nodiscard]] bool Matches(const AccumulationTargets& a_other) const noexcept
+		{
+			return views[0] && views[1] && views[0].get() == a_other.views[0].get() &&
+			       views[1].get() == a_other.views[1].get() && raster.Matches(a_other.raster);
+		}
+	};
+
+	struct alignas(16) IndependentShadowConstants
+	{
+		std::uint32_t valid = 0;
+		std::uint32_t preview = 0;
+		std::uint32_t bypass = 0;
+		std::uint32_t abi = 0x46535331u;
+	};
+	static_assert(sizeof(IndependentShadowConstants) == 16);
+	static_assert(offsetof(IndependentShadowConstants, abi) == 12);
+
+	// Use only around a verified native submission, outside the engine binding
+	// cache. The cache sees the same bindings at entry and exit.
+	class ScopedIndependentShadowBindings
+	{
+	public:
+		enum class Status
+		{
+			kFailed,
+			kDisabled,
+			kBound
+		};
+
+		[[nodiscard]] Status GetStatus() const noexcept { return _status; }
+
+		ScopedIndependentShadowBindings(ID3D11DeviceContext* a_context, ID3D11Buffer* a_constants,
+			ID3D11ShaderResourceView* a_payload, ID3D11ShaderResourceView* a_matrix, bool a_admitted) noexcept
+		{
+			if (!a_context || !a_constants || a_context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
+				return;
+			D3D11_BUFFER_DESC desc{};
+			a_constants->GetDesc(&desc);
+			if (desc.ByteWidth != sizeof(IndependentShadowConstants) || desc.Usage != D3D11_USAGE_DEFAULT ||
+				!(desc.BindFlags & D3D11_BIND_CONSTANT_BUFFER))
+				return;
+			auto extended = winrt::com_ptr<ID3D11DeviceContext1>{};
+			if (FAILED(a_context->QueryInterface(IID_PPV_ARGS(extended.put()))))
+				return;
+			_context = std::move(extended);
+			_context->PSGetConstantBuffers1(8, 1, _previousConstants.put(), &_firstConstant, &_constantCount);
+			_context->PSGetShaderResources(66, 1, _previousPayload.put());
+			_context->PSGetShaderResources(68, 1, _previousMatrix.put());
+
+			if (a_constants == _previousConstants.get()) {
+				_context = nullptr;
+				return;
+			}
+
+			const IndependentShadowConstants disabled{};
+			_context->UpdateSubresource(a_constants, 0, nullptr, &disabled, 0, 0);
+			_context->PSSetConstantBuffers(8, 1, &a_constants);
+			const bool active = a_admitted && a_payload && a_matrix;
+			ID3D11ShaderResourceView* payload = active ? a_payload : nullptr;
+			ID3D11ShaderResourceView* matrix = active ? a_matrix : nullptr;
+			_context->PSSetShaderResources(66, 1, &payload);
+			_context->PSSetShaderResources(68, 1, &matrix);
+			winrt::com_ptr<ID3D11Buffer> verifiedConstants;
+			winrt::com_ptr<ID3D11ShaderResourceView> verifiedPayload;
+			winrt::com_ptr<ID3D11ShaderResourceView> verifiedMatrix;
+			_context->PSGetConstantBuffers(8, 1, verifiedConstants.put());
+			_context->PSGetShaderResources(66, 1, verifiedPayload.put());
+			_context->PSGetShaderResources(68, 1, verifiedMatrix.put());
+			if (verifiedConstants.get() != a_constants || verifiedPayload.get() != payload || verifiedMatrix.get() != matrix)
+				return;
+			if (!active) {
+				_status = a_admitted ? Status::kFailed : Status::kDisabled;
+				return;
+			}
+			_activeConstants.copy_from(a_constants);
+			const IndependentShadowConstants enabled{ 1, 1, 1 };
+			_context->UpdateSubresource(a_constants, 0, nullptr, &enabled, 0, 0);
+			_status = Status::kBound;
+		}
+
+		ScopedIndependentShadowBindings(const ScopedIndependentShadowBindings&) = delete;
+		ScopedIndependentShadowBindings& operator=(const ScopedIndependentShadowBindings&) = delete;
+
+		~ScopedIndependentShadowBindings()
+		{
+			if (!_context)
+				return;
+			if (_activeConstants) {
+				const IndependentShadowConstants disabled{};
+				_context->UpdateSubresource(_activeConstants.get(), 0, nullptr, &disabled, 0, 0);
+			}
+			auto* constants = _previousConstants.get();
+			auto* payload = _previousPayload.get();
+			auto* matrix = _previousMatrix.get();
+			_context->PSSetConstantBuffers1(8, 1, &constants, &_firstConstant, &_constantCount);
+			_context->PSSetShaderResources(66, 1, &payload);
+			_context->PSSetShaderResources(68, 1, &matrix);
+		}
+
+	private:
+		Status _status = Status::kFailed;
+		winrt::com_ptr<ID3D11Buffer> _activeConstants;
+		winrt::com_ptr<ID3D11DeviceContext1> _context;
+		winrt::com_ptr<ID3D11Buffer> _previousConstants;
+		winrt::com_ptr<ID3D11ShaderResourceView> _previousPayload;
+		winrt::com_ptr<ID3D11ShaderResourceView> _previousMatrix;
+		UINT _firstConstant = 0;
+		UINT _constantCount = 0;
+	};
+
+	struct AccumulationPublication
+	{
+		std::uint32_t frame = 0;
+		std::uint64_t epoch = 0;
+		std::uint64_t generation = 0;
+		std::uint64_t publication = 0;
+		bool operator==(const AccumulationPublication&) const = default;
+	};
+
+	class AccumulationWitness
+	{
+	public:
+		const AccumulationTargets* Get(const AccumulationPublication& a_key) const noexcept { return !_ambiguous && _key.epoch && _key == a_key ? &_targets : nullptr; }
+		void Reset() noexcept { *this = {}; }
+
+		// Call only at a verified draw boundary. An incompatible observation
+		// poisons this lifetime rather than replacing the original targets.
+		void Observe(const AccumulationPublication& a_key, AccumulationTargets a_targets) noexcept
+		{
+			if (_ambiguous)
+				return;
+			if (!a_key.epoch || !a_key.generation || !a_key.publication || !a_targets.Matches(a_targets)) {
+				_ambiguous = true;
+				return;
+			}
+			if (!_key.epoch) {
+				_key = a_key;
+				_targets = std::move(a_targets);
+			} else if (_key != a_key || !_targets.Matches(a_targets)) {
+				_ambiguous = true;
+			}
+		}
+
+		[[nodiscard]] bool Matches(const AccumulationPublication& a_key, const AccumulationTargets& a_targets) const noexcept
+		{
+			return !_ambiguous && _key.epoch && _key == a_key && _targets.Matches(a_targets);
+		}
+
+	private:
+		AccumulationPublication _key;
+		AccumulationTargets _targets;
+		bool _ambiguous = false;
+	};
+
+	inline AccumulationTargets ReadAccumulationTargets(ID3D11DeviceContext* a_context, UINT a_width, UINT a_height) noexcept
+	{
+		if (!a_context)
+			return {};
+		std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> raw{};
+		a_context->OMGetRenderTargets(static_cast<UINT>(raw.size()), raw.data(), nullptr);
+		std::array<winrt::com_ptr<ID3D11RenderTargetView>, raw.size()> owned;
+		for (std::size_t i = 0; i < raw.size(); ++i)
+			owned[i].attach(raw[i]);
+		for (std::size_t i = 2; i < owned.size(); ++i)
+			if (owned[i])
+				return {};
+		const auto first = RenderTargetIdentity(owned[0].get(), a_width, a_height);
+		const auto second = RenderTargetIdentity(owned[1].get(), a_width, a_height);
+		if (!first || !second || first.get() == second.get())
+			return {};
+		return { { std::move(owned[0]), std::move(owned[1]) }, ReadRasterMapping(a_context) };
+	}
+
+	inline bool IsIndependentCascadeBlend(const D3D11_BLEND_DESC1& a_desc) noexcept
+	{
+		const auto& target = a_desc.RenderTarget[0];
+		return !a_desc.AlphaToCoverageEnable && !a_desc.IndependentBlendEnable &&
+		       target.BlendEnable && !target.LogicOpEnable &&
+		       target.SrcBlend == D3D11_BLEND_DEST_COLOR && target.DestBlend == D3D11_BLEND_ZERO &&
+		       target.BlendOp == D3D11_BLEND_OP_ADD &&
+		       target.SrcBlendAlpha == D3D11_BLEND_ONE && target.DestBlendAlpha == D3D11_BLEND_ZERO &&
+		       target.BlendOpAlpha == D3D11_BLEND_OP_ADD && target.RenderTargetWriteMask == D3D11_COLOR_WRITE_ENABLE_ALL;
+	}
+
 	inline ViewWitness ReadProducerWitness(ID3D11DeviceContext* a_context, UINT a_width, UINT a_height, std::uint64_t a_epoch) noexcept
 	{
 		ViewWitness result;

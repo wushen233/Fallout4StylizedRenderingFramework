@@ -38,7 +38,8 @@ namespace cs::features::face_sdf
 		kOff = 0,
 		kConsumerValidity = 1,
 		kAppliedFactor = 2,
-		kShadowMapVisibility = 3
+		kShadowMapVisibility = 3,
+		kRejectionReason = 4
 	};
 
 	// Session-wide calibration relative to each immutable authored profile.
@@ -51,6 +52,9 @@ namespace cs::features::face_sdf
 		bool swapSides = false;
 		LightingMode lightingMode = LightingMode::kMultiply;
 		float hybridWeight = 0.8f;
+		float directContrast = 1.0f;
+		std::array<float, 3> litTint{ 1, 1, 1 };
+		std::array<float, 3> shadowTint{ 1, 1, 1 };
 		float directIntensity = 1.0f;
 		float shadowFloor = 0.0f;
 		float nativeWrapWeight = 1.0f;
@@ -58,6 +62,8 @@ namespace cs::features::face_sdf
 		float specularWeight = 1.0f;
 		bool forceFullyLit = false;
 		bool shadowMapBypass = false;
+		bool independentCascadeBypass = false;
+		std::array<float, 4> ambientResponse{ 1, 1, 1, 1 };
 		LightingDebugMode lightingDebug = LightingDebugMode::kOff;
 	};
 
@@ -79,7 +85,7 @@ namespace cs::features::face_sdf
 	}
 
 	// b8 is 64-byte aligned by the engine buffer helper. HLSL uses the first
-	// 48 bytes; padding is deterministic for the upload cache.
+	// 96 bytes; padding is deterministic for the upload cache.
 	struct alignas(16) LightingConstants
 	{
 		std::uint32_t valid = 0;
@@ -94,15 +100,23 @@ namespace cs::features::face_sdf
 		std::uint32_t forceFullyLit = 0;
 		std::uint32_t shadowMapBypass = 0;
 		std::uint32_t debugMode = 0;
-		std::uint32_t padding[4]{};
+		float directContrast = 1.0f;
+		std::uint32_t padding[3]{};
+		std::array<float, 4> litTint{ 1, 1, 1, 0 };
+		std::array<float, 4> shadowTint{ 1, 1, 1, 0 };
+		std::uint32_t tailPadding[8]{};
 
 		bool operator==(const LightingConstants&) const = default;
 	};
-	static_assert(sizeof(LightingConstants) == 64);
+	static_assert(sizeof(LightingConstants) == 128);
 	static_assert(offsetof(LightingConstants, preview) == 12);
 	static_assert(offsetof(LightingConstants, directIntensity) == 16);
 	static_assert(offsetof(LightingConstants, specularWeight) == 32);
 	static_assert(offsetof(LightingConstants, debugMode) == 44);
+	static_assert(offsetof(LightingConstants, directContrast) == 48);
+
+	static_assert(offsetof(LightingConstants, litTint) == 64);
+	static_assert(offsetof(LightingConstants, shadowTint) == 80);
 
 	inline LightingConstants MakeLightingConstants(bool a_valid, bool a_preview, const VisualCalibration& a_visual) noexcept
 	{
@@ -116,13 +130,24 @@ namespace cs::features::face_sdf
 		if (mode > static_cast<std::uint32_t>(LightingMode::kReplace) || !std::isfinite(a_visual.hybridWeight))
 			return {};
 		const auto debugMode = static_cast<std::uint32_t>(a_visual.lightingDebug);
-		if (debugMode > static_cast<std::uint32_t>(LightingDebugMode::kShadowMapVisibility) ||
-			!std::isfinite(a_visual.directIntensity) || !std::isfinite(a_visual.shadowFloor) ||
+		if (debugMode > static_cast<std::uint32_t>(LightingDebugMode::kRejectionReason) ||
+			!std::isfinite(a_visual.directIntensity) || !std::isfinite(a_visual.directContrast) || !std::isfinite(a_visual.shadowFloor) ||
 			!std::isfinite(a_visual.nativeWrapWeight) || !std::isfinite(a_visual.nativeFresnelWeight) ||
 			!std::isfinite(a_visual.specularWeight))
 			return {};
+		const auto linearize = [](float a_channel) noexcept {
+			const float s = std::clamp(a_channel, 0.0f, 1.0f);
+			return s <= 0.04045f ? s / 12.92f : std::pow((s + 0.055f) / 1.055f, 2.4f);
+		};
+		for (std::size_t i = 0; i < 3; ++i) {
+			if (!std::isfinite(a_visual.litTint[i]) || !std::isfinite(a_visual.shadowTint[i]))
+				return {};
+			result.litTint[i] = linearize(a_visual.litTint[i]);
+			result.shadowTint[i] = linearize(a_visual.shadowTint[i]);
+		}
 		result.mode = mode;
 		result.preview = 1;
+		result.directContrast = std::clamp(a_visual.directContrast, 1.0f, 4.0f);
 		result.directIntensity = std::clamp(a_visual.directIntensity, 0.0f, 2.0f);
 		result.shadowFloor = std::clamp(a_visual.shadowFloor, 0.0f, 1.0f);
 		result.nativeWrapWeight = std::clamp(a_visual.nativeWrapWeight, 0.0f, 1.0f);

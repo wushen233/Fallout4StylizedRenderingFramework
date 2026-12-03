@@ -10,7 +10,15 @@
 int main()
 {
 	using namespace cs::features::face_sdf;
+	using cs::engine::face_transport::ClassifyFaceReceiver;
+	using cs::engine::face_transport::FaceReceiverFamily;
 	using cs::engine::face_transport::HasFaceSdfProfileInputs;
+	static_assert(ClassifyFaceReceiver(true, false, false, false, true, false) == FaceReceiverFamily::kDirectionalMain);
+	static_assert(ClassifyFaceReceiver(true, true, true, false, false, false) == FaceReceiverFamily::kIndependentCascade);
+	static_assert(ClassifyFaceReceiver(true, true, true, false, true, false) == FaceReceiverFamily::kUnsupported);
+	static_assert(ClassifyFaceReceiver(true, true, false, false, false, true) == FaceReceiverFamily::kUnsupported);
+	static_assert(ClassifyFaceReceiver(false, false, false, true, false, false) == FaceReceiverFamily::kAmbientDiffuse);
+	static_assert(ClassifyFaceReceiver(false, false, false, false, false, false) == FaceReceiverFamily::kUnsupported);
 	std::map<std::string, std::string, std::less<>> defines{ { "FACE_SDF", "1" }, { "FACE", "1" }, { "SKINNED", "1" }, { "BLEND", "0" } };
 	assert(HasFaceSdfProfileInputs(defines));
 	defines["FO4_TERRAIN_BLENDING"] = "0";
@@ -68,6 +76,14 @@ int main()
 	lightingVisual.forceFullyLit = true;
 	lightingVisual.shadowMapBypass = true;
 	lightingVisual.lightingDebug = LightingDebugMode::kShadowMapVisibility;
+	lightingVisual.litTint = { 0.5f, 1.0f, 0.0f };
+	const auto tinted = MakeLightingConstants(true, true, lightingVisual);
+	assert(std::abs(tinted.litTint[0] - 0.21404114f) < 0.000001f);
+	assert(tinted.litTint[1] == 1.0f && tinted.litTint[2] == 0.0f);
+	assert(MakeLightingConstants(true, false, lightingVisual).litTint[0] == 1.0f);
+	lightingVisual.shadowTint[0] = std::numeric_limits<float>::quiet_NaN();
+	assert(MakeLightingConstants(true, true, lightingVisual).valid == 0);
+	lightingVisual.shadowTint[0] = 1.0f;
 	const auto refined = MakeLightingConstants(true, true, lightingVisual);
 	assert(refined.directIntensity == 2.0f && refined.shadowFloor == 0.0f);
 	assert(refined.nativeWrapWeight == 0.4f && refined.nativeFresnelWeight == 0.2f && refined.specularWeight == 0.5f);
@@ -75,6 +91,15 @@ int main()
 	const auto production = MakeLightingConstants(true, false, lightingVisual);
 	assert(production.preview == 0 && production.mode == 0 && production.directIntensity == 1.0f);
 	assert(production.forceFullyLit == 0 && production.shadowMapBypass == 0 && production.debugMode == 0);
+	lightingVisual.directContrast = 8.0f;
+	assert(MakeLightingConstants(true, true, lightingVisual).directContrast == 4.0f);
+	assert(MakeLightingConstants(true, false, lightingVisual).directContrast == 1.0f);
+	lightingVisual.directContrast = std::numeric_limits<float>::infinity();
+	assert(MakeLightingConstants(true, true, lightingVisual).valid == 0);
+	lightingVisual.directContrast = 1.0f;
+	lightingVisual.lightingDebug = LightingDebugMode::kRejectionReason;
+	assert(MakeLightingConstants(true, true, lightingVisual).debugMode == 4);
+	assert(MakeLightingConstants(true, false, lightingVisual).debugMode == 0);
 	lightingVisual.specularWeight = std::numeric_limits<float>::quiet_NaN();
 	assert(MakeLightingConstants(true, true, lightingVisual).valid == 0);
 	lightingVisual.specularWeight = 1.0f;

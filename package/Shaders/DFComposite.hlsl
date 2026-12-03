@@ -1637,6 +1637,9 @@ cbuffer PerFrame_CB12 : register(b12)
 #	ifdef SSGI
 #		include "FO4/ForwardPosition.hlsli"
 #		include "FO4/ScreenSpaceGIConsumer.hlsli"
+#		if defined(FACE_SDF_COMPOSITE_AMBIENT) && COMPOSITE_MATERIAL_5
+#			include "FO4/FaceSDF/CompositeAmbientReceiver.hlsli"
+#		endif
 #	endif
 
 cbuffer ScreenData : register(b2)
@@ -1789,13 +1792,18 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #	endif
 	}
 #	ifdef SSGI
+	FaceSdfAmbientResponse ambientResponse = { false, 1.0, 1.0, 1.0, 1.0 };
+#		if defined(FACE_SDF_COMPOSITE_AMBIENT) && COMPOSITE_MATERIAL_5
+	ambientResponse = FaceSdfCompositeAmbient(position.xy, VPOSOffset[0].xy, material, WorldToView, ViewToClip, WorldToClip);
+#		endif
 	color = ScreenSpaceGI::ComposeDiffuse(
 				position.xy,
 				FO4Forward::SceneViewPosition(position.xy),
 				float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 				ssgiAlbedo,
 				color,
-				secondaryTexture.Sample(secondarySampler, uv).w) +
+				secondaryTexture.Sample(secondarySampler, uv).w,
+				ambientResponse) +
 	        ssgiSpecular;
 #	endif
 

@@ -26,7 +26,9 @@ namespace FO4Ambient
 	}
 
 #ifdef FO4CS_SUBSTRATE
-	float3 DiffuseAlbedo(float3 viewPosition, float3 normalWS, float3 albedo, float vertexAO)
+	float3 DiffuseAlbedo(float3 viewPosition, float3 normalWS, float3 albedo, float vertexAO,
+		out float3 dalcReference, out float3 lowDirectionalReference,
+		out float3 nativeIrradiance, out float3 dalcIrradiance, out float3 lowDirectionalIrradiance, out float3 probeScale)
 	{
 		float3 vanillaDALC = FO4SharedData::GetAmbientLinear(normalWS);
 		float3 ambientScale = 1.0;
@@ -42,13 +44,22 @@ namespace FO4Ambient
 			skylightingDiffuse = Skylighting::GetCompositeDiffuse(skylightingSH, positionMS, normalWS);
 		}
 #	endif
-		float3 ambient = vanillaDALC * albedo * ambientScale;
+		dalcReference = vanillaDALC * albedo * ambientScale;
+		float3 dalcConstant = float3(FO4SharedData::DirectionalAmbient[0].w,
+			FO4SharedData::DirectionalAmbient[1].w, FO4SharedData::DirectionalAmbient[2].w);
+		probeScale = ambientScale;
+		dalcIrradiance = vanillaDALC;
+		nativeIrradiance = vanillaDALC;
+		lowDirectionalIrradiance = pow(max(0.0, dalcConstant), 2.2);
+		lowDirectionalReference = lowDirectionalIrradiance * albedo * ambientScale;
+		float3 ambient = dalcReference;
 #	ifdef IBL
 		[branch] if (SharedData::iblSettings.EnableIBL)
 		{
 			// FO4: the lighting replay and the occluded chroma share one evaluation.
 			ImageBasedLighting::DiffuseIBLTerms ibl = ImageBasedLighting::GetDiffuseIBLTerms(vanillaDALC, -normalWS);
-			ambient = ImageBasedLighting::GetDiffuseIBL(ibl) * albedo * ambientScale;
+			nativeIrradiance = ImageBasedLighting::GetDiffuseIBL(ibl);
+			ambient = nativeIrradiance * albedo * ambientScale;
 			float3 directionalAmbientColor = ImageBasedLighting::GetDiffuseIBLOccluded(ibl, skylightingDiffuse) * albedo;
 			directionalAmbientColor = Color::RGBToYCoCg(directionalAmbientColor);
 			// FO4: no Masks.z; the lighting replay above supplies the luminance it wrote.

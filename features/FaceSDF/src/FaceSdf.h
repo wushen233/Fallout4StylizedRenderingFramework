@@ -5,6 +5,7 @@
 #include "FaceSdfGeometryDiagnostics.h"
 #include "FaceSdfLifecycle.h"
 #include "FaceSdfProfileCatalog.h"
+#include "FaceSdfSettings.h"
 #include "Feature.h"
 #include "Render/PrepassExtraTargets.h"
 #include "ShaderDefines.h"
@@ -42,6 +43,7 @@ namespace cs::features
 		bool Configure(const toml::table&, std::string&) override;
 		void Load() override;
 		void DrawSettings() override;
+		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 		void OnDataLoaded() override;
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
@@ -50,6 +52,11 @@ namespace cs::features
 		void CollectTelemetry(telemetry::Sink&) const override;
 
 	private:
+		std::atomic<std::uint64_t> _ambientBindings{ 0 };
+		void PublishLightingSettings();
+		std::mutex _lightingSettingsMutex;
+		settings::LiveSettings<face_sdf::kLightingSettingsSchema> _live{ { .normalize = face_sdf::NormalizeLightingSettings,
+			.finalize = [this](const face_sdf::Settings&) { PublishLightingSettings(); } } };
 		struct Profile;
 		struct ProfileSet;
 		struct DrawConstants;

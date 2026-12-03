@@ -5069,6 +5069,10 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 
 #	include "Common/DeferredContracts.hlsli"
 
+#	if defined(OG) && defined(FACE_SDF_INDEPENDENT_CASCADE_EXPERIMENT)
+#		include "FO4/FaceSDF/ShadowReceiver.hlsli"
+#	endif
+
 #	if defined(FILTER_POISSON) || defined(FILTER_PCSSPOISSON)
 #		include "Common/ShadowPoissonKernel.hlsli"
 #	endif
@@ -5423,6 +5427,12 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 
 			output.diffuse = result.zzzz;
 			output.specular = float4(result.xyz, 1.0);
+#	if defined(OG) && defined(FACE_SDF_INDEPENDENT_CASCADE_EXPERIMENT)
+			if (FaceSdfAcceptIndependentCascade(input.position.xy, isMaterial1, WorldToView, ViewToClip, WorldToClip)) {
+				output.diffuse.rgb = 1.0;
+				output.specular.rgb = 1.0;
+			}
+#	endif
 			return output;
 		}
 
