@@ -20,6 +20,8 @@ cbuffer FaceSdfConsumer : register(b8)
 	uint FaceSdfShadowMapBypass;
 	uint FaceSdfLightingDebugMode;
 	float FaceSdfDirectContrast;
+	float4 FaceSdfLitTint;
+	float4 FaceSdfShadowTint;
 };
 
 uint FaceSdfReadFactorStatus(float2 pixelPosition, float3 lightDirectionView, float3 sunDirectionView, float4x4 worldToView, float4x4 viewToClip, float4x4 worldToClip, out float factor)
@@ -64,6 +66,7 @@ struct FaceSdfPixelState
 	bool refine;
 	float factor;
 	float cascadeVisibility;
+	float tintFactor;
 };
 
 FaceSdfPixelState FaceSdfReadPixelState(float2 pixelPosition, float3 lightDirectionView, float3 sunDirectionView,
@@ -72,6 +75,7 @@ FaceSdfPixelState FaceSdfReadPixelState(float2 pixelPosition, float3 lightDirect
 	FaceSdfPixelState state;
 	state.factor = 1.0;
 	state.cascadeVisibility = 1.0;
+	state.tintFactor = 1.0;
 	state.rejection = FaceSdfReadFactorStatus(pixelPosition, lightDirectionView, sunDirectionView, worldToView, viewToClip, worldToClip, state.factor);
 	state.applied = state.rejection == 0 && FaceSdfLightingMode <= 2 &&
 	                (FaceSdfLightingMode == 0 || (!specialMaterial && (FaceSdfLightingMode == 2 || FaceSdfHybridWeight > 0.0)));
@@ -84,6 +88,7 @@ FaceSdfPixelState FaceSdfReadPixelState(float2 pixelPosition, float3 lightDirect
 		else {
 			if (FaceSdfDirectContrast != 1.0)
 				state.factor = saturate((state.factor - 0.5) * FaceSdfDirectContrast + 0.5);
+			state.tintFactor = state.factor;
 			if (FaceSdfShadowFloor != 0.0)
 				state.factor = lerp(FaceSdfShadowFloor, 1.0, state.factor);
 		}
@@ -129,6 +134,8 @@ float3 FaceSdfApplyDirectDiffuse(float3 sunColor, float nativeBrdf, float3 pixel
 	const float factor = state.factor;
 	if (state.refine && FaceSdfDirectIntensity != 1.0)
 		sunColor *= FaceSdfDirectIntensity;
+	if (state.refine)
+		sunColor = FaceSdfTintReplacementSun(sunColor, FaceSdfShadowTint.rgb, FaceSdfLitTint.rgb, state.tintFactor);
 	float replacementContact = 1.0;
 #if defined(SCREEN_SPACE_SHADOWS)
 	// Native back-facing normals skip front contact shadow. A replacement

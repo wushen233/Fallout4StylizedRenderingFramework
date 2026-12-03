@@ -627,7 +627,9 @@ float4 main(float4 p : SV_Position) : SV_Target0 {
 		if (x == 3) factor = 1.0;
 		if (x == 5) factor = asfloat(0x7fc00000);
 	}
-	float3 diffuse = FaceSdfComposeDirectDiffuse(nativeDiffuse, sunColor, valid, factor, mode, weight, contact, x == 7);
+	float3 tint = y == 3 && x == 4 ? float3(0.5, 0.75, 1.0) : 1.0;
+	float3 tintedSun = FaceSdfTintReplacementSun(sunColor, tint, 1.0, 0.5);
+	float3 diffuse = FaceSdfComposeDirectDiffuse(nativeDiffuse, tintedSun, valid, factor, mode, weight, contact, x == 7);
 	float visibility = y == 1 ? 0.0 : y == 2 ? 0.5 : 1.0;
 	return float4(diffuse * visibility, 1.0);
 }
@@ -668,7 +670,9 @@ float4 main(float4 p : SV_Position) : SV_Target0 {
 				                                                                 expected[x];
 				for (unsigned channel = 0; channel < 3; ++channel) {
 					const float actual = row[x * 4 + channel] / 255.0f;
-					assert(std::abs(actual - value * visibility * channelScale[channel]) <= 1.0f / 255.0f);
+					constexpr std::array tintScale{ 0.75f, 0.875f, 1.0f };
+					const float tint = y == 3 && x == 4 ? tintScale[channel] : 1.0f;
+					assert(std::abs(actual - value * visibility * channelScale[channel] * tint) <= 1.0f / 255.0f);
 				}
 				assert(row[x * 4 + 3] == 255);
 			}

@@ -76,6 +76,14 @@ int main()
 	lightingVisual.forceFullyLit = true;
 	lightingVisual.shadowMapBypass = true;
 	lightingVisual.lightingDebug = LightingDebugMode::kShadowMapVisibility;
+	lightingVisual.litTint = { 0.5f, 1.0f, 0.0f };
+	const auto tinted = MakeLightingConstants(true, true, lightingVisual);
+	assert(std::abs(tinted.litTint[0] - 0.21404114f) < 0.000001f);
+	assert(tinted.litTint[1] == 1.0f && tinted.litTint[2] == 0.0f);
+	assert(MakeLightingConstants(true, false, lightingVisual).litTint[0] == 1.0f);
+	lightingVisual.shadowTint[0] = std::numeric_limits<float>::quiet_NaN();
+	assert(MakeLightingConstants(true, true, lightingVisual).valid == 0);
+	lightingVisual.shadowTint[0] = 1.0f;
 	const auto refined = MakeLightingConstants(true, true, lightingVisual);
 	assert(refined.directIntensity == 2.0f && refined.shadowFloor == 0.0f);
 	assert(refined.nativeWrapWeight == 0.4f && refined.nativeFresnelWeight == 0.2f && refined.specularWeight == 0.5f);
