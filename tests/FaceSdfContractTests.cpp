@@ -10,9 +10,9 @@
 int main()
 {
 	using namespace cs::features::face_sdf;
-	using cs::engine::face_transport::HasFaceSdfProfileInputs;
 	using cs::engine::face_transport::ClassifyFaceReceiver;
 	using cs::engine::face_transport::FaceReceiverFamily;
+	using cs::engine::face_transport::HasFaceSdfProfileInputs;
 	static_assert(ClassifyFaceReceiver(true, false, false, false, true, false) == FaceReceiverFamily::kDirectionalMain);
 	static_assert(ClassifyFaceReceiver(true, true, true, false, false, false) == FaceReceiverFamily::kIndependentCascade);
 	static_assert(ClassifyFaceReceiver(true, true, true, false, true, false) == FaceReceiverFamily::kUnsupported);

@@ -1,0 +1,13 @@
+# Face SDF V4-06 actual draw observation
+
+The existing opted-in COM ForwardDraw now calls a read-only Face SDF observer immediately before the native predecessor. The original writer observer and terrain replay retain their existing route and call count. When there is a pending terrain replay the Face SDF observer is skipped. Re-entry is guarded per thread. The observer checks the tracked injected DFLight association, effective defines and the actual PSGetShader identity with no class instances. It neither dispatches feature callbacks nor changes any D3D state.
+
+The OG transport observer correlates the current publication and records accumulation RTVs only for a main draw which passes the existing preview-eligibility checks. Shadow candidates report whether those views match. This is observation, not request authorization or GPU admission. Witness state resets at prepass begin, new publication and lighting retire, and its key rejects frame/generation changes. A replay/clear between draws is not tracked by this change, so these observations are not used to control output.
+
+Installing the COM hook still requires FaceTransportDiagnostic configured with EnableExactDrawObservation and EnableRGBA8Payload at startup. The original pinned module, alias, CFG, native inline table, ownership and CAS conditions remain. For a minimal future test, use OG and the existing Face test scene, start with the diagnostic enabled, and find the existing COM install log and bounded FaceSDF COM draw lines. Record both descriptors and whether the same publication yields accumulation_match=true. Capture a D3D11 frame only if the log does not explain the observed path.
+
+No Bypass or GPU receiver bindings are enabled. The draw observer adds actual boundary evidence but still needs a tracking decision for intervening clears/reuse, scoped resource binds/restoration, and a GPU admission shader before it is safe to change output. Unsupported runtime or unavailable hook has no lighting effect.
+
+RenderDoc 1.47 accepted HLSL BuildTargetShader and returned a replacement resource for PS 9425. ReplaceResource/ClearReplayCache were invoked on the session copy. PickPixel for 757/760 at 43708 and the composite checkpoints returned identical values before/after, so no perturbation is claimed. The neutral shader is a broad shader-resource counterfactual, not Face-marker scoped. The original capture was not written.
+
+Validation: pinned clang-format 22.1.4 passed on edited C++ sources and the previously failing FaceSdfContractTests file. The face contract executable ran successfully with pinned MSVC. Prior CI 47099715343 failed formatting on tests/FaceSdfContractTests.cpp. Full candidate matrix pending on this new commit.

@@ -80,6 +80,7 @@ namespace cs::engine
 			face_transport::PublicationState publicationState;
 			face_transport::PassLifetime passLifetime;
 			face_transport::ViewWitness producerWitness;
+			face_transport::AccumulationWitness accumulationWitness;
 			face_transport::MatrixSnapshot producerVertexMatrices;
 			face_transport::MatrixSnapshot producerPixelMatrices;
 			bool producerWitnessSeen = false;
@@ -128,6 +129,7 @@ namespace cs::engine
 				entry.producerVertexMatrices.Reset();
 				entry.producerPixelMatrices.Reset();
 				entry.producerWitness = {};
+				entry.accumulationWitness.Reset();
 				entry.producerWitnessSeen = false;
 				entry.producerWitnessAmbiguous = false;
 				entry.producerSharedData = nullptr;
@@ -202,6 +204,7 @@ namespace cs::engine
 				entry.producerVertexMatrices.Reset();
 				entry.producerPixelMatrices.Reset();
 				entry.producerWitness = {};
+				entry.accumulationWitness.Reset();
 				entry.producerWitnessSeen = false;
 				entry.producerWitnessAmbiguous = false;
 				entry.ready = false;
@@ -528,6 +531,7 @@ namespace cs::engine
 				}
 				entry.published = true;
 				entry.writing = false;
+				entry.accumulationWitness.Reset();
 				++entry.publicationId;
 				entry.publicationState.publicationId = entry.publicationId;
 				if (g_lightingLifecycleHooked)
@@ -857,7 +861,7 @@ namespace cs::engine
 				entry.passLifetime.ObserveUnsupportedWriter(a_reason);
 	}
 
-	static const Entry* FindCurrentFacePublication(ID3D11DeviceContext* a_context) noexcept
+	static Entry* FindCurrentFacePublication(ID3D11DeviceContext* a_context, bool a_requirePayloadBinding = true) noexcept
 	{
 		if (!a_context || a_context != GetImmediateContext())
 			return nullptr;
@@ -878,7 +882,7 @@ namespace cs::engine
 		const bool targetMatches = target && target == found->texture->srv.get();
 		if (target)
 			target->Release();
-		if (!targetMatches)
+		if (a_requirePayloadBinding && !targetMatches)
 			return nullptr;
 
 		D3D11_TEXTURE2D_DESC descriptor{};
@@ -964,6 +968,37 @@ namespace cs::engine
 		if (a_publicationId)
 			*a_publicationId = found->publicationId;
 		return true;
+	}
+
+	void ObserveFaceSdfAccumulationDraw(ID3D11DeviceContext* a_context, bool a_shadowOnly, std::uint32_t a_descriptor) noexcept
+	{
+		if (!REX::FModule::IsRuntimeOG())
+			return;
+		thread_local unsigned samples = 0;
+		auto* publication = FindCurrentFacePublication(a_context, !a_shadowOnly);
+		if (!publication) {
+			if (samples < 8) {
+				++samples;
+				L->info("FaceSDF COM draw: descriptor={:#x} shadow_only={} publication_rejected=true observation_only=true", a_descriptor, a_shadowOnly);
+			}
+			return;
+		}
+		const auto epoch = publication->passLifetime.epoch;
+		const face_transport::AccumulationPublication key{
+			publication->frameSerial, epoch, publication->resourceGeneration, publication->publicationId
+		};
+		const auto& extent = publication->texture->desc;
+		if (!a_shadowOnly) {
+			// This diagnostic records preview-eligible observations without changing draw bindings.
+			if (ValidateParallaxFaceTransportConsumerView(a_context, nullptr, nullptr, true))
+				publication->accumulationWitness.Observe(key, face_transport::ReadAccumulationTargets(a_context, extent.Width, extent.Height));
+		}
+		if (samples < 8) {
+			++samples;
+			L->info("FaceSDF COM draw: descriptor={:#x} shadow_only={} epoch={} publication={} accumulation_match={} observation_only=true",
+				a_descriptor, a_shadowOnly, epoch, publication->publicationId,
+				publication->accumulationWitness.Matches(key, face_transport::ReadAccumulationTargets(a_context, extent.Width, extent.Height)));
+		}
 	}
 
 	void AttachParallaxFaceTransportTargetWithCallback(ShaderReplacementRegistration& a_registration, std::function<void(ID3D11DeviceContext*)> a_afterBind)

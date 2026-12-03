@@ -836,6 +836,28 @@ namespace cs::engine
 		ObserveExactDraw(a_context, a_originalTarget, static_cast<std::uint32_t>(*site), static_cast<std::uint32_t>(a_method));
 	}
 
+	void ObserveFaceSdfLightingDrawBoundary(ID3D11DeviceContext* a_context) noexcept
+	{
+		const auto* bound = t_bound;
+		if (!a_context || !bound || bound->target != ShaderInjectionTarget::kBsdfLight ||
+			bound != FindBoundPixelBinding() || !bound->replaced.pixel || a_context != GetImmediateContext())
+			return;
+		const auto& defines = bound->pixelVariant->effectiveDefines;
+		const bool shadow = defines.contains("SHADOW_ONLY");
+		if (!defines.contains("FACE_SDF") || !defines.contains("DIRECTIONAL") ||
+			(shadow && (!defines.contains("BSDFLIGHT_PS_SHADOW_ONLY") || defines.contains("AMBIENT") || defines.contains("BLENDSPLIT"))))
+			return;
+
+		winrt::com_ptr<ID3D11PixelShader> actual;
+		UINT classCount = 1;
+		winrt::com_ptr<ID3D11ClassInstance> classInstance;
+		a_context->PSGetShader(actual.put(), classInstance.put(), &classCount);
+		if (classCount != 0 || classInstance || actual.get() != reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader))
+			return;
+		const util::ScopedValue scope{ t_activeVariant, bound->pixelVariant.get() };
+		ObserveFaceSdfAccumulationDraw(a_context, shadow, bound->pixelId);
+	}
+
 	bool ActiveShaderInjectionVariantHasDefine(
 		ShaderInjectionTarget a_target,
 		std::string_view a_define) noexcept
