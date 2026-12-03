@@ -146,7 +146,8 @@ namespace cs::settings
 		std::string_view a_key,
 		SchemaView a_schema,
 		bool a_weatherProfiles = false,
-		std::optional<bool> a_enabledDefault = std::nullopt)
+		std::optional<bool> a_enabledDefault = std::nullopt,
+		std::vector<std::string> a_preservedKeys = {})
 	{
 		auto activation = MakeSchemaView(core::kActivation);
 		if (a_enabledDefault) {
@@ -154,7 +155,7 @@ namespace cs::settings
 			enabled.front().defaultValue = *a_enabledDefault;
 			activation.push_back(std::move(enabled.front()));
 		}
-		a_registry.push_back({ { "features", std::string(a_key) }, std::move(activation) });
+		a_registry.push_back({ { "features", std::string(a_key) }, std::move(activation), false, {}, std::move(a_preservedKeys) });
 		if (!a_schema.empty())
 			a_registry.push_back({ { "features", std::string(a_key), "settings" }, std::move(a_schema) });
 		if (a_weatherProfiles)

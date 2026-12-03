@@ -135,6 +135,9 @@
 #	endif
 
 #	include "FO4/FO4ShaderData.hlsli"
+#	if defined(FACE_SDF)
+#		include "FO4/FaceSDF/Prepass.hlsli"
+#	endif
 
 // FO4: Skyrim mesh exclusions as prepass variants; host rejects object LOD.
 #	if defined(TERRAIN_VARIATION) && TEXTURE && !LANDSCAPE && !(LOD_LANDSCAPE || SKIN_TINT || HAIR || EYE || TREE_ANIM || DISMEMBERMENT_MEATCUFF)
@@ -152,7 +155,7 @@
 #	endif
 
 #	if defined(FO4_TERRAIN_BLENDING)
-#		include "FO4/Depth.hlsli"
+#		include "FO4/FaceSDF/TerrainColorCoverage.hlsli"
 #		include "TerrainBlending/TerrainBlending.hlsli"
 // FO4: b8 is bound only during landscape replay; unbound reads zero.
 cbuffer TerrainBlendingDraw : register(b8)
@@ -539,6 +542,11 @@ struct PS_INPUT
 	float3 normal: TEXCOORD2;
 	float4 curr_pos_u: TEXCOORD3;
 	float4 prev_pos_v: TEXCOORD4;
+#		if defined(FACE_SDF) && FACE && SKINNED && !BLEND && !TESSELLATE_DISP_HEIGHT && !defined(FO4_TERRAIN_BLENDING)
+	float3 faceSdfForwardView: TEXCOORD10;
+	float3 faceSdfRightView: TEXCOORD11;
+	float3 faceSdfUpView: TEXCOORD12;
+#		endif
 #		if VC
 	float4 vertexColor: COLOR0;
 #		endif
@@ -591,7 +599,7 @@ struct PS_OUTPUT
 	float2 motionVec: SV_Target5;
 #		endif
 #	endif
-#	if defined(EXTENDED_MATERIALS) || defined(FACE_TRANSPORT_RGBA8)
+#	if defined(EXTENDED_MATERIALS) || defined(FACE_TRANSPORT_RGBA8) || defined(FACE_SDF)
 	// FO4: upstream shades parallax shadows forward; DFLight reads them from here.
 	float4 parallaxShadow: SV_Target6;
 #	endif
@@ -612,15 +620,12 @@ struct PS_OUTPUT
 		[branch] if (TerrainBlendingPass != 0)
 		{
 			const float depthSampled = TerrainBlending::TerrainBlendingMaskTexture[uint2(input.position.xy)].x;
-			const float depthSampledLinear = SharedData::GetScreenDepth(FO4Depth::ProjectionDepth(depthSampled));
-			const float depthPixelLinear = SharedData::GetScreenDepth(FO4Depth::ProjectionDepth(input.position.z));
-			terrainBlendFactor = saturate((depthSampledLinear - depthPixelLinear) / 10.0);
-			if (input.position.z == depthSampled)
-				terrainBlendFactor = 1;
+			terrainBlendFactor = TerrainReplayBlendFactor(depthSampled, input.position.z);
 			// Opaque owns fully-in terrain; colour and data own the ramp, data from half in.
-			const float lower = TerrainBlendingPass == 1 ? 1.0 / 255.0 : (TerrainBlendingPass == 2 ? 0.5 : 1.0);
+			const float lower = TerrainBlendingPass == 2 ? 0.5 : 1.0;
+			const bool accepted = TerrainBlendingPass == 1 ? TerrainColorRampAccepts(terrainBlendFactor) : !(terrainBlendFactor < lower || (TerrainBlendingPass != 3 && terrainBlendFactor >= 1.0));
 			// Returning after discard keeps rejected waves from shading the layers.
-			[branch] if (terrainBlendFactor < lower || (TerrainBlendingPass != 3 && terrainBlendFactor >= 1.0))
+			[branch] if (!accepted)
 			{
 				discard;
 				return output;
@@ -629,7 +634,7 @@ struct PS_OUTPUT
 #	else
 	PS_OUTPUT output;
 #	endif
-#	if defined(EXTENDED_MATERIALS) || defined(FACE_TRANSPORT_RGBA8)
+#	if defined(EXTENDED_MATERIALS) || defined(FACE_TRANSPORT_RGBA8) || defined(FACE_SDF)
 		float parallaxShadow = 1.0;
 #	endif
 #	if defined(TERRAIN_VARIATION_LOD) || defined(EMAT)
@@ -1690,16 +1695,29 @@ struct PS_OUTPUT
 		output.motionVec = (currNDC - prevNDC) * float2(-0.5, 0.5);
 #		endif
 #	endif
-#	if defined(EXTENDED_MATERIALS) || defined(FACE_TRANSPORT_RGBA8)
+#	if defined(EXTENDED_MATERIALS) || defined(FACE_TRANSPORT_RGBA8) || defined(FACE_SDF)
 	// Every draw writes, so surfaces drawn over parallax never keep its shadow.
 #		if BLEND
 		float4 transportPayload = float4(parallaxShadow, 0, 0, output.albedo.w);
 #		else
 		float4 transportPayload = float4(parallaxShadow, 0, 0, 1);
 #		endif
-#		if defined(FACE_TRANSPORT_RGBA8) && FACE && !BLEND && !LANDSCAPE && !TESSELLATE_DISP_HEIGHT
+#		if defined(FACE_TRANSPORT_RGBA8) && !defined(FACE_SDF) && FACE && !BLEND && !LANDSCAPE && !TESSELLATE_DISP_HEIGHT
 		// Synthetic diagnostic payload only; this is not SDF data or material-role proof.
 		transportPayload.gb = float2(0.5, 1.0);
+#		endif
+#		if defined(FACE_SDF) && FACE && SKINNED && !BLEND && !LANDSCAPE && !TESSELLATE_DISP_HEIGHT && !defined(FO4_TERRAIN_BLENDING)
+		const float3 sunDirectionView = mul((float3x3)WorldToView, SharedData::DirLightDirection.xyz);
+		const float viewDeterminant = dot(cross(WorldToView[0].xyz, WorldToView[1].xyz), WorldToView[2].xyz);
+		float sdfFactor = 1.0;
+		const bool viewMatches = FaceSdfViewMatches(WorldToView, ViewToClip, WorldToClip);
+		bool sdfValid = false;
+		if (viewMatches)
+			sdfValid = EvaluateFaceSdf(float2(input.curr_pos_u.w, input.prev_pos_v.w), input.faceSdfForwardView, input.faceSdfRightView, input.faceSdfUpView, sunDirectionView, viewDeterminant, sdfFactor);
+		if (sdfValid && FaceSdfParameters.x >= 0.5 && isfinite(sdfFactor)) {
+			transportPayload.g = saturate(sdfFactor);
+			transportPayload.b = 1.0;
+		}
 #		endif
 		output.parallaxShadow = transportPayload;
 #	endif
@@ -1727,7 +1745,7 @@ struct PS_OUTPUT
 #		if PREPASS_MOTION_VECTOR
 			output.motionVec.w = terrainBlendFactor;
 #		endif
-#		if defined(EXTENDED_MATERIALS) || defined(FACE_TRANSPORT_RGBA8)
+#		if defined(EXTENDED_MATERIALS) || defined(FACE_TRANSPORT_RGBA8) || defined(FACE_SDF)
 			output.parallaxShadow.w = terrainBlendFactor;
 #		endif
 #		if defined(SUBSURFACE_SCATTERING)
@@ -1751,6 +1769,10 @@ struct PS_OUTPUT
 #	else
 #		define SPLINE_PREVIOUS_POSITION position
 #		define TREE_PREVIOUS_DISTANCE treeDistance
+#	endif
+
+#	if defined(FACE_SDF)
+#		include "FO4/FaceSDF/Prepass.hlsli"
 #	endif
 
 cbuffer PerFrame_CB12 : register(b12)
@@ -1930,9 +1952,14 @@ cbuffer PerCall_CB2 : register(b2)
 #		endif
 };
 
-// A cut call rebinds the first two world rows as the cut plane's point and axis.
-#		define CUT_POINT DismemberHitLoc
-#		define CUT_AXIS DismemberHitDir_row0
+// A cut call rebinds the first two transform rows as the cut plane's point and axis.
+#		if SKINNED
+#			define CUT_POINT DismemberHitLoc
+#			define CUT_AXIS DismemberHitDir_row0
+#		else
+#			define CUT_POINT World_row0
+#			define CUT_AXIS World_row1
+#		endif
 #	endif
 
 #	if SKINNED
@@ -2217,6 +2244,11 @@ struct VertexOutput
 	float3 tangentRow2: TEXCOORD2;
 	float4 currentPositionAndU: TEXCOORD3;
 	float4 previousPositionAndV: TEXCOORD4;
+#		if defined(FACE_SDF) && FACE && SKINNED && !BLEND && !TESSELLATE_DISP_HEIGHT && !defined(FO4_TERRAIN_BLENDING)
+	float3 faceSdfForwardView: TEXCOORD10;
+	float3 faceSdfRightView: TEXCOORD11;
+	float3 faceSdfUpView: TEXCOORD12;
+#		endif
 #		if VC
 	float4 color: COLOR0;
 #		endif
@@ -2929,6 +2961,21 @@ VertexOutput main(VertexInput input)
 		worldNormal);
 	output.tangentRow2 = ProjectBasis(WorldToView_row2.xyz, worldTangent, worldBinormal,
 		worldNormal);
+#			if defined(FACE_SDF) && FACE && !BLEND && !TESSELLATE_DISP_HEIGHT && !defined(FO4_TERRAIN_BLENDING)
+	float3 faceForwardWorld = SkinDirection(FaceSdfForward.xyz, skin);
+	float3 faceRightWorld = SkinDirection(FaceSdfRight.xyz, skin);
+	float3 faceUpWorld = SkinDirection(FaceSdfUp.xyz, skin);
+	output.faceSdfForwardView = ProjectRows(WorldToView_row0.xyz, WorldToView_row1.xyz, WorldToView_row2.xyz, faceForwardWorld);
+	output.faceSdfRightView = ProjectRows(WorldToView_row0.xyz, WorldToView_row1.xyz, WorldToView_row2.xyz, faceRightWorld);
+	output.faceSdfUpView = ProjectRows(WorldToView_row0.xyz, WorldToView_row1.xyz, WorldToView_row2.xyz, faceUpWorld);
+	const float4x4 faceView = float4x4(WorldToView_row0, WorldToView_row1, WorldToView_row2, WorldToView_row3);
+	const float4x4 faceClip = float4x4(WorldToClip_row0, WorldToClip_row1, WorldToClip_row2, WorldToClip_row3);
+	if (!FaceSdfViewMatches(faceView, ViewToClip, faceClip)) {
+		output.faceSdfForwardView = 0.0;
+		output.faceSdfRightView = 0.0;
+		output.faceSdfUpView = 0.0;
+	}
+#			endif
 #		else
 	float3 viewRow0 = ConcatenateRow(WorldToView_row0, column0, column1, column2);
 	float3 viewRow1 = ConcatenateRow(WorldToView_row1, column0, column1, column2);

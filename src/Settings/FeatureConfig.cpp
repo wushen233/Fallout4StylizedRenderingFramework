@@ -251,6 +251,13 @@ namespace cs::feature_config
 						table->insert(field.key, *value);
 				}
 			}
+			for (const auto& key : a_section.preservedKeys) {
+				if (!a_value.contains(key))
+					continue;
+				table->erase(key);
+				if (const auto* value = a_value.get(key))
+					table->insert(key, *value);
+			}
 			for (const auto& child : a_registry) {
 				if (child.path.size() != a_section.path.size() + 1 ||
 					!std::equal(a_section.path.begin(), a_section.path.end(), child.path.begin()))
@@ -292,6 +299,12 @@ namespace cs::feature_config
 					          (typed ? settings::FormatValue(*typed) : FormatNode(*value)) + "\n";
 				} else {
 					output += "# " + FormatKey(field.key) + " = " + settings::FormatValue(field.defaultValue) + "\n";
+				}
+			}
+			if (table) {
+				for (const auto& key : section.preservedKeys) {
+					if (const auto* value = table->get(key))
+						output += FormatKey(key) + " = " + FormatNode(*value) + "\n";
 				}
 			}
 		}
@@ -352,7 +365,8 @@ namespace cs::feature_config
 				return;
 			for (const auto& [key, value] : a_table) {
 				if (section &&
-					std::ranges::find(section->fields, key.str(), &settings::FieldView::key) != section->fields.end())
+					(std::ranges::find(section->fields, key.str(), &settings::FieldView::key) != section->fields.end() ||
+						std::ranges::find(section->preservedKeys, key.str()) != section->preservedKeys.end()))
 					continue;
 				a_path.emplace_back(key.str());
 				const bool knownSection = std::ranges::any_of(a_registry, [&](const auto& candidate) {

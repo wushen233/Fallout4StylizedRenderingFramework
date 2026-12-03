@@ -60,11 +60,22 @@ jobs:
           exit $failed
 
       - name: clang-format check
+        id: format-check
         shell: pwsh
         run: ./scripts/format.ps1 -Check
 
+      # The original check still fails the job. Only the disposable lint
+      # checkout is formatted here to expose the complete required diff.
+      - name: Show required formatting changes
+        if: failure() && steps.format-check.outcome == 'failure'
+        shell: pwsh
+        run: |
+          ./scripts/format.ps1
+          git --no-pager diff --no-ext-diff
+
   build:
     name: Windows Release
+    needs: lint
     runs-on: windows-latest
     permissions:
       contents: read
@@ -151,13 +162,13 @@ jobs:
       # Each suite already compiles on every core. Keep the three binaries and
       # their tests serial; cold shader corpora can exceed ten minutes on CI.
       - name: Compile runtime shaders
-        run: xmake test -j 1 "RuntimeShaderTests/*"
+        run: xmake test -v -j 1 "RuntimeShaderTests/*"
 
       - name: Compile AE identity and AE/OG feature shaders
-        run: xmake test -j 1 "StockShaderIdentityTests/*"
+        run: xmake test -v -j 1 "StockShaderIdentityTests/*"
 
       - name: Compile OG identity shaders
-        run: xmake test -j 1 "StockShaderIdentityOGTests/*"
+        run: xmake test -v -j 1 "StockShaderIdentityOGTests/*"
 
       # Package the tested checkout for internal PRs, main pushes and manual runs.
       - name: Assemble package

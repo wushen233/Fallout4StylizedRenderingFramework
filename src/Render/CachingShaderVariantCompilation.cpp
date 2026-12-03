@@ -3,6 +3,7 @@
 
 #include "Log.h"
 #include "Render/Annotation.h"
+#include "Render/EffectDecalShaderMetadata.h"
 #include "Render/ShaderInjection.h"
 #include "Utils/CSUtil.h"
 #include "Utils/ShaderCache/ShaderCache.h"
@@ -131,6 +132,12 @@ namespace cs::engine
 																																										  ".PS");
 			render::annotation::SetName(shader.get(), shaderName);
 
+			// Reflect the final successful creation input, including cache hits and
+			// the recompile-on-create-failure path. No reflection on the draw thread.
+			if (a_request.stage == ShaderStage::kPixel && a_request.familyId == static_cast<std::uint32_t>(ShaderInjectionTarget::kEffect)) {
+				if (const auto pixel = shader.try_as<ID3D11PixelShader>())
+					face_transport::AttachEffectPixelSignature(pixel.get(), outcome.bytecode.data(), outcome.bytecode.size());
+			}
 			result.samplers = outcome.samplers.value_or(util::ShaderSamplerUse{});
 			result.shader = std::move(shader);
 			result.cacheHit = outcome.origin == shader_cache::CompileOrigin::kCacheHit;

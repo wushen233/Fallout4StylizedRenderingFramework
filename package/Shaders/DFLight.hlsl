@@ -8,8 +8,28 @@
 #if defined(DIRECTIONAL) && !defined(SHADOW_ONLY)
 #	include "FO4/WorldShadowConsumer.hlsli"
 #endif
+#if defined(DIRECTIONAL) && !defined(SHADOW_ONLY) && (defined(EXTENDED_MATERIALS) || defined(FACE_SDF))
+#	include "FO4/ParallaxFaceTransport.hlsli"
+#endif
 #if defined(DIRECTIONAL) && defined(EXTENDED_MATERIALS) && !defined(SHADOW_ONLY)
 #	include "FO4/ExtendedMaterialsConsumer.hlsli"
+#endif
+#if defined(DIRECTIONAL) && defined(FACE_SDF) && !defined(SHADOW_ONLY)
+#	include "FO4/FaceSDF/LightConsumer.hlsli"
+#	define FO4_FACE_SDF_DECLARE_PIXEL(POSITION) FaceSdfPixelState faceSdfPixel = FaceSdfReadPixelState((POSITION).xy, LightVector.xyz, mul((float3x3)WorldToView, SharedData::DirLightDirection.xyz), WorldToView, ViewToClip, WorldToClip, abs(matSample.w * 255.0 - 1.0) < 0.25)
+#	define FO4_FACE_SDF_DIRECT_DIFFUSE(COLOR, BRDF, POSITION, DEPTH, LIGHT, SPECIAL, NATIVE_CONTACT) FaceSdfApplyDirectDiffuse(COLOR, BRDF, POSITION, DEPTH, faceSdfPixel, SPECIAL, NATIVE_CONTACT)
+#	define FO4_FACE_SDF_CASCADE(VISIBILITY) VISIBILITY = FaceSdfAdjustCascade(faceSdfPixel, VISIBILITY)
+#	define FO4_FACE_SDF_WEIGHT(VALUE, WEIGHT)      \
+		if (faceSdfPixel.refine && WEIGHT != 1.0) { \
+			VALUE *= WEIGHT;                        \
+		}
+#	define FO4_FACE_SDF_DEBUG(OUTPUT) FaceSdfDebugDirectional(faceSdfPixel, OUTPUT.diffuse.xyz, OUTPUT.specular.xyz)
+#else
+#	define FO4_FACE_SDF_DECLARE_PIXEL(POSITION)
+#	define FO4_FACE_SDF_DIRECT_DIFFUSE(COLOR, BRDF, POSITION, DEPTH, LIGHT, SPECIAL, NATIVE_CONTACT) ((COLOR) * (BRDF))
+#	define FO4_FACE_SDF_CASCADE(VISIBILITY)
+#	define FO4_FACE_SDF_WEIGHT(VALUE, WEIGHT)
+#	define FO4_FACE_SDF_DEBUG(OUTPUT)
 #endif
 #include "FO4/AmbientConsumer.hlsli"
 #include "FO4/SoftSunShadow.hlsli"
@@ -540,6 +560,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 posView = posViewH.xyz / posViewH.www;
 
 	float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+	FO4_FACE_SDF_DECLARE_PIXEL(input.position);
 	float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 	float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -594,6 +615,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float dist4 = dist2 * dist2;
 	float fadeFactor = 1.0 - dist4 * dist4;
 	shadowPcf = fadeFactor * (shadowPcf - 1.0) + 1.0;
+	FO4_FACE_SDF_CASCADE(shadowPcf);
 
 	float3 albedoPremult = albedoSample.w * albedoSample.xyz;
 	float NdotL_raw = dot(normalView, LightVector.xyz);
@@ -722,17 +744,21 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float fresEdge = saturate(dot(viewDirNeg, -LightVector.xyz));
 	float ambientTerm = fresEdge * ambientFres * NdotL_clamped * roughness01;
+	FO4_FACE_SDF_WEIGHT(ambientTerm, FaceSdfNativeFresnelWeight);
 
 	float3 finalDiffuse = LightColor_row0.xyz * ambientTerm;
-	finalDiffuse += LightColor_row0.xyz * brdfShadowMix;
+	finalDiffuse += FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, false);
 
 	float backfaceWrap = saturate(-NdotL_raw);
+	FO4_FACE_SDF_WEIGHT(backfaceWrap, FaceSdfNativeWrapWeight);
 	finalDiffuse += LightColor_row0.xyz * (albedoPremult * backfaceWrap);
 
 	float forwardBlend = saturate((brdfModulator + NdotL_raw) / (brdfModulator + 1.0));
 	forwardBlend = max(forwardBlend - NdotL_clamped, 0.0);
+	FO4_FACE_SDF_WEIGHT(forwardBlend, FaceSdfNativeWrapWeight);
 	finalDiffuse += (forwardBlend * LightColor_row0.xyz) * albedoSample.xyz;
 
+	FO4_FACE_SDF_WEIGHT(brdfSpecular, FaceSdfSpecularWeight);
 	float specMix = (1.0 - schlickFres * 0.5);
 	output.specular.xyz = shadowPcf * specMix * brdfSpecular;
 #		ifdef AMBIENT_IBL_IN_LIGHT
@@ -747,6 +773,7 @@ PS_OUTPUT main(PS_INPUT input)
 	output.diffuse.xyz /= 3.0;
 	output.diffuse.w = 0.0;
 
+	FO4_FACE_SDF_DEBUG(output);
 	return output;
 }
 
@@ -2374,6 +2401,7 @@ float2 goboUV = float2(omniUV.x,
 		float3 posView = posViewH.xyz / posViewH.www;
 
 		float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+		FO4_FACE_SDF_DECLARE_PIXEL(input.position);
 		float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 		float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -2404,6 +2432,7 @@ float2 goboUV = float2(omniUV.x,
 		float fadeFactor = 1.0 - dist4 * dist4;
 		shadow = fadeFactor * (shadow - 1.0) + 1.0;
 
+		FO4_FACE_SDF_CASCADE(shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 		shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
 		float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
@@ -2575,11 +2604,13 @@ float2 goboUV = float2(omniUV.x,
 
 		float fresEdge = saturate(dot(viewDirNeg, -LightVector.xyz));
 		float ambientTerm = ambientFres * fresEdge * NdotL_clamped * roughness01;
+		FO4_FACE_SDF_WEIGHT(ambientTerm, FaceSdfNativeFresnelWeight);
 
-		float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix;
+		float3 finalDiffuse = FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 		finalDiffuse += LightColor_row0.xyz * ambientTerm;
 
 		float backfaceWrap = saturate(-NdotL_raw);
+		FO4_FACE_SDF_WEIGHT(backfaceWrap, FaceSdfNativeWrapWeight);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 		backfaceWrap *= transmissionContactShadow;
 #	endif
@@ -2588,11 +2619,13 @@ float2 goboUV = float2(omniUV.x,
 		float forwardBlend =
 			saturate((NdotL_raw + brdfModulator) / (brdfModulator + 1.0));
 		forwardBlend = max(forwardBlend - NdotL_clamped, 0.0);
+		FO4_FACE_SDF_WEIGHT(forwardBlend, FaceSdfNativeWrapWeight);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 		forwardBlend *= transmissionContactShadow;
 #	endif
 		finalDiffuse += (forwardBlend * LightColor_row0.xyz) * albedoSample.xyz;
 
+		FO4_FACE_SDF_WEIGHT(brdfSpecular, FaceSdfSpecularWeight);
 #	ifdef WATER_EFFECTS
 		finalDiffuse *= causticsMult;
 		brdfSpecular *= causticsMult;
@@ -2619,6 +2652,7 @@ float2 goboUV = float2(omniUV.x,
 #	endif
 
 		FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
+		FO4_FACE_SDF_DEBUG(output);
 		return output;
 	}
 #endif
@@ -3058,6 +3092,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float3 posView = posViewH.xyz / posViewH.www;
 
 		float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+		FO4_FACE_SDF_DECLARE_PIXEL(input.position);
 		float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 		float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -3212,6 +3247,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 	float3 albedoPremult = albedoSample.w * albedoSample.xyz;
 #	endif
 
+			FO4_FACE_SDF_CASCADE(shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
 			float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
@@ -3447,7 +3483,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			}
 
 #	ifdef IGNOREROUGHNESS
-			float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix;
+			float3 finalDiffuse = FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 #	else
 #		ifdef FO4_DS2_REUSE_AMBIENT_VIEW_LOG
 	float ambientFres = exp2(ambientFresLog * 0.01);
@@ -3460,20 +3496,23 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 	float fresEdge = saturate(dot(viewDirNeg, -LightVector.xyz));
 #		ifdef FO4_DS2_REASSOC_ORDER
 	float ambientTerm = ambientFres * fresEdge * NdotL_clamped * roughness01;
+	FO4_FACE_SDF_WEIGHT(ambientTerm, FaceSdfNativeFresnelWeight);
 #		else
 	float ambientTerm = fresEdge * ambientFres * NdotL_clamped * roughness01;
+	FO4_FACE_SDF_WEIGHT(ambientTerm, FaceSdfNativeFresnelWeight);
 #		endif
 
 #		ifdef FO4_DS2_REASSOC_ORDER
-	float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix;
+	float3 finalDiffuse = FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 	finalDiffuse += LightColor_row0.xyz * ambientTerm;
 #		else
 	float3 finalDiffuse = LightColor_row0.xyz * ambientTerm;
-	finalDiffuse += LightColor_row0.xyz * brdfShadowMix;
+	finalDiffuse += FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 #		endif
 #	endif
 
 			float backfaceWrap = saturate(-NdotL_raw);
+			FO4_FACE_SDF_WEIGHT(backfaceWrap, FaceSdfNativeWrapWeight);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			backfaceWrap *= transmissionContactShadow;
 #	endif
@@ -3491,11 +3530,13 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		saturate((brdfModulator + NdotL_raw) / (brdfModulator + 1.0));
 #	endif
 			forwardBlend = max(forwardBlend - NdotL_clamped, 0.0);
+			FO4_FACE_SDF_WEIGHT(forwardBlend, FaceSdfNativeWrapWeight);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			forwardBlend *= transmissionContactShadow;
 #	endif
 			finalDiffuse += (forwardBlend * LightColor_row0.xyz) * albedoSample.xyz;
 
+			FO4_FACE_SDF_WEIGHT(brdfSpecular, FaceSdfSpecularWeight);
 #	ifdef WATER_EFFECTS
 			finalDiffuse *= causticsMult;
 			brdfSpecular *= causticsMult;
@@ -3551,6 +3592,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	else
 	FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
 #	endif
+			FO4_FACE_SDF_DEBUG(output);
 			return output;
 		}
 
@@ -4195,6 +4237,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float3 posView = posViewH.xyz / posViewH.www;
 
 			float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			FO4_FACE_SDF_DECLARE_PIXEL(input.position);
 			float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 			float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -4224,6 +4267,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 
 			float shadow = ComputeDirectionalShadow(posView, linearizedDepth);
 
+			FO4_FACE_SDF_CASCADE(shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
 			float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
@@ -4470,7 +4514,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			}
 
 #	ifndef FO4_DS3_LATE_DIFFUSE
-			float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix;
+			float3 finalDiffuse = FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 #	endif
 
 #	ifndef IGNOREROUGHNESS
@@ -4484,12 +4528,14 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float fresEdge = saturate(dot(viewDirNeg, -LightVector.xyz));
 #		ifdef FO4_DS3_REASSOC_ORDER
 			float ambientTerm = ambientFres * fresEdge * NdotL_clamped * roughness01;
+			FO4_FACE_SDF_WEIGHT(ambientTerm, FaceSdfNativeFresnelWeight);
 #		else
 		float ambientTerm = fresEdge * ambientFres * NdotL_clamped * roughness01;
+		FO4_FACE_SDF_WEIGHT(ambientTerm, FaceSdfNativeFresnelWeight);
 #		endif
 
 #		ifdef FO4_DS3_LATE_DIFFUSE
-			float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix;
+			float3 finalDiffuse = FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 			finalDiffuse += LightColor_row0.xyz * ambientTerm;
 #		else
 		finalDiffuse += LightColor_row0.xyz * ambientTerm;
@@ -4497,6 +4543,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	endif
 
 			float backfaceWrap = saturate(-NdotL_raw);
+			FO4_FACE_SDF_WEIGHT(backfaceWrap, FaceSdfNativeWrapWeight);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			backfaceWrap *= transmissionContactShadow;
 #	endif
@@ -4514,11 +4561,13 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		saturate((brdfModulator + NdotL_raw) / (brdfModulator + 1.0));
 #	endif
 			forwardBlend = max(forwardBlend - NdotL_clamped, 0.0);
+			FO4_FACE_SDF_WEIGHT(forwardBlend, FaceSdfNativeWrapWeight);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			forwardBlend *= transmissionContactShadow;
 #	endif
 			finalDiffuse += (forwardBlend * LightColor_row0.xyz) * albedoSample.xyz;
 
+			FO4_FACE_SDF_WEIGHT(brdfSpecular, FaceSdfSpecularWeight);
 #	ifdef WATER_EFFECTS
 			finalDiffuse *= causticsMult;
 			brdfSpecular *= causticsMult;
@@ -4567,6 +4616,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	else
 	FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
 #	endif
+			FO4_FACE_SDF_DEBUG(output);
 			return output;
 		}
 #endif
@@ -5912,6 +5962,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #	endif
 
 			float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			FO4_FACE_SDF_DECLARE_PIXEL(input.position);
 #	ifdef DIRECTIONAL
 			float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 #	elif defined(OG)
@@ -6275,7 +6326,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			float NdotL_clamped = saturate(NdotL_raw);
 #	endif
 
-			float3 finalDiffuse = FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix;
+			float3 finalDiffuse = FO4_FACE_SDF_DIRECT_DIFFUSE(FO4LocalLightColor(LightColor_row0.xyz), brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 			FO4_SOFT_LOBES_DECLARE(softDiffuse);
 
 #	if !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
@@ -6285,13 +6336,17 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			float fresEdge = saturate(dot(viewDirNeg, -lightDir));
 #		ifdef FO4_UNSHADOWED_AMBIENT_ROUGHNESS
 			float ambientTerm = ambientFres * fresEdge * NdotL_clamped * roughness01;
+			FO4_FACE_SDF_WEIGHT(ambientTerm, FaceSdfNativeFresnelWeight);
 #		elif !defined(SPECULAR)
 		float ambientTerm = ambientFres * fresEdge * NdotL_clamped * roughness01;
+		FO4_FACE_SDF_WEIGHT(ambientTerm, FaceSdfNativeFresnelWeight);
 #		elif defined(DIRECTIONAL) || defined(OG)
 		// OG multiplies Fresnel first to preserve native ambient operand order.
 		float ambientTerm = ambientFres * fresEdge * NdotL_clamped * roughness01;
+		FO4_FACE_SDF_WEIGHT(ambientTerm, FaceSdfNativeFresnelWeight);
 #		else
 		float ambientTerm = fresEdge * ambientFres * NdotL_clamped * roughness01;
+		FO4_FACE_SDF_WEIGHT(ambientTerm, FaceSdfNativeFresnelWeight);
 #		endif
 
 			FO4_SOFT_LOBE(finalDiffuse, softDiffuse) += FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm;
@@ -6309,6 +6364,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #			endif
 #		endif
 			float backfaceWrap = saturate(-NdotL_raw);
+			FO4_FACE_SDF_WEIGHT(backfaceWrap, FaceSdfNativeWrapWeight);
 #		ifdef SCREEN_SPACE_SHADOWS
 			backfaceWrap *= transmissionContactShadow;
 #		endif
@@ -6326,6 +6382,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			saturate((NdotL_raw + brdfModulator) / (brdfModulator + 1.0));
 #		endif
 			forwardBlend = max(forwardBlend - NdotL_clamped, 0.0);
+			FO4_FACE_SDF_WEIGHT(forwardBlend, FaceSdfNativeWrapWeight);
 #		ifdef SCREEN_SPACE_SHADOWS
 			forwardBlend *= transmissionContactShadow;
 #		endif
@@ -6357,6 +6414,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			brdfSpecular *= causticsMult;
 #	endif
 
+			FO4_FACE_SDF_WEIGHT(brdfSpecular, FaceSdfSpecularWeight);
 #	ifdef SPECULAR
 #		ifdef FO4_UNSHADOWED_USES_GLOSS_FRESNEL
 #			if defined(FO4_UNSHADOWED_AMBIENT_IGNORE_ROUGHNESS) || defined(FO4_UNSHADOWED_AMBIENT_ROUGHNESS)
@@ -6394,6 +6452,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #	endif
 
 			FO4_SOFT_LOBES_APPLY(output, softDiffuse, softShadow);
+			FO4_FACE_SDF_DEBUG(output);
 			return output;
 		}
 

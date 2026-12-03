@@ -1,0 +1,156 @@
+#include "Render/ExactDrawRuntimePreflight.h"
+
+#include "Log.h"
+#include "PCH.h"
+#include "Render/ExactDrawAnchorContract.h"
+
+#include <atomic>
+
+namespace cs::engine::face_transport::exact_draw
+{
+	namespace
+	{
+		auto* L = cs::log::Get("cs.hooks.exactdraw");
+		std::atomic_bool g_anchorsVerified{ false };
+
+		bool Contains(std::uintptr_t a_begin, std::size_t a_size, std::uintptr_t a_address, std::size_t a_length) noexcept
+		{
+			return a_begin != 0 && a_address >= a_begin && a_length <= a_size &&
+			       a_address - a_begin <= a_size - a_length;
+		}
+
+		template <class T>
+		bool Read(std::uintptr_t a_address, T& a_value) noexcept
+		{
+			SIZE_T bytes{};
+			return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(a_address), &a_value, sizeof(T), &bytes) &&
+			       bytes == sizeof(T);
+		}
+
+		// Use the same symbols already resolved by InstallDrawRoutes. Do not
+		// resolve an additional numeric ID through IDDB's fatal missing-ID path.
+		std::size_t ResolvedRouteOffset(Site a_site)
+		{
+			namespace ID = RE::ID::BSGraphics::Renderer;
+			switch (a_site) {
+			case Site::kTriShapeIndexed:
+			case Site::kTriShapeNonIndexed:
+				return ID::DrawTriShape.offset();
+			case Site::kIndexedRoute:
+				return ID::DrawTriShapeIndexed.offset();
+			case Site::kLargeIndices:
+				return ID::DrawTriShapeLargeIndices.offset();
+			case Site::kInstanced:
+				return ID::DrawInstancedTriShape.offset();
+			case Site::kDynamic:
+				return ID::DrawDynamicTriShape.offset();
+			case Site::kParticle:
+				return ID::DrawParticleShaderTriShape.offset();
+			default:
+				return 0;
+			}
+		}
+
+		bool IsExecutableImageWindow(std::uintptr_t a_base, std::uintptr_t a_address, std::size_t a_size) noexcept
+		{
+			MEMORY_BASIC_INFORMATION info{};
+			if (VirtualQuery(reinterpret_cast<const void*>(a_address), &info, sizeof(info)) != sizeof(info))
+				return false;
+			return reinterpret_cast<std::uintptr_t>(info.AllocationBase) == a_base &&
+			       info.State == MEM_COMMIT && info.Type == MEM_IMAGE &&
+			       info.Protect == PAGE_EXECUTE_READ &&
+			       Contains(reinterpret_cast<std::uintptr_t>(info.BaseAddress), info.RegionSize, a_address, a_size);
+		}
+
+		bool CheckFunctionBounds(const REX::FModuleSection& a_pdata, std::uintptr_t a_base, const Anchor& a_anchor) noexcept
+		{
+			DWORD64 imageBase{};
+			const auto* function = RtlLookupFunctionEntry(a_base + a_anchor.CallRva(), &imageBase, nullptr);
+			if (!function || imageBase != a_base ||
+				!Contains(a_pdata.GetAddress(), a_pdata.GetSize(), reinterpret_cast<std::uintptr_t>(function), sizeof(RUNTIME_FUNCTION)))
+				return false;
+			RUNTIME_FUNCTION actual{};
+			return Read(reinterpret_cast<std::uintptr_t>(function), actual) &&
+			       actual.BeginAddress == a_anchor.functionRva &&
+			       actual.EndAddress == a_anchor.functionRva + a_anchor.functionSize;
+		}
+	}
+
+	void LogRuntimePreflight()
+	{
+		g_anchorsVerified.store(false, std::memory_order_release);
+		const auto module = REX::FModule::GetExecutingModule();
+		const auto version = module.GetFileVersion();
+		const RuntimeVersion runtime{ version[0], version[1], version[2], version[3] };
+		const auto anchors = SelectAnchors(runtime);
+		if (anchors.empty()) {
+			L->info("Exact draw preflight: runtime={} unsupported_version=true install_permitted=false", version.string());
+			return;
+		}
+		const auto base = module.GetBaseAddress();
+		const auto text = module.GetSection(".text");
+		const auto pdata = module.GetSection(".pdata");
+		std::size_t passed{};
+		for (const auto& anchor : anchors) {
+			const auto offset = ResolvedRouteOffset(anchor.site);
+			const bool rvaMatches = offset == anchor.functionRva;
+			const bool addressValid = base != 0 && base <= UINTPTR_MAX - anchor.ResumeRva();
+			bool textMatches = false;
+			bool boundsMatch = false;
+			bool protectionMatches = false;
+			bool bytesMatch = false;
+			if (addressValid && rvaMatches) {
+				const auto address = base + anchor.functionRva + anchor.windowOffset;
+				textMatches = Contains(text.GetAddress(), text.GetSize(), base + anchor.functionRva, anchor.functionSize);
+				if (textMatches) {
+					boundsMatch = CheckFunctionBounds(pdata, base, anchor);
+					protectionMatches = IsExecutableImageWindow(base, address, anchor.windowSize);
+					if (protectionMatches) {
+						std::array<std::uint8_t, 9> bytes{};
+						SIZE_T read{};
+						const bool readable = ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address), bytes.data(), anchor.windowSize, &read) != 0;
+						const auto window = std::span<const std::uint8_t>(bytes).first(anchor.windowSize);
+						bytesMatch = readable && read == anchor.windowSize && std::ranges::equal(window, anchor.Window());
+					}
+				}
+			}
+			const bool matches = rvaMatches && textMatches && boundsMatch && protectionMatches && bytesMatch;
+			passed += matches ? 1 : 0;
+			L->info("Exact draw preflight site: site={} method={} id={} expected_rva={:#x} resolved_rva={:#x} window={:#x} size={} rva={} text={} pdata={} rx_image={} bytes={} match={}",
+				static_cast<unsigned>(anchor.site), static_cast<unsigned>(anchor.method), anchor.addressId, anchor.functionRva, offset,
+				anchor.windowOffset, anchor.windowSize, rvaMatches, textMatches, boundsMatch, protectionMatches, bytesMatch, matches);
+		}
+
+		g_anchorsVerified.store(passed == anchors.size(), std::memory_order_release);
+
+		PROCESS_MITIGATION_DYNAMIC_CODE_POLICY dynamicCode{};
+		PROCESS_MITIGATION_CONTROL_FLOW_GUARD_POLICY cfg{};
+		PROCESS_MITIGATION_USER_SHADOW_STACK_POLICY shadowStack{};
+		const auto process = GetCurrentProcess();
+		const bool dynamicKnown = GetProcessMitigationPolicy(process, ProcessDynamicCodePolicy, &dynamicCode, sizeof(dynamicCode)) != 0;
+		const bool cfgKnown = GetProcessMitigationPolicy(process, ProcessControlFlowGuardPolicy, &cfg, sizeof(cfg)) != 0;
+		const bool shadowKnown = GetProcessMitigationPolicy(process, ProcessUserShadowStackPolicy, &shadowStack, sizeof(shadowStack)) != 0;
+		L->info("Exact draw preflight: runtime={} matched={}/{} dynamic_known={} dynamic_flags={:#x} cfg_known={} cfg_flags={:#x} shadow_stack_known={} shadow_stack_flags={:#x} quiescence_verified=false install_permitted=false",
+			version.string(), passed, anchors.size(), dynamicKnown, dynamicCode.Flags, cfgKnown, cfg.Flags, shadowKnown, shadowStack.Flags);
+	}
+
+	std::optional<COMAnchorGroup> RevalidateCOMAnchorGroup()
+	{
+		if (!g_anchorsVerified.load(std::memory_order_acquire))
+			return std::nullopt;
+		LogRuntimePreflight();
+		if (!g_anchorsVerified.load(std::memory_order_acquire))
+			return std::nullopt;
+		const auto module = REX::FModule::GetExecutingModule();
+		const auto version = module.GetFileVersion();
+		const auto base = module.GetBaseAddress();
+		IMAGE_DOS_HEADER dos{};
+		IMAGE_NT_HEADERS64 nt{};
+		if (!Read(base, dos) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew <= 0 ||
+			base > UINTPTR_MAX - static_cast<std::uintptr_t>(dos.e_lfanew) ||
+			!Read(base + static_cast<std::uintptr_t>(dos.e_lfanew), nt) || nt.Signature != IMAGE_NT_SIGNATURE ||
+			nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || !nt.OptionalHeader.SizeOfImage)
+			return std::nullopt;
+		return COMAnchorGroup{ { version[0], version[1], version[2], version[3] }, base, nt.OptionalHeader.SizeOfImage };
+	}
+}

@@ -3,8 +3,14 @@
 #include "Log.h"
 #include "Render/Engine.h"
 #include "Render/EngineCallSite.h"
+#include "Render/ExactDrawRuntimePreflight.h"
+#include "Render/ExactDrawWriterRuntime.h"
+#include "Render/FaceTransportColorInvalidation.h"
+#include "Render/FaceTransportPublicationContract.h"
 #include "Render/FrameProfiler.h"
 #include "Render/HookRegistry.h"
+#include "Render/ImmediateTerrainDraw.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjection.h"
 #include "Utils/CSUtil.h"
@@ -19,6 +25,7 @@
 #include <cassert>
 #include <cstdint>
 #include <exception>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -88,6 +95,14 @@ namespace cs::engine
 		HookPoint g_postWaterUpdate{ "PostWaterUpdate", {}, EnsureWaterUpdateInstalled };
 		HookPoint g_preCommandBufferReplay{ "PreCommandBufferReplay", {}, EnsureCommandBufferRouteInstalled, false };
 		HookPoint g_postCommandBufferReplay{ "PostCommandBufferReplay", {}, EnsureCommandBufferRouteInstalled, false };
+		struct CommandBufferReplayRecordsObserver
+		{
+			CommandBufferReplayRecordsCallback callback = nullptr;
+			void* context = nullptr;
+			Feature* owner = nullptr;
+		};
+		std::array<CommandBufferReplayRecordsObserver, 8> g_commandBufferReplayRecordsObservers{};
+		std::size_t g_commandBufferReplayRecordsObserverCount = 0;
 		const auto makeShadowPoints = [](const char* a_prefix) {
 			return std::array<HookPoint, kShadowLightKindCount>{
 				HookPoint{ a_prefix, {}, [] { return EnsureShadowLightRenderInstalled(ShadowLightKind::kDirectional); } },
@@ -234,6 +249,13 @@ namespace cs::engine
 			{
 				MarkRegistrationClosed();
 				Dispatch(g_preDeferredPrePass, "Deferred prepass pre");
+				// Install once after device bootstrap and first prepass setup,
+				// not while the runtime is still initializing its context table.
+				if (face_transport::exact_draw::IsCOMDrawObservationPending()) {
+					render::RunRenderCallback(nullptr, "Exact draw COM diagnostic installation", [] {
+						face_transport::exact_draw::InstallRequestedCOMDrawObservation(GetDevice(), GetImmediateContext());
+					});
+				}
 				func();
 				Dispatch(g_postDeferredPrePass, "Deferred prepass post");
 			}
@@ -269,25 +291,115 @@ namespace cs::engine
 			kCommandBufferRecord
 		};
 
+		using face_transport::exact_draw::ImmediateRoute;
+		using face_transport::exact_draw::RuntimeWriterScope;
+		constexpr ImmediateRoute ExactRoute(DrawRoute a_route) noexcept
+		{
+			switch (a_route) {
+			case DrawRoute::kTriShape:
+				return ImmediateRoute::kTriShape;
+			case DrawRoute::kTriShapeIndexed:
+				return ImmediateRoute::kIndexed;
+			case DrawRoute::kTriShapeLargeIndices:
+				return ImmediateRoute::kLargeIndices;
+			case DrawRoute::kInstancedTriShape:
+				return ImmediateRoute::kInstanced;
+			case DrawRoute::kDynamicTriShape:
+				return ImmediateRoute::kDynamic;
+			case DrawRoute::kParticleShaderTriShape:
+				return ImmediateRoute::kParticle;
+			default:
+				return ImmediateRoute::kNone;
+			}
+		}
+
 		thread_local DrawRoute t_drawRoute = DrawRoute::kNone;
+		thread_local face_transport::ColorInvalidationRequest* t_colorInvalidationRequest = nullptr;
+		using ImmediateTerrainQueue = face_transport::ImmediateTerrainQueue<face_transport::ImmediateTerrainDraw>;
+		thread_local ImmediateTerrainQueue* t_immediateTerrainQueue = nullptr;
+		struct CommandBufferReplayDrawState
+		{
+			bool active = false;
+			std::uint32_t ordinal = 0;
+			bool overflow = false;
+		};
+		thread_local CommandBufferReplayDrawState t_commandBufferReplayDrawState{};
+
+		void DispatchCommandBufferReplayRecords(bool a_begin, char** a_records) noexcept
+		{
+			for (std::size_t i = 0; i < g_commandBufferReplayRecordsObserverCount; ++i) {
+				const auto& observer = g_commandBufferReplayRecordsObservers[i];
+				if (observer.callback && observer.owner) {
+					render::RunRenderCallback(observer.owner, a_begin ? "Command buffer record list pre" : "Command buffer record list post", [&] {
+						observer.callback(a_records, observer.context, a_begin);
+					});
+				}
+			}
+		}
+
+		template <class... Args>
+		void DispatchCommandBufferReplayRecords(bool, Args...) noexcept
+		{}
+
+		class CommandBufferReplayScope
+		{
+		public:
+			explicit CommandBufferReplayScope(char** a_records) noexcept :
+				_records(a_records),
+				_previous(std::exchange(t_commandBufferReplayDrawState, CommandBufferReplayDrawState{ .active = true }))
+			{
+				DispatchCommandBufferReplayRecords(true, a_records);
+				Dispatch(g_preCommandBufferReplay, "Command buffer replay pre");
+			}
+			~CommandBufferReplayScope()
+			{
+				Dispatch(g_postCommandBufferReplay, "Command buffer replay post");
+				DispatchCommandBufferReplayRecords(false, _records);
+				t_commandBufferReplayDrawState = _previous;
+			}
+			CommandBufferReplayScope(const CommandBufferReplayScope&) = delete;
+			CommandBufferReplayScope& operator=(const CommandBufferReplayScope&) = delete;
+
+		private:
+			char** _records;
+			CommandBufferReplayDrawState _previous;
+		};
 
 		// Injection binds made inside the scope are restored when its draw returns.
 		class DrawRouteScope
 		{
 		public:
 			explicit DrawRouteScope(DrawRoute a_route) noexcept :
-				_previous(std::exchange(t_drawRoute, a_route))
+				_previous(std::exchange(t_drawRoute, a_route)), _writer(ExactRoute(a_route)),
+				_previousTerrain(std::exchange(t_immediateTerrainQueue, &_terrain))
 			{
+				if (_previousTerrain && _previousTerrain->Reject())
+					face_transport::ReportImmediateTerrainDraw(false);
 				if (const auto* state = GetGraphicsState())
 					BeginShaderInjectionFrame(state->frameCount);
 			}
-			~DrawRouteScope() { t_drawRoute = _previous; }
+			~DrawRouteScope()
+			{
+				if (_writer.Attempted()) {
+					L->info("Face exact draw shadow: route={} state={} installed={} coverage_verified=false",
+						static_cast<unsigned>(ExactRoute(t_drawRoute)), static_cast<unsigned>(_writer.State()), face_transport::exact_draw::IsCOMDrawObservationInstalled());
+					face_transport::exact_draw::LogCOMDrawObservationState();
+				}
+				face_transport::InvalidateImmediateTerrainDraw();
+				t_immediateTerrainQueue = _previousTerrain;
+				t_drawRoute = _previous;
+			}
 
 			DrawRouteScope(const DrawRouteScope&) = delete;
 			DrawRouteScope& operator=(const DrawRouteScope&) = delete;
 
 		private:
 			DrawRoute _previous;
+			RuntimeWriterScope _writer;
+			ImmediateTerrainQueue _terrain;
+			ImmediateTerrainQueue* _previousTerrain;
+			// The vertex capture scope must outlive the actual draw, just like the pixel scope.
+			ScopedShaderInjectionBindings _vertexBindings{ ShaderStage::kVertex };
 			ScopedPixelShaderInjectionBindings _bindings;
 		};
 
@@ -299,14 +411,14 @@ namespace cs::engine
 		{
 			static void thunk(RE::BSGraphics::Renderer* a_this, Args... a_args)
 			{
-				if constexpr (Route == DrawRoute::kCommandBuffer)
-					Dispatch(g_preCommandBufferReplay, "Command buffer replay pre");
-				{
+				if constexpr (Route == DrawRoute::kCommandBuffer) {
+					CommandBufferReplayScope replayScope(a_args...);
+					const DrawRouteScope scope(Route);
+					func(a_this, a_args...);
+				} else {
 					const DrawRouteScope scope(Route);
 					func(a_this, a_args...);
 				}
-				if constexpr (Route == DrawRoute::kCommandBuffer)
-					Dispatch(g_postCommandBufferReplay, "Command buffer replay post");
 			}
 			static inline REL::Relocation<void(RE::BSGraphics::Renderer*, Args...)> func;
 			static inline bool installed = false;
@@ -317,9 +429,24 @@ namespace cs::engine
 		void STDMETHODCALLTYPE CommandBufferRecordDraw(ID3D11DeviceContext* a_context, Args... a_args)
 		{
 			const DrawRouteScope scope(DrawRoute::kCommandBufferRecord);
+			if (t_commandBufferReplayDrawState.active) {
+				if (t_commandBufferReplayDrawState.ordinal == std::numeric_limits<std::uint32_t>::max())
+					t_commandBufferReplayDrawState.overflow = true;
+				else
+					++t_commandBufferReplayDrawState.ordinal;
+			}
+			face_transport::ColorInvalidationRequest invalidation{};
+			auto* previousRequest = std::exchange(t_colorInvalidationRequest, &invalidation);
 			if (g_deferredDrawAnchorInstalled)
-				DispatchInjectionsForBoundPixelShader(a_context);
+				DispatchInjectionsForBoundPixelShader(a_context, true, true);
+			t_colorInvalidationRequest = previousRequest;
 			(a_context->*Draw)(a_args...);
+			if (invalidation.context) {
+				const bool executed = face_transport::ExecuteColorInvalidation(invalidation, [&]() noexcept { (a_context->*Draw)(a_args...); });
+				ObserveParallaxFaceTransportTerrainEvent(executed ? face_transport::TerrainEvent::kExecuted : face_transport::TerrainEvent::kExecutionRejected);
+				if (!executed)
+					NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason::kTerrainExecutionRejected);
+			}
 		}
 
 		struct SetDirtyStates_Hook
@@ -327,6 +454,10 @@ namespace cs::engine
 			static void thunk(bool a_outputStateOnly, bool a_compute)
 			{
 				const bool dispatches = g_deferredDrawAnchorInstalled && t_drawRoute != DrawRoute::kNone && t_drawRoute != DrawRoute::kCommandBuffer;
+				const bool observeWriter = face_transport::ShouldObserveImmediateWriter(a_outputStateOnly, a_compute, t_drawRoute == DrawRoute::kCommandBufferRecord);
+				const bool captureExact = RuntimeWriterScope::RegisterFlush(dispatches && observeWriter);
+				if (!captureExact)
+					face_transport::InvalidateImmediateTerrainDraw();
 				const ScopedEngineDrawFlush flush(a_outputStateOnly, a_compute, dispatches);
 				func(a_outputStateOnly, a_compute);
 				if (g_drawProfilingInstalled && !a_outputStateOnly && !a_compute)
@@ -334,7 +465,12 @@ namespace cs::engine
 				if (dispatches) {
 					auto* rendererData = RE::BSGraphics::GetRendererData();
 					auto* context = rendererData ? reinterpret_cast<ID3D11DeviceContext*>(rendererData->context) : nullptr;
-					DispatchInjectionsForBoundPixelShader(context);
+					auto* terrain = t_immediateTerrainQueue;
+					if (captureExact && terrain)
+						terrain->BeginFlush();
+					DispatchInjectionsForBoundPixelShader(context, observeWriter, false, captureExact);
+					if (terrain)
+						terrain->EndFlush();
 				}
 			}
 			static inline REL::Relocation<decltype(&RE::BSGraphics::SetDirtyStates)> func;
@@ -498,6 +634,7 @@ namespace cs::engine
 				for (auto& hold : g_prepassHolds)
 					hold.held.clear();
 				const util::ScopedValue phase{ g_insideWorldPrepassBatch, true };
+				ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent::kWorldBatch);
 				func(a_accumulator, a_shaderType, a_alpha, a_group);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -509,11 +646,13 @@ namespace cs::engine
 			static bool thunk(RE::BSBatchRenderer* a_renderer, RE::BSRenderPass* a_head, std::uint32_t a_technique, bool a_alpha)
 			{
 				if (g_insideWorldPrepassBatch) {
+					ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent::kWorldBucket);
 					for (auto& hold : g_prepassHolds) {
 						if (hold.owner && !hold.owner->IsHealthy())
 							continue;
 						if (hold.predicate(a_technique)) {
 							hold.held.push_back({ a_renderer, a_head, a_technique, a_alpha });
+							ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent::kHeld);
 							return false;
 						}
 					}
@@ -528,6 +667,7 @@ namespace cs::engine
 			static void thunk(RE::BSShaderAccumulator* a_accumulator)
 			{
 				// Decal-group G-buffer must exist first; its Z-prepass depth is already set.
+				ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent::kDecalBoundary);
 				func(a_accumulator);
 				for (auto& hold : g_prepassHolds) {
 					if (hold.held.empty())
@@ -536,6 +676,8 @@ namespace cs::engine
 					if (!render::RunRenderCallback(hold.owner, "Prepass hold replay", [&] {
 							hold.replay(hold.held);
 						})) {
+						// A failed or skipped feature callback may bypass its writer veto.
+						NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason::kStockReplayFallback);
 						render::RunRenderCallback(nullptr, "Stock prepass replay", [&] {
 							for (const auto& bucket : hold.held)
 								ReplayHeldPrepassBucket(bucket);
@@ -920,6 +1062,15 @@ namespace cs::engine
 			}
 			g_deferredDrawAnchorInstalled = true;
 			L->info("Hooks installed on engine draw routes and SetDirtyStates (deferred draw anchor)");
+			// One startup-only diagnostic after existing route IDs have resolved.
+			// Failure must not change feature activation or the original hooks.
+			try {
+				face_transport::exact_draw::LogRuntimePreflight();
+			} catch (const std::exception& e) {
+				L->warn("Exact draw preflight failed: {}; install_permitted=false", e.what());
+			} catch (...) {
+				L->warn("Exact draw preflight failed; install_permitted=false");
+			}
 		}
 	}
 
@@ -968,6 +1119,29 @@ namespace cs::engine
 	CS_DEFINE_RENDER_HOOK(RegisterPostWaterUpdate, g_postWaterUpdate)
 	CS_DEFINE_RENDER_HOOK(RegisterPreCommandBufferReplay, g_preCommandBufferReplay)
 	CS_DEFINE_RENDER_HOOK(RegisterPostCommandBufferReplay, g_postCommandBufferReplay)
+
+	bool RegisterCommandBufferReplayRecordsObserver(
+		Feature& a_owner, CommandBufferReplayRecordsCallback a_callback, void* a_context) noexcept
+	{
+		if (!a_callback || !RegistrationAllowed("CommandBufferReplayRecords") || !EnsureCommandBufferRouteInstalled() ||
+			g_commandBufferReplayRecordsObserverCount == g_commandBufferReplayRecordsObservers.size())
+			return false;
+		if (std::ranges::any_of(std::span(g_commandBufferReplayRecordsObservers).first(g_commandBufferReplayRecordsObserverCount), [&](const auto& observer) {
+				return observer.owner == &a_owner || observer.context == a_context;
+			}))
+			return false;
+		g_commandBufferReplayRecordsObservers[g_commandBufferReplayRecordsObserverCount++] = { a_callback, a_context, &a_owner };
+		return true;
+	}
+
+	std::optional<std::uint32_t> GetCurrentCommandBufferReplayDrawOrdinal() noexcept
+	{
+		if (!t_commandBufferReplayDrawState.active || t_commandBufferReplayDrawState.overflow ||
+			t_commandBufferReplayDrawState.ordinal == 0)
+			return std::nullopt;
+		return t_commandBufferReplayDrawState.ordinal - 1;
+	}
+
 	CS_DEFINE_RENDER_HOOK(RegisterPreShadowLightRender, g_preShadowLightRender[static_cast<std::size_t>(a_kind)], ShadowLightKind a_kind, )
 	CS_DEFINE_RENDER_HOOK(RegisterPostShadowLightRender, g_postShadowLightRender[static_cast<std::size_t>(a_kind)], ShadowLightKind a_kind, )
 	CS_DEFINE_RENDER_HOOK(RegisterPostResetState, g_postResetState)
@@ -1011,6 +1185,102 @@ namespace cs::engine
 		HookPriority a_priority)
 	{
 		return RegisterPrepassHold(a_predicate, std::move(a_replay), a_priority, &a_owner);
+	}
+
+	void face_transport::ReportImmediateTerrainDraw(bool a_executed) noexcept
+	{
+		ObserveParallaxFaceTransportTerrainEvent(a_executed ? TerrainEvent::kExecuted : TerrainEvent::kExecutionRejected);
+		if (!a_executed)
+			NotifyParallaxFaceTransportUnsupportedWriter(WriterVetoReason::kTerrainExecutionRejected);
+	}
+
+	void face_transport::InvalidateImmediateTerrainDraw() noexcept
+	{
+		if (t_immediateTerrainQueue && t_immediateTerrainQueue->InvalidateCaptured())
+			ReportImmediateTerrainDraw(false);
+	}
+
+	bool face_transport::HasPendingImmediateTerrainDraw() noexcept
+	{
+		return t_immediateTerrainQueue && t_immediateTerrainQueue->Pending();
+	}
+
+	std::optional<face_transport::ImmediateTerrainDraw> face_transport::TakeImmediateTerrainDraw(
+		ID3D11DeviceContext* a_context, std::optional<exact_draw::Site> a_site, exact_draw::Method a_method) noexcept
+	{
+		if (!t_immediateTerrainQueue)
+			return std::nullopt;
+		const auto* pending = t_immediateTerrainQueue->Pending();
+		if (!pending)
+			return std::nullopt;
+		const auto lease = GetExactDrawWritingLease(a_context);
+		winrt::com_ptr<ID3D11PixelShader> actualPS;
+		UINT classes = 0;
+		if (a_context && a_context == pending->request.context)
+			a_context->PSGetShader(actualPS.put(), nullptr, &classes);
+		const bool matches = a_site && exact_draw::RouteMatches(ExactRoute(t_drawRoute), *a_site, a_method) &&
+		                     lease && *lease == pending->lease && a_context == pending->request.context &&
+		                     actualPS && actualPS.get() == pending->expectedPS.get() && classes == 0;
+		auto result = t_immediateTerrainQueue->Take(matches);
+		if (!result)
+			ReportImmediateTerrainDraw(false);
+		return result;
+	}
+
+	bool face_transport::CompleteImmediateTerrainDraw(const ImmediateTerrainDraw& a_draw) noexcept
+	{
+		if (!t_immediateTerrainQueue || a_draw.owner != t_immediateTerrainQueue)
+			return false;
+		const auto lease = GetExactDrawWritingLease(a_draw.request.context);
+		winrt::com_ptr<ID3D11PixelShader> actualPS;
+		UINT classes = 0;
+		a_draw.request.context->PSGetShader(actualPS.put(), nullptr, &classes);
+		return t_immediateTerrainQueue->Complete(exact_draw::IsCOMDrawObservationInstalled() &&
+												 lease && *lease == a_draw.lease && classes == 0 &&
+												 actualPS.get() == a_draw.expectedPS.get());
+	}
+
+	bool QueueTerrainColorInvalidation(const face_transport::ColorInvalidationRequest& a_request) noexcept
+	{
+		using face_transport::TerrainEvent;
+		if (face_transport::exact_draw::IsImmediateRoute(ExactRoute(t_drawRoute))) {
+			if (!face_transport::exact_draw::IsCOMDrawObservationInstalled() || !t_immediateTerrainQueue ||
+				!ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kDeferredPrepass, "FO4_TERRAIN_BLENDING")) {
+				ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueueWrongRoute);
+				return false;
+			}
+			const auto lease = GetExactDrawWritingLease(a_request.context);
+			if (!lease || lease->payloadView != a_request.target || !a_request.shader || !a_request.blend ||
+				!a_request.depth || !a_request.objectDepth || !a_request.colorConstants) {
+				ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueueNoScope);
+				return false;
+			}
+			winrt::com_ptr<ID3D11PixelShader> expectedPS;
+			UINT classes = 0;
+			a_request.context->PSGetShader(expectedPS.put(), nullptr, &classes);
+			if (!expectedPS || classes || !t_immediateTerrainQueue->Queue({ a_request, *lease, std::move(expectedPS), t_immediateTerrainQueue })) {
+				face_transport::InvalidateImmediateTerrainDraw();
+				ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueueOccupied);
+				return false;
+			}
+			ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueued);
+			return true;
+		}
+		if (t_drawRoute != DrawRoute::kCommandBufferRecord) {
+			ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueueWrongRoute);
+			return false;
+		}
+		if (!t_colorInvalidationRequest) {
+			ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueueNoScope);
+			return false;
+		}
+		if (t_colorInvalidationRequest->context) {
+			ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueueOccupied);
+			return false;
+		}
+		*t_colorInvalidationRequest = a_request;
+		ObserveParallaxFaceTransportTerrainEvent(TerrainEvent::kQueued);
+		return true;
 	}
 
 	void ReplayHeldPrepassBucket(const HeldPrepassBucket& a_bucket)

@@ -1,0 +1,129 @@
+#ifndef FO4_FACE_SDF_LIGHT_CONSUMER
+#define FO4_FACE_SDF_LIGHT_CONSUMER
+
+#include "FO4/FO4ShaderData.hlsli"
+#include "FO4/FaceSDF/LightingModel.hlsli"
+#include "FO4/FaceSDF/ViewWitness.hlsli"
+
+cbuffer FaceSdfConsumer : register(b8)
+{
+	uint FaceSdfConsumerValid;
+	uint FaceSdfLightingMode;  // 0 Multiply, 1 Hybrid, 2 Replace
+	float FaceSdfHybridWeight;
+	uint FaceSdfPreviewEnabled;
+	float FaceSdfDirectIntensity;
+	float FaceSdfShadowFloor;
+	float FaceSdfNativeWrapWeight;
+	float FaceSdfNativeFresnelWeight;
+	float FaceSdfSpecularWeight;
+	uint FaceSdfForceFullyLit;
+	uint FaceSdfShadowMapBypass;
+	uint FaceSdfLightingDebugMode;
+};
+
+bool FaceSdfTryReadFactor(float2 pixelPosition, float3 lightDirectionView, float3 sunDirectionView, float4x4 worldToView, float4x4 viewToClip, float4x4 worldToClip, out float factor)
+{
+	factor = 1.0;
+	if (FaceSdfConsumerValid == 0 || any(!isfinite(float4(lightDirectionView, 1.0))))
+		return false;
+	const float lightLengthSq = dot(lightDirectionView, lightDirectionView);
+	const float sunLengthSq = dot(sunDirectionView, sunDirectionView);
+	if (!isfinite(lightLengthSq) || !isfinite(sunLengthSq) || lightLengthSq < 1.0e-8 || sunLengthSq < 1.0e-8)
+		return false;
+	const float3 light = lightDirectionView * rsqrt(lightLengthSq);
+	const float3 sun = sunDirectionView * rsqrt(sunLengthSq);
+	if (dot(light, sun) < 0.9995)
+		return false;
+
+	uint width, height;
+	ExtendedMaterials::ParallaxShadowTexture.GetDimensions(width, height);
+	if (width == 0 || height == 0)
+		return false;
+	// A different viewport/extent must not sample a valid marker at the edge.
+	if (any(!isfinite(pixelPosition)) || any(pixelPosition < 0.0) || any(pixelPosition >= float2(width, height)))
+		return false;
+	const uint2 texel = (uint2)pixelPosition;
+	const float4 payload = ExtendedMaterials::ParallaxShadowTexture.Load(int3(texel, 0));
+	// Exact UNORM marker only; this is not a substitute for writer coverage.
+	if (!all(isfinite(payload)) || payload.b != 1.0)
+		return false;
+	// No CPU pointer comparison can establish the actual b12 contents.
+	if (!FaceSdfViewMatches(worldToView, viewToClip, worldToClip))
+		return false;
+	factor = saturate(payload.g);
+	return true;
+}
+
+struct FaceSdfPixelState
+{
+	bool applied;
+	bool refine;
+	float factor;
+	float cascadeVisibility;
+};
+
+FaceSdfPixelState FaceSdfReadPixelState(float2 pixelPosition, float3 lightDirectionView, float3 sunDirectionView,
+	float4x4 worldToView, float4x4 viewToClip, float4x4 worldToClip, bool specialMaterial)
+{
+	FaceSdfPixelState state;
+	state.factor = 1.0;
+	state.cascadeVisibility = 1.0;
+	state.applied = FaceSdfTryReadFactor(pixelPosition, lightDirectionView, sunDirectionView, worldToView, viewToClip, worldToClip, state.factor);
+	state.applied = state.applied && FaceSdfLightingMode <= 2 &&
+	                (FaceSdfLightingMode == 0 || (!specialMaterial && (FaceSdfLightingMode == 2 || FaceSdfHybridWeight > 0.0)));
+	state.refine = state.applied && FaceSdfPreviewEnabled != 0 && FaceSdfLightingMode != 0;
+	if (state.refine) {
+		if (FaceSdfForceFullyLit != 0)
+			state.factor = 1.0;
+		else if (FaceSdfShadowFloor != 0.0)
+			state.factor = lerp(FaceSdfShadowFloor, 1.0, state.factor);
+	}
+	return state;
+}
+
+float FaceSdfAdjustCascade(inout FaceSdfPixelState state, float visibility)
+{
+	state.cascadeVisibility = visibility;
+	return state.refine && FaceSdfShadowMapBypass != 0 ? 1.0 : visibility;
+}
+
+// Debug changes only the directional contribution, not the final composed frame.
+void FaceSdfDebugDirectional(FaceSdfPixelState state, inout float3 diffuse, inout float3 specular)
+{
+	if (FaceSdfConsumerValid == 0 || FaceSdfPreviewEnabled == 0 || FaceSdfLightingDebugMode == 0)
+		return;
+	float value = 0.0;
+	if (state.applied) {
+		if (FaceSdfLightingDebugMode == 1)
+			value = 1.0;
+		else if (FaceSdfLightingDebugMode == 2)
+			value = state.factor;
+		else if (FaceSdfLightingDebugMode == 3)
+			value = state.cascadeVisibility;
+	}
+	diffuse = value.xxx;
+	specular = 0.0;
+}
+
+float3 FaceSdfApplyDirectDiffuse(float3 sunColor, float nativeBrdf, float3 pixelPosition, float rawDepth,
+	FaceSdfPixelState state, bool specialMaterial, bool nativeFrontContactApplied)
+{
+	const float3 nativeDiffuse = sunColor * nativeBrdf;
+	if (!state.applied)
+		return nativeDiffuse;
+	const float factor = state.factor;
+	if (state.refine && FaceSdfDirectIntensity != 1.0)
+		sunColor *= FaceSdfDirectIntensity;
+	float replacementContact = 1.0;
+#if defined(SCREEN_SPACE_SHADOWS)
+	// Native back-facing normals skip front contact shadow. A replacement
+	// can introduce direct light there, so apply the missing visibility
+	// only to the new lobe (not to native diffuse or native specular).
+	if (FaceSdfLightingMode != 0 && FaceSdfLightingMode <= 2 && !specialMaterial &&
+		!nativeFrontContactApplied && (FaceSdfLightingMode == 2 || FaceSdfHybridWeight > 0.0))
+		replacementContact = FO4ScreenSpaceShadowVisibility(pixelPosition, rawDepth).x;
+#endif
+	return FaceSdfComposeDirectDiffuse(nativeDiffuse, sunColor, true, factor, FaceSdfLightingMode, FaceSdfHybridWeight, replacementContact, specialMaterial);
+}
+
+#endif

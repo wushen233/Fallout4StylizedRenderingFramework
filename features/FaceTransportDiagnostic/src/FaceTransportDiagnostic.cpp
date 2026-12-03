@@ -2,6 +2,7 @@
 
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Render/ExactDrawRuntimePreflight.h"
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/ShaderInjection.h"
@@ -53,7 +54,7 @@ namespace cs::features
 			_target = cs::engine::RegisterParallaxFaceTransportTarget(
 				*this,
 				[this] { return _current.EnableRGBA8Payload; },
-				true,
+				[this] { return _current.EnableRGBA8Payload; },
 				[this](const auto& a_snapshot) { PublishTelemetrySnapshot(a_snapshot); });
 			if (!_target) {
 				FailLoad("Shared RT6 target registration failed.");
@@ -61,6 +62,8 @@ namespace cs::features
 			}
 		}
 		_registrationSucceeded.store(true, std::memory_order_release);
+		if (_current.EnableExactDrawObservation && _current.EnableRGBA8Payload)
+			engine::face_transport::exact_draw::RequestCOMDrawObservation();
 	}
 
 	bool FaceTransportDiagnostic::ValidateInjectionPrerequisites(std::string& a_error)
@@ -104,8 +107,8 @@ namespace cs::features
 		};
 		const auto vetoName = [](engine::PrepassExtraTargetPublication::Veto a_veto) -> std::string_view {
 			switch (a_veto) {
-			case engine::PrepassExtraTargetPublication::Veto::kDiagnosticDisabled:
-				return "diagnostic_disabled";
+			case engine::PrepassExtraTargetPublication::Veto::kNoActiveProducer:
+				return "no_active_producer";
 			case engine::PrepassExtraTargetPublication::Veto::kResourceUnavailable:
 				return "resource_unavailable";
 			case engine::PrepassExtraTargetPublication::Veto::kBindingNotAttempted:
@@ -127,6 +130,8 @@ namespace cs::features
 		};
 		a_sink
 			.Field("configured", configured)
+			.Field("exact_draw_requested", _current.EnableExactDrawObservation)
+			.Field("exact_draw_installed", engine::face_transport::exact_draw::IsCOMDrawObservationInstalled())
 			.Field("operational", operational)
 			.Field("registration_required", configured)
 			.Field("registration_succeeded", _registrationSucceeded.load(std::memory_order_acquire))
@@ -142,6 +147,8 @@ namespace cs::features
 			.Field("srv_binding_confirmed", snapshot.srvBindingConfirmed)
 			.Field("published", snapshot.published)
 			.Field("consumer_eligible", false)
+			.Field("view_identity_confirmed", snapshot.viewIdentityConfirmed)
+			.Field("writer_coverage_confirmed", snapshot.writerCoverageConfirmed)
 			.Field("veto_reason", vetoName(snapshot.veto))
 			.Field("rgba8_allocation_fallback", snapshot.rgba8Fallback);
 	}
@@ -150,8 +157,10 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "face-transport-diagnostic", "Transport Diagnostic (restart required)" }; section)
+		if (const ui::Section section{ "face-transport-diagnostic", "Transport Diagnostic (restart required)" }; section) {
 			field(&Settings::EnableRGBA8Payload);
+			field(&Settings::EnableExactDrawObservation);
+		}
 	}
 
 	namespace

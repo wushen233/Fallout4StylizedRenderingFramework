@@ -1,6 +1,7 @@
 #include "Render/D3D11Bootstrap.h"
 
 #include <atomic>
+#include <d3d11_4.h>
 #include <exception>
 #include <string>
 #include <string_view>
@@ -10,6 +11,7 @@
 #include "Log.h"
 #include "Menu/Menu.h"
 #include "Render/Annotation.h"
+#include "Render/ExactDrawCOMBoundary.h"
 #include "Render/FrameProfiler.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SharedData.h"
@@ -65,6 +67,44 @@ namespace cs::d3d11
 				static_cast<const void*>(contextDevice.get()),
 				static_cast<const void*>(resourceDevice.get()),
 				resourceDevice && resourceDevice.get() != a_device ? " (device is a proxy over the resource device)" : "");
+		}
+
+		// Device creation is not proof that a Context vptr is exclusively owned.
+		// Query the public interface aliases without changing any table or code.
+		void LogExactDrawCOMBoundary(ID3D11Device* a_device, ID3D11DeviceContext* a_context)
+		{
+			using namespace engine::face_transport::exact_draw;
+			winrt::com_ptr<ID3D11DeviceContext> immediate;
+			a_device->GetImmediateContext(immediate.put());
+			winrt::com_ptr<ID3D11Device> contextDevice;
+			a_context->GetDevice(contextDevice.put());
+			winrt::com_ptr<IUnknown> identity;
+			winrt::com_ptr<IUnknown> immediateIdentity;
+			const bool sameIdentity = SUCCEEDED(a_context->QueryInterface(IID_PPV_ARGS(identity.put()))) &&
+			                          immediate && SUCCEEDED(immediate->QueryInterface(IID_PPV_ARGS(immediateIdentity.put()))) &&
+			                          identity.get() == immediateIdentity.get();
+			const auto targets = ReadCOMDrawTargets(a_context);
+			L->info("Exact draw COM preflight: context={} immediate={} same_identity={} same_device={} type={} table={:#x} indexed={:#x} draw={:#x} instanced={:#x} valid={} install_permitted=false",
+				static_cast<const void*>(a_context), static_cast<const void*>(immediate.get()), sameIdentity, contextDevice.get() == a_device,
+				static_cast<unsigned>(a_context->GetType()), targets.table, reinterpret_cast<std::uintptr_t>(targets.indexed),
+				reinterpret_cast<std::uintptr_t>(targets.draw), reinterpret_cast<std::uintptr_t>(targets.instanced), targets.Valid());
+			const auto logInterface = [&]<class T>(unsigned a_version) {
+				winrt::com_ptr<T> alias;
+				const bool supported = SUCCEEDED(a_context->QueryInterface(IID_PPV_ARGS(alias.put()))) && alias;
+				L->info("Exact draw COM interface: version={} supported={} pointer={} same_pointer={}",
+					a_version, supported, static_cast<const void*>(alias.get()), static_cast<ID3D11DeviceContext*>(alias.get()) == a_context);
+			};
+			logInterface.template operator()<ID3D11DeviceContext1>(1);
+			logInterface.template operator()<ID3D11DeviceContext2>(2);
+			logInterface.template operator()<ID3D11DeviceContext3>(3);
+			logInterface.template operator()<ID3D11DeviceContext4>(4);
+			for (const auto address : { targets.table, reinterpret_cast<std::uintptr_t>(targets.indexed),
+					 reinterpret_cast<std::uintptr_t>(targets.draw), reinterpret_cast<std::uintptr_t>(targets.instanced) }) {
+				MEMORY_BASIC_INFORMATION info{};
+				const bool known = address && VirtualQuery(reinterpret_cast<const void*>(address), &info, sizeof(info)) == sizeof(info);
+				L->info("Exact draw COM memory: address={:#x} known={} allocation={} type={:#x} protection={:#x}",
+					address, known, static_cast<const void*>(info.AllocationBase), info.Type, info.Protect);
+			}
 		}
 
 		void InitializeShaderCache()
@@ -151,6 +191,9 @@ namespace cs::d3d11
 			});
 			InvokeOwner("D3D11 device identity diagnostics", [&] {
 				LogDeviceIdentity(*a_device, *a_immediateContext);
+			});
+			InvokeOwner("Exact draw COM boundary diagnostics", [&] {
+				LogExactDrawCOMBoundary(*a_device, *a_immediateContext);
 			});
 			render::annotation::Initialize(*a_immediateContext);
 			render::profiling::InitializeD3D11(*a_device, *a_immediateContext);

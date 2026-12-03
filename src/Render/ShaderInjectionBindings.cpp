@@ -3,7 +3,12 @@
 #include "Log.h"
 #include "LogThrottle.h"
 #include "Render/Engine.h"
+#include "Render/ExactDrawWriterRuntime.h"
+#include "Render/FaceSdfShaderBindingContract.h"
+#include "Render/FaceTransportPublicationContract.h"
 #include "Render/ForwardDraw.h"
+#include "Render/ImmediateTerrainDraw.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/RendererContext.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjectionInternal.h"
@@ -230,6 +235,8 @@ namespace cs::engine
 
 	void InvalidateShaderInjectionBindings() noexcept
 	{
+		face_transport::InvalidateImmediateTerrainDraw();
+		face_transport::exact_draw::RuntimeWriterScope::InvalidateCaptured();
 		InvalidateFrameBindings();
 		ReleaseSamplerOverrides(GetEngineShadowState());
 		t_bound = nullptr;
@@ -237,6 +244,8 @@ namespace cs::engine
 
 	void ClearBoundShaderBinding() noexcept
 	{
+		face_transport::InvalidateImmediateTerrainDraw();
+		face_transport::exact_draw::RuntimeWriterScope::InvalidateCaptured();
 		t_bound = nullptr;
 	}
 
@@ -262,6 +271,11 @@ namespace cs::engine
 	{
 		if (t_bindings && ActiveBindingStage() == ShaderStage::kPixel)
 			Tally(t_drawMetrics.d3dBinds, a_count);
+	}
+
+	ShaderStage GetActiveShaderInjectionStage() noexcept
+	{
+		return ActiveBindingStage();
 	}
 
 	ScopedShaderInjectionBindings::ScopedShaderInjectionBindings(ShaderStage a_stage) noexcept :
@@ -450,7 +464,8 @@ namespace cs::engine
 			std::uint8_t matches = 0;
 			bool resolved = false;
 			const PublishedTarget* published = nullptr;
-			// Set only when the engine will run the replacement pixel shader.
+			// Retain both variants only for stages actually substituted.
+			std::shared_ptr<NativeVariant> vertexVariant;
 			std::shared_ptr<NativeVariant> pixelVariant;
 			std::array<PendingCompile, 2> pending;
 
@@ -468,6 +483,7 @@ namespace cs::engine
 			a_entry.replaced = a_entry.native;
 			a_entry.matches = 0;
 			a_entry.published = nullptr;
+			a_entry.vertexVariant.reset();
 			a_entry.pixelVariant.reset();
 			a_entry.pending = {};
 			const auto& family = *a_entry.family;
@@ -486,18 +502,18 @@ namespace cs::engine
 						a_entry.pending[pendingCount++] = std::move(a_outcome.pending);
 				};
 
+				AcquireOutcome vertex;
 				AcquireOutcome pixel;
 				if (native.vertex && native.vertex->id == a_entry.vertexId) {
 					++a_entry.matches;
-					AcquireOutcome outcome;
 					if (auto* replacement =
 							AcquireNativeReplacementWrapper<RE::BSGraphics::VertexShader, ID3D11VertexShader>(
 								*a_plan, *target,
 								NativeVariantKey{ family, ShaderStage::kVertex, a_entry.vertexId },
-								native.vertex, &outcome)) {
+								native.vertex, &vertex)) {
 						a_entry.replaced.vertex = replacement;
 					}
-					notePending(outcome);
+					notePending(vertex);
 				}
 				if (native.pixel && native.pixel->id == a_entry.pixelId) {
 					++a_entry.matches;
@@ -514,6 +530,8 @@ namespace cs::engine
 				// Host-added interpolators cannot pair a replacement with a native stage.
 				if (requiresGraphicsPair && (a_entry.replaced.vertex == native.vertex || a_entry.replaced.pixel == native.pixel))
 					a_entry.replaced = native;
+				if (a_entry.replaced.vertex != native.vertex)
+					a_entry.vertexVariant = std::move(vertex.variant);
 				if (a_entry.replaced.pixel != native.pixel)
 					a_entry.pixelVariant = std::move(pixel.variant);
 			} catch (const std::exception& e) {
@@ -667,14 +685,155 @@ namespace cs::engine
 		}
 	}
 
-	void DispatchInjectionsForBoundPixelShader(
-		ID3D11DeviceContext* a_context) noexcept
+	namespace
 	{
-		if (const auto* bound = FindBoundPixelBinding()) {
+		struct WriterObservation
+		{
+			face_transport::WriterObservationKind kind{};
+			ID3D11PixelShader* expectedPS{};
+			std::uint8_t target{};
+			std::uint32_t pixelId{};
+		};
+
+		WriterObservation CaptureWriterObservation(ID3D11DeviceContext* a_context, const ResolvedBinding* a_bound, bool a_observeWriter) noexcept
+		{
+			if (!a_observeWriter || !GetParallaxFaceTransportWritingRTV(a_context))
+				return {};
+			const bool recognizedPrepass = a_bound && a_bound->target == ShaderInjectionTarget::kDeferredPrepass;
+			bool hasPayloadOutput = false;
+			if (recognizedPrepass) {
+				const auto& defines = a_bound->pixelVariant->effectiveDefines;
+				hasPayloadOutput = defines.contains("FACE_SDF") || defines.contains("FACE_TRANSPORT_RGBA8") || defines.contains("EXTENDED_MATERIALS");
+			}
+			WriterObservation result;
+			result.kind = face_transport::ClassifyWriterObservation(true, a_bound != nullptr, recognizedPrepass, hasPayloadOutput);
+			using Kind = face_transport::WriterObservationKind;
+			if (result.kind == Kind::kNonPrepass || result.kind == Kind::kPrepassCandidate) {
+				if (a_bound->replaced.pixel)
+					result.expectedPS = reinterpret_cast<ID3D11PixelShader*>(a_bound->replaced.pixel->shader);
+				result.target = static_cast<std::uint8_t>(a_bound->target);
+				result.pixelId = a_bound->pixelId;
+			}
+			// Always record a conservative veto BEFORE callbacks, including when
+			// bounded sampling is exhausted or no replacement can dispatch.
+			if (const auto reason = face_transport::WriterObservationVeto(result.kind))
+				NotifyParallaxFaceTransportUnsupportedWriter(*reason);
+			return result;
+		}
+
+		// Shadow sampling is bounded; a future coverage mode cannot inherit
+		// this budget. No additional feature dispatch or GPU binding.
+		std::optional<face_transport::exact_draw::FlushTicket> BeginExactWriterCapture(ID3D11DeviceContext* a_context) noexcept
+		{
+			using namespace face_transport::exact_draw;
+			const auto route = RuntimeWriterScope::CurrentRoute();
+			if (!IsImmediateRoute(route))
+				return std::nullopt;
+			const auto lease = GetExactDrawWritingLease(a_context);
+			if (!lease)
+				return std::nullopt;
+			thread_local std::array<face_transport::OutputWitnessBudget, 7> budgets{};
+			if (!budgets[static_cast<std::size_t>(route)].TryAcquire(lease->epoch))
+				return std::nullopt;
+			return RuntimeWriterScope::BeginFlush(*lease);
+		}
+
+		// Restore the existing outer vertex capture scope only for the
+		// callback dispatch; its lifetime extends through the native draw.
+		// Do not create a short-lived VS scope that restores b8/t68 early.
+		void DispatchFaceSdfVertex(const ResolvedBinding& a_bound, ID3D11DeviceContext* a_context) noexcept
+		{
+			if (!a_context || a_bound.target != ShaderInjectionTarget::kDeferredPrepass || !a_bound.vertexVariant ||
+				!a_bound.pixelVariant || !a_bound.replaced.vertex ||
+				!face_transport::HasFaceSdfProfileInputs(a_bound.vertexVariant->effectiveDefines) ||
+				!face_transport::HasFaceSdfProfileInputs(a_bound.pixelVariant->effectiveDefines))
+				return;
+			auto* vertexBindings = t_bindings ? t_bindings->GetPrevious() : nullptr;
+			if (!t_bindings || t_bindings->GetStage() != ShaderStage::kPixel || !vertexBindings ||
+				vertexBindings->GetStage() != ShaderStage::kVertex)
+				return;
+			winrt::com_ptr<ID3D11VertexShader> actualVS;
+			UINT classes = 0;
+			a_context->VSGetShader(actualVS.put(), nullptr, &classes);
+			if (classes || actualVS.get() != reinterpret_cast<ID3D11VertexShader*>(a_bound.replaced.vertex->shader))
+				return;
+			const auto* variant = a_bound.vertexVariant.get();
+			const util::ScopedValue stageScope{ t_bindings, vertexBindings };
+			const util::ScopedValue variantScope{ t_activeVariant, variant };
+			DispatchPublishedTarget(*a_bound.published, ShaderStage::kVertex, a_context);
+		}
+
+		// No feature callbacks, bindings or extra Draw calls in this observer.
+		// The current caller still invokes it at the original flush/record point.
+		void ObserveWriter(ID3D11DeviceContext* a_context, const WriterObservation& a_writer, bool a_recordDraw, bool a_matchedFace) noexcept
+		{
+			using Kind = face_transport::WriterObservationKind;
+			if (a_writer.kind == Kind::kNonPrepass)
+				ObserveParallaxFaceTransportNonPrepass(a_context, a_writer.expectedPS, a_writer.target, a_writer.pixelId, a_recordDraw);
+			if (a_writer.kind == Kind::kPrepassCandidate && a_writer.expectedPS)
+				ObserveParallaxFaceTransportOutputState(a_context, a_writer.expectedPS, a_recordDraw, a_matchedFace);
+		}
+	}
+
+	void DispatchInjectionsForBoundPixelShader(
+		ID3D11DeviceContext* a_context, bool a_observeWriter, bool a_recordDraw, bool a_captureExactWriter) noexcept
+	{
+		using namespace face_transport::exact_draw;
+		const auto* bound = FindBoundPixelBinding();
+		const auto writer = CaptureWriterObservation(a_context, bound, a_observeWriter);
+		const auto ticket = a_captureExactWriter && a_observeWriter && !a_recordDraw ? BeginExactWriterCapture(a_context) : std::nullopt;
+		RuntimeShaderRef owned;
+		if (ticket && writer.expectedPS)
+			owned.copy_from(writer.expectedPS);
+		const bool prepassCandidate = writer.kind == face_transport::WriterObservationKind::kPrepassCandidate;
+		face_transport::MatchedFaceDispatchScope matchedFace(prepassCandidate && writer.expectedPS ? a_context : nullptr);
+		if (bound) {
+			DispatchFaceSdfVertex(*bound, a_context);
 			const auto* variant = bound->pixelVariant.get();
 			const util::ScopedValue scope{ t_activeVariant, variant };
 			DispatchTarget(*bound->published, a_context, variant->samplers.load(std::memory_order_relaxed));
 		}
+		// Feature callbacks may alter outputs, so sample after injection dispatch.
+		ObserveWriter(a_context, writer, a_recordDraw, matchedFace.Matched());
+		if (ticket) {
+			const auto fresh = GetExactDrawWritingLease(a_context);
+			if (fresh) {
+				RuntimeWriterScope::FinishFlush(*ticket, { *fresh, writer.kind, std::move(owned), writer.target, writer.pixelId, matchedFace.Matched() });
+			} else {
+				RuntimeWriterScope::Invalidate();
+			}
+		}
+	}
+	void face_transport::exact_draw::ObserveExactDraw(void* a_context, std::uintptr_t a_originalTarget, std::uint32_t a_site, std::uint32_t a_method) noexcept
+	{
+		if (!a_originalTarget || a_site >= static_cast<std::uint32_t>(Site::kCount) || a_method > static_cast<std::uint32_t>(Method::kDrawIndexedInstanced)) {
+			RuntimeWriterScope::Invalidate();
+			return;
+		}
+		auto* context = static_cast<ID3D11DeviceContext*>(a_context);
+		const auto lease = GetExactDrawWritingLease(context);
+		if (!lease) {
+			RuntimeWriterScope::Invalidate();
+			return;
+		}
+		const auto site = static_cast<Site>(a_site);
+		const auto token = RuntimeWriterScope::Take(site, static_cast<Method>(a_method), *lease);
+		if (token)
+			ReadExactWriterEvidence(context, site, *token);
+	}
+
+	void face_transport::exact_draw::ObserveCOMDraw(ID3D11DeviceContext* a_context, ID3D11DeviceContext* a_boundContext, std::uintptr_t a_originalTarget,
+		RuntimeVersion a_version, std::uintptr_t a_imageBase, std::size_t a_imageSize, std::uintptr_t a_caller, Method a_method) noexcept
+	{
+		const auto route = RuntimeWriterScope::CurrentRoute();
+		if (!IsImmediateRoute(route))
+			return;
+		const auto site = ResolveCOMDrawSite(a_version, a_imageBase, a_imageSize, a_caller, a_method);
+		if (!a_context || a_context != a_boundContext || !a_originalTarget || !site || !RouteMatches(route, *site, a_method)) {
+			RuntimeWriterScope::InvalidateCaptured();
+			return;
+		}
+		ObserveExactDraw(a_context, a_originalTarget, static_cast<std::uint32_t>(*site), static_cast<std::uint32_t>(a_method));
 	}
 
 	bool ActiveShaderInjectionVariantHasDefine(
