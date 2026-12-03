@@ -77,5 +77,6 @@ namespace cs::features::face_sdf
 		a_visual.independentCascadeBypass = a_settings.independentCascadeBypass;
 		a_visual.litTint = a_settings.litTint;
 		a_visual.shadowTint = a_settings.shadowTint;
+		a_visual.ambientResponse = { a_settings.ambientIntensity, a_settings.ambientNormalInfluence, a_settings.iblInfluence, a_settings.ambientColorInfluence };
 	}
 }

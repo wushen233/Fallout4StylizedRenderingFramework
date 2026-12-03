@@ -709,12 +709,12 @@ float4 main(float4 p : SV_Position) : SV_Target0 {
 		winrt::com_ptr<ID3D11PixelShader> ps;
 		assert(SUCCEEDED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, ps.put())));
 		const auto output = MakeTarget(device.get());
-		D3D11_RASTERIZER_DESC raster{};
-		raster.FillMode = D3D11_FILL_SOLID;
-		raster.CullMode = D3D11_CULL_NONE;
-		raster.DepthClipEnable = TRUE;
+		D3D11_RASTERIZER_DESC ambientRaster{};
+		ambientRaster.FillMode = D3D11_FILL_SOLID;
+		ambientRaster.CullMode = D3D11_CULL_NONE;
+		ambientRaster.DepthClipEnable = TRUE;
 		winrt::com_ptr<ID3D11RasterizerState> rs;
-		assert(SUCCEEDED(device->CreateRasterizerState(&raster, rs.put())));
+		assert(SUCCEEDED(device->CreateRasterizerState(&ambientRaster, rs.put())));
 		context->RSSetState(rs.get());
 		context->RSSetViewports(1, &vp);
 		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

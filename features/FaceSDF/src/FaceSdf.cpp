@@ -479,6 +479,12 @@ namespace cs::features
 				} else if (a_registration.targetId == engine::ShaderInjectionTarget::kBsdfLight) {
 					a_registration.bind = [this](ID3D11DeviceContext* a_context) { BindLighting(a_context); };
 					a_registration.bindWhileDisabled = true;
+				} else if (a_registration.targetId == engine::ShaderInjectionTarget::kBsdfComposite) {
+					a_registration.bind = [this](ID3D11DeviceContext* a_context) {
+						if (IsEnabled() && _lightingPreviewRequested.load(std::memory_order_acquire) &&
+							engine::BindFaceSdfCompositeAmbient(a_context))
+							_ambientBindings.fetch_add(1, std::memory_order_relaxed);
+					};
 				}
 			})) {
 			FailLoad("Face SDF shader contribution registration failed.");
@@ -1234,8 +1240,11 @@ namespace cs::features
 			}
 		}
 		engine::BindInjectionConstantBuffers(a_context, render::kFaceSdfConsumerConstantsSlot.first, 1, &buffer);
-		if (lighting.valid && lighting.preview && visual.independentCascadeBypass && lighting.mode != 0)
-			engine::RequestFaceSdfMainWitness();
+		if (lighting.valid && lighting.preview && lighting.mode != 0) {
+			engine::SetFaceSdfCompositeAmbient(visual.ambientResponse);
+			if (visual.independentCascadeBypass || visual.ambientResponse != std::array<float, 4>{ 1, 1, 1, 1 })
+				engine::RequestFaceSdfMainWitness();
+		}
 		if (requested && matchedFrame && visual.independentCascadeBypass && IsEnabled() &&
 			_resourcesReady.load(std::memory_order_acquire) && (visual.lightingMode == face_sdf::LightingMode::kReplace || (visual.lightingMode == face_sdf::LightingMode::kHybrid && visual.hybridWeight > 0.0f)))
 			engine::RequestFaceSdfShadowReceiver();
@@ -1398,6 +1407,13 @@ namespace cs::features
 		settingsRows(&Settings::directContrast);
 		settingsRows(&Settings::litTint);
 		settingsRows(&Settings::shadowTint);
+		dmui::ui::TextWrapped("Ambient Lighting (experimental OG + SSGI composite)");
+		settingsRows(&Settings::ambientIntensity);
+		settingsRows(&Settings::ambientNormalInfluence);
+		settingsRows(&Settings::iblInfluence);
+		settingsRows(&Settings::ambientColorInfluence);
+		const auto ambientStatus = std::format("Ambient successful CPU bindings this session: {}", _ambientBindings.load(std::memory_order_relaxed));
+		dmui::ui::TextWrapped("%s", ambientStatus.c_str());
 		settingsRows(&Settings::nativeWrapWeight);
 		settingsRows(&Settings::nativeFresnelWeight);
 		settingsRows(&Settings::specularWeight);

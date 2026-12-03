@@ -63,6 +63,7 @@ namespace cs::features::face_sdf
 		bool forceFullyLit = false;
 		bool shadowMapBypass = false;
 		bool independentCascadeBypass = false;
+		std::array<float, 4> ambientResponse{ 1, 1, 1, 1 };
 		LightingDebugMode lightingDebug = LightingDebugMode::kOff;
 	};
 

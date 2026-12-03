@@ -838,6 +838,20 @@ namespace cs::engine
 		ObserveExactDraw(a_context, a_originalTarget, static_cast<std::uint32_t>(*site), static_cast<std::uint32_t>(a_method));
 	}
 
+	bool IsActualFaceSdfCompositeShader(ID3D11DeviceContext* a_context) noexcept
+	{
+		const auto* bound = FindBoundPixelBinding();
+		if (!a_context || !t_bindings || t_bindings->GetStage() != ShaderStage::kPixel ||
+			!bound || !bound->replaced.pixel || bound->target != ShaderInjectionTarget::kBsdfComposite ||
+			t_activeVariant != bound->pixelVariant.get() || !bound->pixelVariant->effectiveDefines.contains("FACE_SDF_COMPOSITE_AMBIENT"))
+			return false;
+		winrt::com_ptr<ID3D11PixelShader> actual;
+		winrt::com_ptr<ID3D11ClassInstance> instance;
+		UINT count = 1;
+		a_context->PSGetShader(actual.put(), instance.put(), &count);
+		return count == 0 && !instance && actual.get() == reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
+	}
+
 	bool IsActualFaceSdfReceiverShader(ID3D11DeviceContext* a_context, bool a_shadow) noexcept
 	{
 		const auto* bound = FindBoundPixelBinding();

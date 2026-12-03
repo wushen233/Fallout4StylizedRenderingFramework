@@ -52,6 +52,7 @@ namespace cs::features
 		void CollectTelemetry(telemetry::Sink&) const override;
 
 	private:
+		std::atomic<std::uint64_t> _ambientBindings{ 0 };
 		void PublishLightingSettings();
 		std::mutex _lightingSettingsMutex;
 		settings::LiveSettings<face_sdf::kLightingSettingsSchema> _live{ { .normalize = face_sdf::NormalizeLightingSettings,

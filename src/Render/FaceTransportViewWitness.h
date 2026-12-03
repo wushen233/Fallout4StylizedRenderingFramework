@@ -572,6 +572,7 @@ namespace cs::engine::face_transport
 	class AccumulationWitness
 	{
 	public:
+		const AccumulationTargets* Get(const AccumulationPublication& a_key) const noexcept { return !_ambiguous && _key.epoch && _key == a_key ? &_targets : nullptr; }
 		void Reset() noexcept { *this = {}; }
 
 		// Call only at a verified draw boundary. An incompatible observation

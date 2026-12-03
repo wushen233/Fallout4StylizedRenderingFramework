@@ -88,6 +88,11 @@ namespace cs::engine
 			request.defines.contains("BSDFLIGHT_PS_SHADOW_ONLY") && request.defines.contains("DIRECTIONAL") &&
 			request.defines.contains("SHADOW_ONLY") && !request.defines.contains("AMBIENT") && !request.defines.contains("BLENDSPLIT"))
 			request.defines.emplace("FACE_SDF_INDEPENDENT_CASCADE_EXPERIMENT", "1");
+		if (a_runtime == GameRuntime::kOG && a_stage == ShaderStage::kPixel &&
+			a_target.id == ShaderInjectionTarget::kBsdfComposite && request.defines.contains("FACE_SDF") &&
+			request.defines.contains("SSGI") && request.defines.contains("BSDFCOMPOSITE_PS_2D_ACCUMULATOR") &&
+			request.defines.contains("COMPOSITE_MATERIAL_5"))
+			request.defines.emplace("FACE_SDF_COMPOSITE_AMBIENT", "1");
 		if (a_error)
 			a_error->clear();
 		return request;

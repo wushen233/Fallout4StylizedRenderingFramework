@@ -2,6 +2,7 @@
 
 #include "Log.h"
 #include "LogThrottle.h"
+#include "Render/CanonicalDepth.h"
 #include "Render/EffectDecalShaderMetadata.h"
 #include "Render/Engine.h"
 #include "Render/ExactDrawWriterRuntime.h"
@@ -109,8 +110,33 @@ namespace cs::engine
 		std::array<face_transport::OutputWitnessBudget, 4> g_nonPrepassBudgets{};
 		std::array<std::uint32_t, 3> g_terrainLogSamples{};
 
+		struct CompositeFaceSnapshot
+		{
+			face_transport::AccumulationPublication key;
+			face_transport::RasterMapping raster;
+			face_transport::ResourceIdentity base, material, diffuse, secondary, sourceDepth;
+			winrt::com_ptr<ID3D11ShaderResourceView> payload, matrix;
+			winrt::com_ptr<ID3D11Buffer> constants;
+			UINT width = 0, height = 0;
+			bool consumed = false;
+		};
+		CompositeFaceSnapshot g_compositeFace;
+		std::array<float, 4> g_compositeAmbient{ 1, 1, 1, 1 };
+		bool g_compositeInside = false;
+		bool g_compositeHooks = false;
+		void FreezeCompositeFace(Entry& a_entry) noexcept;
+
+		void BeginCompositeFace() { g_compositeInside = true; }
+		void EndCompositeFace()
+		{
+			g_compositeInside = false;
+			g_compositeFace.key = {};
+		}
+
 		void BeginFaceTransportLighting()
 		{
+			g_compositeFace.key = {};
+			g_compositeAmbient = { 1, 1, 1, 1 };
 			g_exactWriterOwner.store(0, std::memory_order_release);
 			const auto* graphics = GetGraphicsState();
 			for (auto& entry : g_entries) {
@@ -129,6 +155,7 @@ namespace cs::engine
 				if (!entry.sharedParallax)
 					continue;
 				entry.exactWriterLeaseOpen = false;
+				FreezeCompositeFace(entry);
 				entry.passLifetime.Retire();
 				entry.producerVertexMatrices.Reset();
 				entry.producerPixelMatrices.Reset();
@@ -200,6 +227,7 @@ namespace cs::engine
 
 		void BeginPrepass()
 		{
+			g_compositeFace.key = {};
 			g_exactWriterOwner.store(0, std::memory_order_release);
 			const auto* graphics = GetGraphicsState();
 			const auto frameSerial = graphics ? graphics->frameCount : 0;
@@ -598,6 +626,9 @@ namespace cs::engine
 			const bool pre = RegisterPreDeferredLightsImpl(&BeginFaceTransportLighting, HookPriority::EnclosingPre);
 			const bool post = RegisterPostDeferredLightsImpl(&RetireFaceTransportLighting, HookPriority::EnclosingPost);
 			g_lightingLifecycleHooked = pre && post;
+			const bool compositePre = RegisterPreDeferredComposite(&BeginCompositeFace, HookPriority::EnclosingPre);
+			const bool compositePost = RegisterPostDeferredComposite(&EndCompositeFace, HookPriority::EnclosingPost);
+			g_compositeHooks = compositePre && compositePost;
 			if (!g_lightingLifecycleHooked)
 				L->warn("Face transport lighting lifetime unavailable; Consumer remains Native.");
 		}
@@ -1169,6 +1200,145 @@ namespace cs::engine
 		} else {
 			publication->receiverWitness.Reset();
 		}
+	}
+
+	namespace
+	{
+		struct alignas(16) CompositeAmbientConstants
+		{
+			std::array<float, 4> values;
+			std::uint32_t valid, abi, width, height;
+		};
+		static_assert(sizeof(CompositeAmbientConstants) == 32);
+
+		void FreezeCompositeFace(Entry& a_entry) noexcept
+		{
+			g_compositeFace.key = {};
+			if (!g_compositeHooks || g_compositeAmbient == std::array<float, 4>{ 1, 1, 1, 1 })
+				return;
+			auto* context = GetImmediateContext();
+			if (FindCurrentFacePublication(context, false) != &a_entry)
+				return;
+			const auto key = ReceiverPublicationKey(a_entry);
+			const auto* targets = a_entry.receiverWitness.Get(key);
+			auto* sourceMatrix = a_entry.producerVertexMatrices.Get(key.epoch);
+			if (!targets || !sourceMatrix || !face_transport::CanPreviewDirectionalLighting(true, true, true, true, true, a_entry.passLifetime.writerVetoReasons, a_entry.passLifetime.TerrainCount(face_transport::TerrainEvent::kReplay) != 0))
+				return;
+			auto& snap = g_compositeFace;
+			const auto extent = a_entry.texture->desc;
+			snap.base = a_entry.producerWitness.resources[0];
+			snap.material = a_entry.producerWitness.producerMRT3;
+			snap.sourceDepth = a_entry.producerWitness.resources[3];
+			snap.diffuse = face_transport::RenderTargetIdentity(targets->views[0].get(), extent.Width, extent.Height);
+			snap.secondary = face_transport::RenderTargetIdentity(targets->views[1].get(), extent.Width, extent.Height);
+			snap.raster = targets->raster;
+			winrt::com_ptr<ID3D11Device> device;
+			context->GetDevice(device.put());
+			if (!device || !snap.base || !snap.material || !snap.sourceDepth || !snap.diffuse || !snap.secondary)
+				return;
+			const auto reuse = [&](auto* a_srv) {
+				if (!a_srv)
+					return false;
+				winrt::com_ptr<ID3D11Device> owner;
+				a_srv->GetDevice(owner.put());
+				return owner.get() == device.get();
+			};
+			if (snap.width != extent.Width || snap.height != extent.Height || !reuse(snap.payload.get())) {
+				snap.payload = nullptr;
+				D3D11_TEXTURE2D_DESC desc = extent;
+				desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+				desc.MiscFlags = 0;
+				winrt::com_ptr<ID3D11Texture2D> texture;
+				if (FAILED(device->CreateTexture2D(&desc, nullptr, texture.put())) ||
+					FAILED(device->CreateShaderResourceView(texture.get(), nullptr, snap.payload.put())))
+					return;
+			}
+			D3D11_BUFFER_DESC matrixDesc{};
+			sourceMatrix->GetDesc(&matrixDesc);
+			winrt::com_ptr<ID3D11Resource> matrixResource;
+			if (reuse(snap.matrix.get()))
+				snap.matrix->GetResource(matrixResource.put());
+			auto matrixBuffer = matrixResource.try_as<ID3D11Buffer>();
+			D3D11_BUFFER_DESC existing{};
+			if (matrixBuffer)
+				matrixBuffer->GetDesc(&existing);
+			if (!matrixBuffer || existing.ByteWidth != matrixDesc.ByteWidth) {
+				snap.matrix = nullptr;
+				matrixBuffer = nullptr;
+				D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+				view.Format = DXGI_FORMAT_R32_TYPELESS;
+				view.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+				view.BufferEx.NumElements = matrixDesc.ByteWidth / 4;
+				view.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
+				if (FAILED(device->CreateBuffer(&matrixDesc, nullptr, matrixBuffer.put())) ||
+					FAILED(device->CreateShaderResourceView(matrixBuffer.get(), &view, snap.matrix.put())))
+					return;
+			}
+			if (!reuse(snap.constants.get())) {
+				snap.constants = nullptr;
+				D3D11_BUFFER_DESC desc{};
+				desc.ByteWidth = sizeof(CompositeAmbientConstants);
+				desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+				if (FAILED(device->CreateBuffer(&desc, nullptr, snap.constants.put())))
+					return;
+			}
+			winrt::com_ptr<ID3D11Resource> payload;
+			snap.payload->GetResource(payload.put());
+			context->CopyResource(payload.get(), a_entry.texture->resource.get());
+			context->CopyResource(matrixBuffer.get(), sourceMatrix);
+			const CompositeAmbientConstants constants{ g_compositeAmbient, 1, 0x46414331u, extent.Width, extent.Height };
+			context->UpdateSubresource(snap.constants.get(), 0, nullptr, &constants, 0, 0);
+			snap.width = extent.Width;
+			snap.height = extent.Height;
+			snap.consumed = false;
+			snap.key = key;
+		}
+	}
+
+	void SetFaceSdfCompositeAmbient(std::array<float, 4> a_values) noexcept
+	{
+		g_compositeAmbient = a_values;
+	}
+
+	bool BindFaceSdfCompositeAmbient(ID3D11DeviceContext* a_context) noexcept
+	{
+		auto& snap = g_compositeFace;
+		const auto* graphics = GetGraphicsState();
+		if (!g_compositeInside || !snap.key.epoch || snap.consumed || !graphics ||
+			graphics->frameCount != snap.key.frame || !a_context || a_context != GetImmediateContext() ||
+			!IsActualFaceSdfCompositeShader(a_context))
+			return false;
+		const auto identity = [&](ID3D11ShaderResourceView* a_view) {
+			return face_transport::ShaderResourceIdentity(a_view, snap.width, snap.height);
+		};
+		const auto at = [&](UINT a_slot) {
+			winrt::com_ptr<ID3D11ShaderResourceView> view;
+			a_context->PSGetShaderResources(a_slot, 1, view.put());
+			return view;
+		};
+		if (identity(at(0).get()).get() != snap.base.get() || identity(at(3).get()).get() != snap.material.get() ||
+			identity(at(5).get()).get() != snap.diffuse.get() || identity(at(6).get()).get() != snap.secondary.get() ||
+			identity(GetSceneDepthSRV()).get() != snap.sourceDepth.get() ||
+			!identity(at(29).get()) || !identity(at(17).get()) || at(17).get() != render::GetCanonicalSceneDepthSRV() ||
+			!face_transport::ReadRasterMapping(a_context).Matches(snap.raster))
+			return false;
+		auto* payload = snap.payload.get();
+		auto* matrix = snap.matrix.get();
+		auto* constants = snap.constants.get();
+		BindInjectionShaderResources(a_context, 66, 1, &payload);
+		BindInjectionShaderResources(a_context, 68, 1, &matrix);
+		if (at(66).get() != payload || at(68).get() != matrix)
+			return false;
+		BindInjectionConstantBuffers(a_context, 8, 1, &constants);
+		winrt::com_ptr<ID3D11Buffer> actual;
+		a_context->PSGetConstantBuffers(8, 1, actual.put());
+		snap.consumed = actual.get() == constants;
+		if (snap.consumed) {
+			static unsigned samples = 0;
+			if (samples++ < 8)
+				L->info("Face SDF composite ambient CPU binding: publication={} epoch={} bytes={}", snap.key.publication, snap.key.epoch, std::uint64_t(snap.width) * snap.height * 4);
+		}
+		return snap.consumed;
 	}
 
 	void ObserveFaceSdfAccumulationDraw(ID3D11DeviceContext* a_context, bool a_shadowOnly, std::uint32_t a_descriptor) noexcept

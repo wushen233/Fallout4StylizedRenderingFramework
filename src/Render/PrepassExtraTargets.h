@@ -106,6 +106,8 @@ namespace cs::engine
 	void RequestFaceSdfShadowReceiver() noexcept;
 	void StageFaceSdfShadowReceiver(ID3D11DeviceContext* a_context) noexcept;
 	std::uint64_t FaceSdfShadowBindingsSucceeded() noexcept;
+	void SetFaceSdfCompositeAmbient(std::array<float, 4> a_values) noexcept;
+	bool BindFaceSdfCompositeAmbient(ID3D11DeviceContext* a_context) noexcept;
 	void RequestFaceSdfMainWitness() noexcept;
 	void StageFaceSdfMainWitness(ID3D11DeviceContext* a_context) noexcept;
 	void EndFaceSdfReceiverRoute(bool a_normalReturn) noexcept;
