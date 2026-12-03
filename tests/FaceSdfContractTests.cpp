@@ -25,6 +25,29 @@ int main()
 	assert(!IsFacePassDescriptorCompatible(0x8000105Eu, false));  // Eye material is not Face role.
 	assert(!IsFacePassDescriptorCompatible(0x8000105Eu | cs::engine::prepass_technique::kSkinTint, true));
 
+	// Calibration changes only the PS lanes, never basis, UV, encoding or coverage.
+	std::array<float, 32> base{};
+	base[0] = 1.0f;
+	base[12] = 0.25f;
+	base[16] = 1.0f;
+	base[17] = 0.03f;
+	base[18] = 0.8f;
+	base[19] = 1.0f;
+	base[20] = 0.5f;
+	assert(CalibrateDrawConstants(base, {}) == base);
+	const auto calibrated = CalibrateDrawConstants(base, { 0.5f, 2.0f, 18.0f, true });
+	assert(calibrated[17] == 0.06f && calibrated[18] == 0.4f);
+	assert(std::abs(calibrated[21] - 0.1f) < 0.00001f && calibrated[22] == 1.0f);
+	for (std::size_t i = 0; i < base.size(); ++i) {
+		if (i != 17 && i != 18 && i != 21 && i != 22)
+			assert(base[i] == calibrated[i]);
+	}
+	const auto native = CalibrateDrawConstants(base, { 0.0f, 1.0f, 0.0f, false });
+	assert(native[18] == 0.0f);
+	assert(CalibrateDrawConstants(base, { std::numeric_limits<float>::quiet_NaN(), 1.0f, 0.0f, false }) == base);
+	base[19] = 0.0f;
+	assert(CalibrateDrawConstants(base, { 1.0f, 1.0f, 45.0f, false })[21] == base[21]);
+
 	EligibilityFacts eligible{
 		.featureEnabled = true,
 		.explicitProfileMatched = true,

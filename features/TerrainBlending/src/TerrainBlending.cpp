@@ -26,6 +26,7 @@
 #include <REX/TScopeExit.h>
 
 #include <array>
+#include <atomic>
 #include <d3d11.h>
 #include <winrt/base.h>
 
@@ -189,8 +190,10 @@ namespace cs::features
 		CreateReplayState(a_device, kOpaque, OpaqueBlendDesc());
 		// Optional Face SDF interoperability. Failure must not disable Terrain.
 		const auto nativeColor = engine::face_transport::TerrainColorMarkerBlendDesc(ColorBlendDesc());
-		if (SUCCEEDED(a_device->CreateBlendState(&nativeColor, g_replay.nativeColorMarkerBlend.put())))
+		const auto nativeColorResult = a_device->CreateBlendState(&nativeColor, g_replay.nativeColorMarkerBlend.put());
+		if (SUCCEEDED(nativeColorResult))
 			cs::render::annotation::SetName(g_replay.nativeColorMarkerBlend.get(), "TerrainBlending/NativeColorMarkerBlend");
+		L->info("Terrain Face marker native blend: ready={} HRESULT={:#x}", static_cast<bool>(g_replay.nativeColorMarkerBlend), static_cast<std::uint32_t>(nativeColorResult));
 		const auto invalidationBlend = engine::face_transport::ColorInvalidationBlendDesc();
 		const auto invalidationDepth = engine::face_transport::ColorInvalidationDepthDesc();
 		if (SUCCEEDED(a_device->CreateBlendState(&invalidationBlend, g_replay.invalidateColorBlend.put())) && SUCCEEDED(a_device->CreateDepthStencilState(&invalidationDepth, g_replay.invalidateColorDepth.put()))) {
@@ -366,8 +369,17 @@ namespace cs::features
 		cs::engine::CaptureShaderInjectionBlendState(a_context);
 		constexpr float blendFactor[4]{};
 		auto* target = pass == kColor ? engine::GetParallaxFaceTransportWritingRTV(a_context) : nullptr;
-		const bool nativeMarker = target && g_replay.nativeColorMarkerBlend &&
-		                          engine::ActiveShaderInjectionVariantHasDefine(engine::ShaderInjectionTarget::kDeferredPrepass, "FO4_TERRAIN_BLENDING");
+		const bool terrainVariant = pass == kColor &&
+		                            engine::ActiveShaderInjectionVariantHasDefine(engine::ShaderInjectionTarget::kDeferredPrepass, "FO4_TERRAIN_BLENDING");
+		const bool nativeMarker = target && g_replay.nativeColorMarkerBlend && terrainVariant;
+		if (pass == kColor && target && !nativeMarker) {
+			static std::atomic<unsigned> rejectedSamples{ 0 };
+			if (rejectedSamples.load(std::memory_order_relaxed) < 8 && rejectedSamples.fetch_add(1, std::memory_order_relaxed) < 8) {
+				const auto* defines = engine::GetActiveShaderInjectionVariantDefines(engine::ShaderInjectionTarget::kDeferredPrepass);
+				L->info("Terrain Face marker native blend rejected: blend_ready={} active_variant={} terrain_define={} coverage_verified=false",
+					static_cast<bool>(g_replay.nativeColorMarkerBlend), defines != nullptr, terrainVariant);
+			}
+		}
 		a_context->OMSetBlendState(nativeMarker ? g_replay.nativeColorMarkerBlend.get() : g_replay.blend[pass].get(), blendFactor, 0xFFFFFFFFu);
 		if (pass == kColor) {
 			if (nativeMarker) {

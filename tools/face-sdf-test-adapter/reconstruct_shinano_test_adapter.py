@@ -263,7 +263,7 @@ This package does not include or modify any NIF, ESP, game file, or user profile
         "threshold_map_reference_commit": args.threshold_commit,
         "threshold_tool_version": sdftool.VERSION,
         "threshold_runtime": {"numpy": np.__version__, "opencv": cv2.__version__},
-        "bake": {"resolution": args.resolution, "frames_per_direction": 9, "cycles_samples": args.samples, "directions": ["light sweep -X => R character-left", "light sweep +X => G character-right"], "threshold_fraction": 0.05, "uv_bake_margin_px": 8, "coverage_bake_margin_px": 0},
+        "bake": {"resolution": args.resolution, "frames_per_direction": 9, "cycles_samples": args.samples, "direction_contract": "source-facing-v2", "directions": ["light sweep -X => R character-left", "light sweep +X => G character-right"], "threshold_fraction": 0.05, "uv_bake_margin_px": 8, "coverage_bake_margin_px": 0},
         "uv_mapping": "NIF UV V flipped for Blender bake; saved image/DDS top-origin rows match game diffuse y=V*height",
         "dds": {"width": args.resolution, "height": args.resolution, "format": "DXGI_FORMAT_R16G16B16A16_UNORM", "color_space": "linear data", "channels": {"R": "left sweep normalized 0..180 degree threshold", "G": "right sweep normalized 0..180 degree threshold", "B": "binary UV coverage from separate emission bake", "A": "reserved, set to 1"}},
         "adapter": {"race_plugin": RACE_PLUGIN, "race_local_form_id": RACE_LOCAL_FORM_ID, "race_editor_id": RACE_EDITOR_ID, "static_shape_selector": SHAPE_NAME, "basis_candidate": {"right": [1, 0, 0], "forward": [0, 1, 0], "up": [0, 0, 1]}, "runtime_shape_name": "unknown until bounded in-game eligible draw telemetry"},

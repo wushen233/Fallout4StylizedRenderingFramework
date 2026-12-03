@@ -42,12 +42,37 @@
 
 namespace cs::features
 {
+	namespace
+	{
+		using ProfileConstantData = std::array<float, buffer::GetCBufferSize(96) / sizeof(float)>;
+
+		// The profile identity and authored bytes never change. Only matched PS
+		// callbacks on the immediate context upload changed calibration bytes.
+		struct ProfileCalibrationUpload
+		{
+			ProfileConstantData base{};
+			ProfileConstantData uploaded{};
+			std::mutex mutex;
+
+			void Apply(ID3D11DeviceContext* a_context, ID3D11Buffer* a_buffer, const face_sdf::VisualCalibration& a_calibration)
+			{
+				const auto next = face_sdf::CalibrateDrawConstants(base, a_calibration);
+				std::scoped_lock lock(mutex);
+				if (uploaded != next) {
+					a_context->UpdateSubresource(a_buffer, 0, nullptr, next.data(), 0, 0);
+					uploaded = next;
+				}
+			}
+		};
+	}
+
 	struct FaceSDF::Profile : face_sdf::ProfileDefinition
 	{
 		std::uint32_t raceFormId = 0;
 		face_sdf::DdsLoadState ddsState = face_sdf::DdsLoadState::kNotAttempted;
 		winrt::com_ptr<ID3D11ShaderResourceView> srv;
 		winrt::com_ptr<ID3D11Buffer> constants;
+		std::shared_ptr<ProfileCalibrationUpload> calibration;
 	};
 
 	struct FaceSDF::ProfileSet
@@ -175,6 +200,7 @@ namespace cs::features
 			RE::BSRenderPass* pass = nullptr;
 			winrt::com_ptr<ID3D11Buffer> constants;
 			winrt::com_ptr<ID3D11ShaderResourceView> texture;
+			std::shared_ptr<ProfileCalibrationUpload> calibration;
 			bool eligible = false;
 		};
 		thread_local ImmediateSelection t_selection;
@@ -499,6 +525,7 @@ namespace cs::features
 					profile.ddsState = a_state;
 					profile.srv = nullptr;
 					profile.constants = nullptr;
+					profile.calibration.reset();
 				}
 				a_next.ddsLoadComplete = true;
 				a_next.d3dResourcesReady = false;
@@ -542,7 +569,9 @@ namespace cs::features
 			{
 				winrt::com_ptr<ID3D11ShaderResourceView> srv;
 				winrt::com_ptr<ID3D11Buffer> constants;
+				std::shared_ptr<ProfileCalibrationUpload> calibration;
 			};
+			const auto profileDesc = buffer::ConstantBufferDesc<DrawConstants>(false);
 			const auto current = _profiles.Load();
 			std::vector<TextureUpdate> updates;
 			if (current)
@@ -577,13 +606,17 @@ namespace cs::features
 						updates.push_back(std::move(update));
 						continue;
 					}
-					// Profile values are static. Share a single immutable CB across VS and PS.
-					std::array<float, buffer::GetCBufferSize(sizeof(DrawConstants)) / sizeof(float)> data{};
-					FillDrawConstants(profile, data);
-					D3D11_SUBRESOURCE_DATA initialData{ .pSysMem = data.data() };
-					const auto constantsResult = a_device->CreateBuffer(&drawOffDesc, &initialData, update.constants.put());
+					// VS and PS retain one buffer identity; its basis and UV never
+					// change. Session controls alter only the PS evaluation lanes.
+					static_assert(sizeof(ProfileConstantData) == buffer::GetCBufferSize(sizeof(DrawConstants)));
+					update.calibration = std::make_shared<ProfileCalibrationUpload>();
+					FillDrawConstants(profile, update.calibration->base);
+					update.calibration->uploaded = update.calibration->base;
+					D3D11_SUBRESOURCE_DATA initialData{ .pSysMem = update.calibration->base.data() };
+					const auto constantsResult = a_device->CreateBuffer(&profileDesc, &initialData, update.constants.put());
 					if (FAILED(constantsResult)) {
 						update.srv = nullptr;
+						update.calibration.reset();
 						update.state = face_sdf::DdsLoadState::kDeviceUnavailable;
 						_profileConstantsFailures.fetch_add(1, std::memory_order_relaxed);
 						L->warn("Face SDF profile constant buffer creation failed for {}: HRESULT=0x{:08X}", profile.id, static_cast<std::uint32_t>(constantsResult));
@@ -598,6 +631,7 @@ namespace cs::features
 					a_profile.ddsState = a_update.state;
 					a_profile.srv = std::move(a_update.srv);
 					a_profile.constants = std::move(a_update.constants);
+					a_profile.calibration = std::move(a_update.calibration);
 				});
 			});
 			_resourcesReady.store(true, std::memory_order_release);
@@ -706,6 +740,7 @@ namespace cs::features
 			if (result != face_sdf::FaceSdfMatchResult::kMatch)
 				continue;
 			t_selection.constants = profile.constants;
+			t_selection.calibration = profile.calibration;
 			t_selection.texture = profile.srv;
 			t_selection.eligible = true;
 			self->_profileMatchedDraws.fetch_add(1, std::memory_order_relaxed);
@@ -751,7 +786,10 @@ namespace cs::features
 				.catalogGeneration = self->_catalogGeneration.load(std::memory_order_acquire),
 				.prepassPass = a_pass != nullptr
 			};
-			if (a_pass && self->IsEnabled() && self->_resourcesReady.load(std::memory_order_acquire)) {
+			// Record identity is independent of the live Enabled switch. A record
+			// baked while disabled may replay after the user enables the feature.
+			// BindDraw still gates all GPU bindings on IsEnabled().
+			if (a_pass && self->_resourcesReady.load(std::memory_order_acquire)) {
 				const auto profiles = self->_profiles.Load();
 				if (profiles && profiles->catalogGeneration == selection.catalogGeneration && profiles->values.size() <= 128) {
 					auto facts = InspectFacePass(a_pass);
@@ -933,6 +971,7 @@ namespace cs::features
 		const bool enabled = IsEnabled() && _resourcesReady.load(std::memory_order_acquire);
 		winrt::com_ptr<ID3D11Buffer> selectedConstants;
 		winrt::com_ptr<ID3D11ShaderResourceView> selectedTexture;
+		std::shared_ptr<ProfileCalibrationUpload> selectedCalibration;
 		bool commandBufferRoute = false;
 		if (enabled) {
 			if (const auto ordinal = engine::GetCurrentCommandBufferReplayDrawOrdinal()) {
@@ -946,6 +985,7 @@ namespace cs::features
 						const auto& profile = profiles->values[index];
 						if (face_sdf::IsActiveProfile(profile)) {
 							selectedConstants = profile.constants;
+							selectedCalibration = profile.calibration;
 							selectedTexture = profile.srv;
 						}
 					}
@@ -953,16 +993,21 @@ namespace cs::features
 			} else if (t_selection.owner == this && t_selection.pass == engine::GetCurrentImmediatePrepassPass() &&
 					   t_selection.eligible && t_selection.texture) {
 				selectedConstants = t_selection.constants;
+				selectedCalibration = t_selection.calibration;
 				selectedTexture = t_selection.texture;
 			}
 		}
 		const bool selected = selectedConstants && selectedTexture;
-		const bool eligible = selected && HasRGBA8TransportTarget();
+		const bool eligible = selected && selectedCalibration && a_context == engine::GetImmediateContext() && HasRGBA8TransportTarget();
 		if (selected && !eligible)
 			_rt6UnavailableDraws.fetch_add(1, std::memory_order_relaxed);
 		// Persistent host PS slots must be explicitly neutralized, even when disabled.
 		// Null is also a neutral fallback when initialization did not create the off CB.
 		auto* constants = eligible ? selectedConstants.get() : _drawConstantsOff.get();
+		if (eligible && stage == engine::ShaderStage::kPixel) {
+			const auto calibration = _visualCalibration.load(std::memory_order_acquire);
+			selectedCalibration->Apply(a_context, constants, calibration ? *calibration : face_sdf::VisualCalibration{});
+		}
 		engine::BindInjectionConstantBuffers(a_context, render::kFaceSdfProfileConstantsSlot.first, 1, &constants);
 		if (stage != engine::ShaderStage::kPixel) {
 			auto* matrixWitness = eligible ? engine::GetParallaxFaceTransportMatrixWitness(a_context, true, false) : nullptr;
@@ -1179,6 +1224,8 @@ namespace cs::features
 	void FaceSDF::CollectTelemetry(telemetry::Sink& a_sink) const
 	{
 		const auto profiles = _profiles.Load();
+		const auto calibration = _visualCalibration.load(std::memory_order_acquire);
+		const auto visual = calibration ? *calibration : face_sdf::VisualCalibration{};
 		a_sink.Field("profiles", profiles ? profiles->values.size() : 0)
 			.Field("profiles_discovered", _profilesDiscovered.load(std::memory_order_relaxed))
 			.Field("profile_files_discovered", _profileFilesDiscovered.load(std::memory_order_relaxed))
@@ -1192,6 +1239,10 @@ namespace cs::features
 			.Field("consumer_ready", _consumerReady.load(std::memory_order_relaxed))
 			.Field("experimental_lighting_preview", _lightingPreviewRequested.load(std::memory_order_relaxed))
 			.Field("experimental_lighting_preview_binds", _lightingPreviewBinds.load(std::memory_order_relaxed))
+			.Field("visual_strength_scale", visual.strengthScale)
+			.Field("visual_softness_scale", visual.softnessScale)
+			.Field("visual_threshold_bias_degrees", visual.thresholdBiasDegrees)
+			.Field("visual_swap_sides", visual.swapSides)
 			.Field("profile_match_route", std::string_view("immediate_setup_geometry_and_command_buffer_single_draw_records"))
 			.Field("immediate_setup_calls", _immediateSetupCalls.load(std::memory_order_relaxed))
 			.Field("immediate_null_render_pass", _immediateNullPass.load(std::memory_order_relaxed))
@@ -1281,6 +1332,22 @@ namespace cs::features
 		}
 		dmui::ui::TextWrapped("Development preview only: writer coverage is not certified. Non-prepass-only veto is allowed; terrain replay and other vetoes remain blocked. Exact GPU view and marker checks remain active.");
 		dmui::ui::TextDisabled("Preview admitted binds: %llu", static_cast<unsigned long long>(_lightingPreviewBinds.load(std::memory_order_relaxed)));
+		dmui::ui::TextWrapped("Visual calibration (session only; relative to profile defaults)");
+		const auto currentCalibration = _visualCalibration.load(std::memory_order_acquire);
+		auto calibration = currentCalibration ? *currentCalibration : face_sdf::VisualCalibration{};
+		const float strengthMin = 0.0f, strengthMax = 2.0f;
+		const float softnessMin = 0.25f, softnessMax = 4.0f;
+		const float biasMin = -45.0f, biasMax = 45.0f;
+		bool changed = dmui::ui::SliderScalar("SDF strength multiplier", &calibration.strengthScale, &strengthMin, &strengthMax, "%.2f", {});
+		changed |= dmui::ui::SliderScalar("Edge softness multiplier", &calibration.softnessScale, &softnessMin, &softnessMax, "%.2f", {});
+		changed |= dmui::ui::SliderScalar("Threshold bias (angle maps, degrees)", &calibration.thresholdBiasDegrees, &biasMin, &biasMax, "%.1f", {});
+		changed |= dmui::ui::Checkbox("Swap left/right threshold channels", &calibration.swapSides);
+		if (dmui::ui::Button("Reset visual calibration")) {
+			calibration = {};
+			changed = true;
+		}
+		if (changed)
+			_visualCalibration.store(std::make_shared<const face_sdf::VisualCalibration>(calibration), std::memory_order_release);
 		const auto immediateDiagnostics = std::format(
 			"Immediate: setup={} matched={} binds={}; Face descriptor/material candidates={}/{} samples={}; no-Face={} incomplete={} null pass/geometry/name={}/{}/{}; rejects shape/material/owner/race={}/{}/{}/{}; RT6 unavailable={}",
 			static_cast<unsigned long long>(_immediateSetupCalls.load(std::memory_order_relaxed)),

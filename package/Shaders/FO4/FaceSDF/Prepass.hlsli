@@ -13,7 +13,7 @@ cbuffer FaceSdfProfile : register(b8)
 	float4 FaceSdfUp;
 	float4 FaceSdfUvScaleBias;
 	float4 FaceSdfParameters;         // x enabled, y softness, z strength, w encoding
-	float4 FaceSdfTextureParameters;  // x coverage threshold, y normalized angle bias
+	float4 FaceSdfTextureParameters;  // x coverage threshold, y normalized angle bias, z swap sides
 };
 #endif
 
@@ -87,7 +87,7 @@ bool EvaluateFaceSdf(
 		return false;
 	sunDirectionView *= rcp(lightLength);
 	const float lightForward = dot(sunDirectionView, forwardView);
-	const float lightRight = dot(sunDirectionView, rightView);
+	const float lightRight = dot(sunDirectionView, rightView) * (FaceSdfTextureParameters.z >= 0.5 ? -1.0 : 1.0);
 	const float projectedLength = length(float2(lightForward, lightRight));
 	if (!isfinite(projectedLength) || projectedLength < 0.05 ||
 		(FaceSdfParameters.w < 0.5 && lightForward <= 0.05))

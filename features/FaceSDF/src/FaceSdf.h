@@ -138,6 +138,7 @@ namespace cs::features
 		std::atomic_bool _consumerReady{ false };
 		std::atomic_bool _producerDebugSelected{ false };
 		std::atomic_bool _lightingPreviewRequested{ false };
+		std::atomic<std::shared_ptr<const face_sdf::VisualCalibration>> _visualCalibration;
 		std::atomic<std::uint64_t> _lightingPreviewBinds{ 0 };
 		std::atomic<unsigned> _lightingPreviewSamples{ 0 };
 		std::atomic<std::uint64_t> _payloadFrameStamp{ 0 };

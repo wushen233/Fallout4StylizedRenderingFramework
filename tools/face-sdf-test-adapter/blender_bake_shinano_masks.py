@@ -10,10 +10,14 @@ import argparse
 import json
 import math
 import os
+import sys
 from pathlib import Path
 
 import bpy
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bake_direction_contract import sun_yaw_degrees
 
 
 def parse_args() -> argparse.Namespace:
@@ -140,13 +144,12 @@ def main() -> None:
 
     # Shinano's verified candidate face-forward axis is model +Y. Blender's
     # Sun local -Z ray is rotated so the front light comes from that direction.
-    base_yaw = 180.0
     angles = np.linspace(0.0, 180.0, args.frame_count)
     try:
-        for side_name, sweep_sign in (("left", -1.0), ("right", 1.0)):
+        for side_name in ("left", "right"):
             ref_max = None
             for index, angle in enumerate(angles):
-                yaw = math.radians(base_yaw + sweep_sign * float(angle))
+                yaw = math.radians(sun_yaw_degrees(side_name, float(angle)))
                 sun.rotation_euler = (math.radians(90.0), 0.0, yaw)
                 bpy.context.view_layer.update()
                 bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT"}, margin=args.margin, use_clear=True)

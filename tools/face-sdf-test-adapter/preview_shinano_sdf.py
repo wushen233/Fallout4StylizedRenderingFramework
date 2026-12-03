@@ -18,7 +18,7 @@ def smoothstep(edge0: np.ndarray, edge1: np.ndarray, value: np.ndarray) -> np.nd
 
 def render(threshold: np.ndarray, coverage: np.ndarray, angle_degrees: float, softness: float) -> np.ndarray:
     angle = np.float32(angle_degrees / 180.0)
-    visibility = smoothstep(threshold - softness, threshold + softness, threshold - angle)
+    visibility = smoothstep(-softness, softness, threshold - angle)
     return np.where(coverage >= 0.5, np.round(visibility * 255.0), 0).astype(np.uint8)
 
 

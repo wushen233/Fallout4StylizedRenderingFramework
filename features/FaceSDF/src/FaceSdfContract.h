@@ -23,6 +23,33 @@ namespace cs::features::face_sdf
 		bool valid = false;
 	};
 
+	// Session-wide calibration relative to each immutable authored profile.
+	// Do not rotate the basis or the actual directional light vector.
+	struct VisualCalibration
+	{
+		float strengthScale = 1.0f;
+		float softnessScale = 1.0f;
+		float thresholdBiasDegrees = 0.0f;
+		bool swapSides = false;
+	};
+
+	template <std::size_t N>
+	std::array<float, N> CalibrateDrawConstants(const std::array<float, N>& a_base, const VisualCalibration& a_calibration) noexcept
+	{
+		static_assert(N >= 24);
+		if (!std::isfinite(a_calibration.strengthScale) || !std::isfinite(a_calibration.softnessScale) ||
+			!std::isfinite(a_calibration.thresholdBiasDegrees))
+			return a_base;
+		auto result = a_base;
+		if (a_calibration.softnessScale != 1.0f)
+			result[17] = std::clamp(a_base[17] * std::clamp(a_calibration.softnessScale, 0.25f, 4.0f), 0.00101f, 0.25f);
+		result[18] = std::clamp(a_base[18] * std::clamp(a_calibration.strengthScale, 0.0f, 2.0f), 0.0f, 1.0f);
+		if (a_base[19] >= 0.5f)
+			result[21] = std::clamp(a_base[21] + std::clamp(a_calibration.thresholdBiasDegrees, -45.0f, 45.0f) / 180.0f, -0.25f, 0.25f);
+		result[22] = a_calibration.swapSides ? 1.0f : 0.0f;
+		return result;
+	}
+
 	struct EligibilityFacts
 	{
 		bool featureEnabled = false;
