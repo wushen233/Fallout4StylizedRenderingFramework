@@ -2,8 +2,8 @@
 #define FO4_FACE_SDF_LIGHT_CONSUMER
 
 #include "FO4/FO4ShaderData.hlsli"
-#include "FO4/FaceSDF/ViewWitness.hlsli"
 #include "FO4/FaceSDF/LightingModel.hlsli"
+#include "FO4/FaceSDF/ViewWitness.hlsli"
 
 cbuffer FaceSdfConsumer : register(b8)
 {

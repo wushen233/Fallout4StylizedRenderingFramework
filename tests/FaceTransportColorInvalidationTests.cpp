@@ -662,9 +662,11 @@ float4 main(float4 p : SV_Position) : SV_Target0 {
 		constexpr std::array channelScale{ 1.0f, 0.5f, 0.25f };
 		for (UINT y = 0; y < kHeight; ++y) {
 			const auto* row = static_cast<const unsigned char*>(mapped.pData) + mapped.RowPitch * y;
-			const float visibility = y == 1 ? 0.0f : y == 2 ? 0.5f : 1.0f;
+			const float visibility = y == 1 ? 0.0f : y == 2 ? 0.5f :
+			                                                  1.0f;
 			for (UINT x = 0; x < kWidth; ++x) {
-				const float value = y == 3 && x == 3 ? 1.0f : y == 3 && x == 5 ? 0.2f : expected[x];
+				const float value = y == 3 && x == 3 ? 1.0f : y == 3 && x == 5 ? 0.2f :
+				                                                                 expected[x];
 				for (unsigned channel = 0; channel < 3; ++channel) {
 					const float actual = row[x * 4 + channel] / 255.0f;
 					assert(std::abs(actual - value * visibility * channelScale[channel]) <= 1.0f / 255.0f);
