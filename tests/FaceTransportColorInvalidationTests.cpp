@@ -644,7 +644,6 @@ float4 main(float4 p : SV_Position) : SV_Target0 {
 		winrt::com_ptr<ID3D11RasterizerState> rs;
 		assert(SUCCEEDED(device->CreateRasterizerState(&rsDesc, rs.put())));
 		context->RSSetState(rs.get());
-		const D3D11_VIEWPORT vp{ 0, 0, static_cast<float>(kWidth), static_cast<float>(kHeight), 0, 1 };
 		context->RSSetViewports(1, &vp);
 		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		context->VSSetShader(vs.get(), nullptr, 0);
