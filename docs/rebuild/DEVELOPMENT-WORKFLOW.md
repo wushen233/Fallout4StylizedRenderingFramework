@@ -23,3 +23,9 @@ Initial CI run 45716998516 passed Lint, DLL build and all 3 unit tests. xmake 3.
 
 ## CI-02 acceptance
 No production rendering code change relative to accepted CI-01 R1. Validate the internal PR path, then the automatic main push candidate path after authorized merge. The manual candidate and explicit stable release paths remain unexecuted until separately requested; never publish a release just to test the guard. CI-01 P2 (default job deadline) and exact MSVC version not reported remain accepted non-blocking limitations. No further runtime test is required for this workflow/docs-only change.
+
+## Required handoff — project scope
+
+Before a new session, implementation task, review or architecture decision, read [the rebuild entry](README.md), [architecture and product goals](ARCHITECTURE.md), [roadmap](ROADMAP.md), [research index](RESEARCH.md), and the relevant current-stage report. Recheck the exact active branch/PR, CI and runtime evidence. These documents define the long-term **Endfield + Exilium character, environment and color** targets; a narrow Face SDF or single-style task does not change them. Shared capabilities belong to the framework, while style-specific algorithms/parameters/resources belong to selectable profiles. Distinguish accepted objectives, proposed architecture and verified implementation. Keep research provenance and third-party/private assets separate; no merge/deployment/publication without Owner approval.
+
+Do not restart accepted stages solely because a conversation changed. Consolidate related implementation and tests where possible, keep supported experimental fallback explicit, and update the handoff/roadmap when accepted scope or verified stage status materially changes.
