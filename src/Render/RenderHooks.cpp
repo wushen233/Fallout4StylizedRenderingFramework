@@ -373,6 +373,7 @@ namespace cs::engine
 				_previous(std::exchange(t_drawRoute, a_route)), _writer(ExactRoute(a_route)),
 				_previousTerrain(std::exchange(t_immediateTerrainQueue, &_terrain))
 			{
+				BeginFaceSdfReceiverRoute(a_route == DrawRoute::kTriShape);
 				if (_previousTerrain && _previousTerrain->Reject())
 					face_transport::ReportImmediateTerrainDraw(false);
 				if (const auto* state = GetGraphicsState())
@@ -380,6 +381,8 @@ namespace cs::engine
 			}
 			~DrawRouteScope()
 			{
+				if (!_receiverFinished)
+					EndFaceSdfReceiverRoute(false);
 				if (_writer.Attempted()) {
 					L->info("Face exact draw shadow: route={} state={} installed={} coverage_verified=false",
 						static_cast<unsigned>(ExactRoute(t_drawRoute)), static_cast<unsigned>(_writer.State()), face_transport::exact_draw::IsCOMDrawObservationInstalled());
@@ -390,10 +393,17 @@ namespace cs::engine
 				t_drawRoute = _previous;
 			}
 
+			void FinishNativeDraw() noexcept
+			{
+				EndFaceSdfReceiverRoute(true);
+				_receiverFinished = true;
+			}
+
 			DrawRouteScope(const DrawRouteScope&) = delete;
 			DrawRouteScope& operator=(const DrawRouteScope&) = delete;
 
 		private:
+			bool _receiverFinished = false;
 			DrawRoute _previous;
 			RuntimeWriterScope _writer;
 			ImmediateTerrainQueue _terrain;
@@ -413,11 +423,13 @@ namespace cs::engine
 			{
 				if constexpr (Route == DrawRoute::kCommandBuffer) {
 					CommandBufferReplayScope replayScope(a_args...);
-					const DrawRouteScope scope(Route);
+					DrawRouteScope scope(Route);
 					func(a_this, a_args...);
+					scope.FinishNativeDraw();
 				} else {
-					const DrawRouteScope scope(Route);
+					DrawRouteScope scope(Route);
 					func(a_this, a_args...);
+					scope.FinishNativeDraw();
 				}
 			}
 			static inline REL::Relocation<void(RE::BSGraphics::Renderer*, Args...)> func;
@@ -459,6 +471,7 @@ namespace cs::engine
 				if (!captureExact)
 					face_transport::InvalidateImmediateTerrainDraw();
 				const ScopedEngineDrawFlush flush(a_outputStateOnly, a_compute, dispatches);
+				FaceSdfReceiverFlush();
 				func(a_outputStateOnly, a_compute);
 				if (g_drawProfilingInstalled && !a_outputStateOnly && !a_compute)
 					render::profiling::RecordDraw();

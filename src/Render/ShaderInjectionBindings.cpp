@@ -792,6 +792,7 @@ namespace cs::engine
 			const auto* variant = bound->pixelVariant.get();
 			const util::ScopedValue scope{ t_activeVariant, variant };
 			DispatchTarget(*bound->published, a_context, variant->samplers.load(std::memory_order_relaxed));
+			StageFaceSdfMainWitness(a_context);
 		}
 		// Feature callbacks may alter outputs, so sample after injection dispatch.
 		ObserveWriter(a_context, writer, a_recordDraw, matchedFace.Matched());
@@ -834,6 +835,22 @@ namespace cs::engine
 			return;
 		}
 		ObserveExactDraw(a_context, a_originalTarget, static_cast<std::uint32_t>(*site), static_cast<std::uint32_t>(a_method));
+	}
+
+	bool IsActualFaceSdfMainShader(ID3D11DeviceContext* a_context) noexcept
+	{
+		const auto* bound = FindBoundPixelBinding();
+		if (!a_context || !bound || !bound->replaced.pixel || bound->pixelId != 0x01200202u ||
+			bound->target != ShaderInjectionTarget::kBsdfLight || t_activeVariant != bound->pixelVariant.get())
+			return false;
+		const auto& defines = bound->pixelVariant->effectiveDefines;
+		if (!defines.contains("DIRECTIONAL") || !defines.contains("FACE_SDF") || defines.contains("SHADOW_ONLY"))
+			return false;
+		winrt::com_ptr<ID3D11PixelShader> actual;
+		winrt::com_ptr<ID3D11ClassInstance> instance;
+		UINT count = 1;
+		a_context->PSGetShader(actual.put(), instance.put(), &count);
+		return count == 0 && !instance && actual.get() == reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
 	}
 
 	void ObserveFaceSdfLightingDrawBoundary(ID3D11DeviceContext* a_context, std::uintptr_t a_caller, unsigned a_method) noexcept

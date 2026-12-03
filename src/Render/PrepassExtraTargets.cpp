@@ -25,6 +25,7 @@
 #include <atomic>
 #include <limits>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace cs::engine
@@ -81,6 +82,7 @@ namespace cs::engine
 			face_transport::PassLifetime passLifetime;
 			face_transport::ViewWitness producerWitness;
 			face_transport::AccumulationWitness accumulationWitness;
+			face_transport::AccumulationWitness receiverWitness;
 			face_transport::MatrixSnapshot producerVertexMatrices;
 			face_transport::MatrixSnapshot producerPixelMatrices;
 			bool producerWitnessSeen = false;
@@ -130,6 +132,7 @@ namespace cs::engine
 				entry.producerPixelMatrices.Reset();
 				entry.producerWitness = {};
 				entry.accumulationWitness.Reset();
+				entry.receiverWitness.Reset();
 				entry.producerWitnessSeen = false;
 				entry.producerWitnessAmbiguous = false;
 				entry.producerSharedData = nullptr;
@@ -205,6 +208,7 @@ namespace cs::engine
 				entry.producerPixelMatrices.Reset();
 				entry.producerWitness = {};
 				entry.accumulationWitness.Reset();
+				entry.receiverWitness.Reset();
 				entry.producerWitnessSeen = false;
 				entry.producerWitnessAmbiguous = false;
 				entry.ready = false;
@@ -532,6 +536,7 @@ namespace cs::engine
 				entry.published = true;
 				entry.writing = false;
 				entry.accumulationWitness.Reset();
+				entry.receiverWitness.Reset();
 				++entry.publicationId;
 				entry.publicationState.publicationId = entry.publicationId;
 				if (g_lightingLifecycleHooked)
@@ -968,6 +973,100 @@ namespace cs::engine
 		if (a_publicationId)
 			*a_publicationId = found->publicationId;
 		return true;
+	}
+
+	namespace
+	{
+		struct PendingFaceSdfMain
+		{
+			face_transport::AccumulationPublication key;
+			face_transport::AccumulationTargets targets;
+			ID3D11DeviceContext* context = nullptr;
+		};
+
+		thread_local unsigned t_receiverRouteDepth = 0;
+		thread_local bool t_receiverEligible = false;
+		thread_local bool t_receiverFlushed = false;
+		thread_local bool t_receiverRequested = false;
+		thread_local PendingFaceSdfMain t_pendingFaceSdfMain;
+
+		face_transport::AccumulationPublication ReceiverPublicationKey(const Entry& a_entry) noexcept
+		{
+			return { a_entry.frameSerial, a_entry.passLifetime.epoch, a_entry.resourceGeneration, a_entry.publicationId };
+		}
+	}
+
+	void BeginFaceSdfReceiverRoute(bool a_triShape) noexcept
+	{
+		++t_receiverRouteDepth;
+		if (t_receiverRouteDepth == 1) {
+			t_receiverEligible = a_triShape && REX::FModule::IsRuntimeOG();
+			t_receiverFlushed = false;
+			t_receiverRequested = false;
+		} else {
+			t_receiverEligible = false;
+			t_pendingFaceSdfMain = {};
+		}
+	}
+
+	void FaceSdfReceiverFlush() noexcept
+	{
+		if (!t_receiverEligible)
+			return;
+		if (std::exchange(t_receiverFlushed, true)) {
+			t_receiverEligible = false;
+			t_pendingFaceSdfMain = {};
+		}
+	}
+
+	void RequestFaceSdfMainWitness() noexcept
+	{
+		if (t_receiverEligible && t_receiverFlushed && t_receiverRouteDepth == 1)
+			t_receiverRequested = true;
+	}
+
+	void StageFaceSdfMainWitness(ID3D11DeviceContext* a_context) noexcept
+	{
+		if (!std::exchange(t_receiverRequested, false) || !t_receiverEligible || !t_receiverFlushed || t_receiverRouteDepth != 1)
+			return;
+		auto* publication = FindCurrentFacePublication(a_context);
+		if (!publication)
+			return;
+		if (!IsActualFaceSdfMainShader(a_context))
+			return;
+		winrt::com_ptr<ID3D11BlendState> blend;
+		UINT mask = 0;
+		a_context->OMGetBlendState(blend.put(), nullptr, &mask);
+		auto extended = blend.try_as<ID3D11BlendState1>();
+		if (!extended || !(mask & 1u))
+			return;
+		D3D11_BLEND_DESC1 desc{};
+		extended->GetDesc1(&desc);
+		const auto& rt = desc.RenderTarget[0];
+		if (desc.AlphaToCoverageEnable || desc.IndependentBlendEnable || !rt.BlendEnable || rt.LogicOpEnable ||
+			rt.SrcBlend != D3D11_BLEND_ONE || rt.DestBlend != D3D11_BLEND_ONE || rt.BlendOp != D3D11_BLEND_OP_ADD ||
+			rt.RenderTargetWriteMask != D3D11_COLOR_WRITE_ENABLE_ALL)
+			return;
+		const auto& extent = publication->texture->desc;
+		t_pendingFaceSdfMain = { ReceiverPublicationKey(*publication),
+			face_transport::ReadAccumulationTargets(a_context, extent.Width, extent.Height), a_context };
+	}
+
+	void EndFaceSdfReceiverRoute(bool a_normalReturn) noexcept
+	{
+		if (--t_receiverRouteDepth != 0)
+			return;
+		auto pending = std::exchange(t_pendingFaceSdfMain, {});
+		t_receiverEligible = false;
+		if (!a_normalReturn || !pending.context)
+			return;
+		auto* publication = FindCurrentFacePublication(pending.context);
+		if (!publication || ReceiverPublicationKey(*publication) != pending.key)
+			return;
+		const auto& extent = publication->texture->desc;
+		const auto after = face_transport::ReadAccumulationTargets(pending.context, extent.Width, extent.Height);
+		if (pending.targets.Matches(after))
+			publication->receiverWitness.Observe(pending.key, std::move(pending.targets));
 	}
 
 	void ObserveFaceSdfAccumulationDraw(ID3D11DeviceContext* a_context, bool a_shadowOnly, std::uint32_t a_descriptor) noexcept

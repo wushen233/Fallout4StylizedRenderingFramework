@@ -1219,6 +1219,8 @@ namespace cs::features
 			}
 		}
 		engine::BindInjectionConstantBuffers(a_context, render::kFaceSdfConsumerConstantsSlot.first, 1, &buffer);
+		if (lighting.valid && lighting.preview && visual.independentCascadeBypass && lighting.mode != 0)
+			engine::RequestFaceSdfMainWitness();
 	}
 
 	bool FaceSDF::ValidateInjectionPrerequisites(std::string& a_error)
