@@ -457,6 +457,77 @@ namespace cs::engine::face_transport
 		}
 	};
 
+	struct alignas(16) IndependentShadowConstants
+	{
+		std::uint32_t valid = 0;
+		std::uint32_t preview = 0;
+		std::uint32_t bypass = 0;
+		std::uint32_t abi = 0x46535331u;
+	};
+	static_assert(sizeof(IndependentShadowConstants) == 16);
+	static_assert(offsetof(IndependentShadowConstants, abi) == 12);
+
+	// Use only around a verified native submission, outside the engine binding
+	// cache. The cache sees the same bindings at entry and exit.
+	class ScopedIndependentShadowBindings
+	{
+	public:
+		ScopedIndependentShadowBindings(ID3D11DeviceContext* a_context, ID3D11Buffer* a_constants,
+			ID3D11ShaderResourceView* a_payload, ID3D11ShaderResourceView* a_matrix, bool a_admitted) noexcept
+		{
+			if (!a_context || !a_constants || a_context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
+				return;
+			D3D11_BUFFER_DESC desc{};
+			a_constants->GetDesc(&desc);
+			if (desc.ByteWidth != sizeof(IndependentShadowConstants) || desc.Usage != D3D11_USAGE_DEFAULT ||
+				!(desc.BindFlags & D3D11_BIND_CONSTANT_BUFFER))
+				return;
+			auto extended = winrt::com_ptr<ID3D11DeviceContext1>{};
+			if (FAILED(a_context->QueryInterface(IID_PPV_ARGS(extended.put()))))
+				return;
+			_context = std::move(extended);
+			_context->PSGetConstantBuffers1(8, 1, _previousConstants.put(), &_firstConstant, &_constantCount);
+			_context->PSGetShaderResources(66, 1, _previousPayload.put());
+			_context->PSGetShaderResources(68, 1, _previousMatrix.put());
+
+			const bool active = a_admitted && a_payload && a_matrix && a_constants != _previousConstants.get();
+			const IndependentShadowConstants constants{ active, active, active };
+			if (a_constants == _previousConstants.get()) {
+				_context = nullptr;
+				return;
+			}
+			_context->UpdateSubresource(a_constants, 0, nullptr, &constants, 0, 0);
+			_context->PSSetConstantBuffers(8, 1, &a_constants);
+			ID3D11ShaderResourceView* payload = active ? a_payload : nullptr;
+			ID3D11ShaderResourceView* matrix = active ? a_matrix : nullptr;
+			_context->PSSetShaderResources(66, 1, &payload);
+			_context->PSSetShaderResources(68, 1, &matrix);
+		}
+
+		ScopedIndependentShadowBindings(const ScopedIndependentShadowBindings&) = delete;
+		ScopedIndependentShadowBindings& operator=(const ScopedIndependentShadowBindings&) = delete;
+
+		~ScopedIndependentShadowBindings()
+		{
+			if (!_context)
+				return;
+			auto* constants = _previousConstants.get();
+			auto* payload = _previousPayload.get();
+			auto* matrix = _previousMatrix.get();
+			_context->PSSetConstantBuffers1(8, 1, &constants, &_firstConstant, &_constantCount);
+			_context->PSSetShaderResources(66, 1, &payload);
+			_context->PSSetShaderResources(68, 1, &matrix);
+		}
+
+	private:
+		winrt::com_ptr<ID3D11DeviceContext1> _context;
+		winrt::com_ptr<ID3D11Buffer> _previousConstants;
+		winrt::com_ptr<ID3D11ShaderResourceView> _previousPayload;
+		winrt::com_ptr<ID3D11ShaderResourceView> _previousMatrix;
+		UINT _firstConstant = 0;
+		UINT _constantCount = 0;
+	};
+
 	struct AccumulationPublication
 	{
 		std::uint32_t frame = 0;

@@ -61,7 +61,7 @@ namespace cs::engine::face_transport::exact_draw
 					const auto* binding = g_binding.load(std::memory_order_acquire);
 					if (!observingReceiver && a_context == binding->context) {
 						observingReceiver = true;
-						ObserveFaceSdfLightingDrawBoundary(a_context);
+						ObserveFaceSdfLightingDrawBoundary(a_context, a_caller, static_cast<unsigned>(a_method));
 						observingReceiver = false;
 					}
 				}

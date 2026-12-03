@@ -8,7 +8,7 @@ cbuffer FaceSdfShadowReceiver : register(b8)
 	uint FaceSdfShadowReceiverValid;
 	uint FaceSdfShadowPreviewEnabled;
 	uint FaceSdfIndependentCascadeBypass;
-	uint FaceSdfShadowReceiverPadding;
+	uint FaceSdfShadowReceiverAbi;
 };
 
 Texture2D<float4> FaceSdfShadowPayload : register(t66);
@@ -16,7 +16,7 @@ Texture2D<float4> FaceSdfShadowPayload : register(t66);
 bool FaceSdfAcceptIndependentCascade(float2 position, bool specialMaterial,
 	float4x4 worldToView, float4x4 viewToClip, float4x4 worldToClip)
 {
-	if (FaceSdfShadowReceiverValid != 1 || FaceSdfShadowPreviewEnabled != 1 ||
+	if (FaceSdfShadowReceiverAbi != 0x46535331u || FaceSdfShadowReceiverValid != 1 || FaceSdfShadowPreviewEnabled != 1 ||
 		FaceSdfIndependentCascadeBypass != 1 || specialMaterial)
 		return false;
 

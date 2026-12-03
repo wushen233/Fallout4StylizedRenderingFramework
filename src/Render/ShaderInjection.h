@@ -321,7 +321,7 @@ namespace cs::engine
 
 	const ShaderInjectionDefines* GetActiveShaderInjectionVariantDefines(
 		ShaderInjectionTarget a_target) noexcept;
-	void ObserveFaceSdfLightingDrawBoundary(ID3D11DeviceContext* a_context) noexcept;
+	void ObserveFaceSdfLightingDrawBoundary(ID3D11DeviceContext* a_context, std::uintptr_t a_caller, unsigned a_method) noexcept;
 
 	bool ActiveShaderInjectionVariantHasDefine(
 		ShaderInjectionTarget a_target,

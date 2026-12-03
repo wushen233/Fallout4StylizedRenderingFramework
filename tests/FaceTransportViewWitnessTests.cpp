@@ -6,6 +6,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <filesystem>
 #include <limits>
@@ -113,6 +114,40 @@ int main(int a_argc, char** a_argv)
 	assert(SUCCEEDED(device->CreateBuffer(&cbDesc, nullptr, cb.put())));
 	auto* bound = cb.get();
 	context->PSSetConstantBuffers(12, 1, &bound);
+
+	D3D11_BUFFER_DESC shadowDesc{};
+	shadowDesc.ByteWidth = sizeof(IndependentShadowConstants);
+	shadowDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	winrt::com_ptr<ID3D11Buffer> shadowConstants;
+	assert(SUCCEEDED(device->CreateBuffer(&shadowDesc, nullptr, shadowConstants.put())));
+	context->PSSetConstantBuffers(8, 1, &bound);
+	auto* previousResource = unrelated.srv.get();
+	context->PSSetShaderResources(66, 1, &previousResource);
+	context->PSSetShaderResources(68, 1, &previousResource);
+	for (const bool admitted : { false, true }) {
+		{
+			ScopedIndependentShadowBindings scope(context.get(), shadowConstants.get(), payload.srv.get(), normal.srv.get(), admitted);
+			winrt::com_ptr<ID3D11Buffer> current;
+			winrt::com_ptr<ID3D11ShaderResourceView> currentPayload;
+			winrt::com_ptr<ID3D11ShaderResourceView> currentMatrix;
+			context->PSGetConstantBuffers(8, 1, current.put());
+			context->PSGetShaderResources(66, 1, currentPayload.put());
+			context->PSGetShaderResources(68, 1, currentMatrix.put());
+			assert(current.get() == shadowConstants.get());
+			assert(currentPayload.get() == (admitted ? payload.srv.get() : nullptr));
+			assert(currentMatrix.get() == (admitted ? normal.srv.get() : nullptr));
+		}
+		winrt::com_ptr<ID3D11Buffer> restored;
+		winrt::com_ptr<ID3D11ShaderResourceView> restoredPayload;
+		winrt::com_ptr<ID3D11ShaderResourceView> restoredMatrix;
+		context->PSGetConstantBuffers(8, 1, restored.put());
+		context->PSGetShaderResources(66, 1, restoredPayload.put());
+		context->PSGetShaderResources(68, 1, restoredMatrix.put());
+		assert(restored.get() == cb.get() && restoredPayload.get() == previousResource && restoredMatrix.get() == previousResource);
+	}
+	ID3D11ShaderResourceView* clearShadowSrv = nullptr;
+	context->PSSetShaderResources(66, 1, &clearShadowSrv);
+	context->PSSetShaderResources(68, 1, &clearShadowSrv);
 
 	const D3D11_VIEWPORT vp{ 0, 0, static_cast<float>(kExtent), static_cast<float>(kExtent), 0, 1 };
 	context->RSSetViewports(1, &vp);
@@ -349,6 +384,28 @@ int main(int a_argc, char** a_argv)
 	const std::filesystem::path shaderPath(a_argv[1]);
 	winrt::com_ptr<ID3DBlob> code;
 	winrt::com_ptr<ID3DBlob> errors;
+	const auto lightPath = shaderPath.parent_path().parent_path() / L"package/Shaders/DFLight.hlsl";
+	const D3D_SHADER_MACRO shadowDefines[]{
+		{ "OG", "1" }, { "DIRECTIONAL", "1" }, { "SHADOW", "1" }, { "SHADOW_ONLY", "1" },
+		{ "DIRSPLITS", "1" }, { "FILTER_PCF9", "1" }, { "BSDFLIGHT_PS_SHADOW_ONLY", "1" },
+		{ "FACE_SDF_INDEPENDENT_CASCADE_EXPERIMENT", "1" }, { nullptr, nullptr }
+	};
+	winrt::com_ptr<ID3DBlob> shadowCode;
+	winrt::com_ptr<ID3DBlob> shadowErrors;
+	const auto shadowCompile = D3DCompileFromFile(lightPath.c_str(), shadowDefines, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+		"main", "ps_5_0", 0, 0, shadowCode.put(), shadowErrors.put());
+	if (FAILED(shadowCompile) && shadowErrors)
+		std::fprintf(stderr, "%s\n", static_cast<const char*>(shadowErrors->GetBufferPointer()));
+	assert(SUCCEEDED(shadowCompile));
+	winrt::com_ptr<ID3D11ShaderReflection> reflection;
+	assert(SUCCEEDED(D3DReflect(shadowCode->GetBufferPointer(), shadowCode->GetBufferSize(), __uuidof(ID3D11ShaderReflection), reflection.put_void())));
+	for (const auto& [name, slot] : std::array<std::pair<const char*, UINT>, 3>{ { { "FaceSdfShadowReceiver", 8 }, { "FaceSdfShadowPayload", 66 }, { "FaceSdfViewSnapshot", 68 } } }) {
+		D3D11_SHADER_INPUT_BIND_DESC binding{};
+		assert(SUCCEEDED(reflection->GetResourceBindingDescByName(name, &binding)) && binding.BindPoint == slot);
+	}
+	D3D11_SHADER_BUFFER_DESC shadowBuffer{};
+	assert(SUCCEEDED(reflection->GetConstantBufferByName("FaceSdfShadowReceiver")->GetDesc(&shadowBuffer)));
+	assert(shadowBuffer.Size == sizeof(IndependentShadowConstants));
 	const auto compile = D3DCompileFromFile(shaderPath.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE, "main", "cs_5_0", 0, 0, code.put(), errors.put());
 	if (FAILED(compile) && errors)
 		std::fprintf(stderr, "%s\n", static_cast<const char*>(errors->GetBufferPointer()));
