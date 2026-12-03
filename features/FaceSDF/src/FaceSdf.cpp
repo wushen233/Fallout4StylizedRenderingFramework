@@ -548,17 +548,14 @@ namespace cs::features
 			D3D11_SUBRESOURCE_DATA drawOffData{ .pSysMem = drawOff.data() };
 			DX::ThrowIfFailed(a_device->CreateBuffer(&drawOffDesc, &drawOffData, _drawConstantsOff.put()));
 			cs::render::annotation::SetName(_drawConstantsOff.get(), "FaceSDF/DrawConstantsOff");
-			struct alignas(16) ConsumerConstants
-			{
-				std::uint32_t valid = 0;
-				std::uint32_t padding[15]{};
-			};
+			using ConsumerConstants = face_sdf::LightingConstants;
 			static_assert(sizeof(ConsumerConstants) == buffer::GetCBufferSize(16));
 			auto consumerDesc = buffer::ConstantBufferDesc<ConsumerConstants>();
 			consumerDesc.Usage = D3D11_USAGE_DEFAULT;
 			consumerDesc.CPUAccessFlags = 0;
 			const ConsumerConstants consumerOn{ .valid = 1 };
 			const ConsumerConstants consumerOff{};
+			_uploadedLightingConstants = consumerOn;
 			D3D11_SUBRESOURCE_DATA consumerOnData{ .pSysMem = &consumerOn };
 			D3D11_SUBRESOURCE_DATA consumerOffData{ .pSysMem = &consumerOff };
 			DX::ThrowIfFailed(a_device->CreateBuffer(&consumerDesc, &consumerOnData, _consumerConstants.put()));
@@ -1196,19 +1193,31 @@ namespace cs::features
 		std::uint64_t publication = 0;
 		const bool valid = matrixWitness && directional && IsEnabled() && _resourcesReady.load(std::memory_order_acquire) &&
 		                   engine::ValidateParallaxFaceTransportConsumerView(a_context, &generation, &publication, requested && matchedFrame);
+		const auto calibration = _visualCalibration.load(std::memory_order_acquire);
+		const auto visual = calibration ? *calibration : face_sdf::VisualCalibration{};
+		const auto lighting = face_sdf::MakeLightingConstants(valid, requested && matchedFrame, visual);
 		if (requested && directional) {
-			if (valid)
+			if (lighting.valid)
 				_lightingPreviewBinds.fetch_add(1, std::memory_order_relaxed);
 			const auto samples = _lightingPreviewSamples.load(std::memory_order_relaxed);
-			if (samples < 8 && (valid || samples < 2)) {
+			if (samples < 8 && (lighting.valid || samples < 2)) {
 				_lightingPreviewSamples.fetch_add(1, std::memory_order_relaxed);
-				L->info("Face SDF experimental lighting preview: admitted={} matched_frame={} matrix_snapshot={} generation={} publication={} gpu_matrix_guard=true coverage_verified=false",
-					valid, matchedFrame, matrixWitness != nullptr, generation, publication);
+				L->info("Face SDF experimental lighting preview: admitted={} matched_frame={} matrix_snapshot={} generation={} publication={} mode={} hybrid_weight={} gpu_matrix_guard=true coverage_verified=false",
+					lighting.valid != 0, matchedFrame, matrixWitness != nullptr, generation, publication, lighting.mode, lighting.hybridWeight);
 			}
 		}
-		auto* buffer = valid ? _consumerConstants.get() : _consumerConstantsOff.get();
+		auto* buffer = lighting.valid ? _consumerConstants.get() : _consumerConstantsOff.get();
 		if (!buffer)
 			return;
+		if (lighting.valid) {
+			// ValidateParallaxFaceTransportConsumerView admits only the exact
+			// immediate context. Upload only changed values before binding b8.
+			std::scoped_lock lock(_lightingUploadMutex);
+			if (_uploadedLightingConstants != lighting) {
+				a_context->UpdateSubresource(buffer, 0, nullptr, &lighting, 0, 0);
+				_uploadedLightingConstants = lighting;
+			}
+		}
 		engine::BindInjectionConstantBuffers(a_context, render::kFaceSdfConsumerConstantsSlot.first, 1, &buffer);
 	}
 
@@ -1243,6 +1252,8 @@ namespace cs::features
 			.Field("visual_softness_scale", visual.softnessScale)
 			.Field("visual_threshold_bias_degrees", visual.thresholdBiasDegrees)
 			.Field("visual_swap_sides", visual.swapSides)
+			.Field("visual_lighting_mode", static_cast<std::uint32_t>(visual.lightingMode))
+			.Field("visual_hybrid_weight", visual.hybridWeight)
 			.Field("profile_match_route", std::string_view("immediate_setup_geometry_and_command_buffer_single_draw_records"))
 			.Field("immediate_setup_calls", _immediateSetupCalls.load(std::memory_order_relaxed))
 			.Field("immediate_null_render_pass", _immediateNullPass.load(std::memory_order_relaxed))
@@ -1334,11 +1345,37 @@ namespace cs::features
 		dmui::ui::TextDisabled("Preview admitted binds: %llu", static_cast<unsigned long long>(_lightingPreviewBinds.load(std::memory_order_relaxed)));
 		dmui::ui::TextWrapped("Visual calibration (session only; relative to profile defaults)");
 		const auto currentCalibration = _visualCalibration.load(std::memory_order_acquire);
-		auto calibration = currentCalibration ? *currentCalibration : face_sdf::VisualCalibration{};
+		const auto previousCalibration = currentCalibration ? *currentCalibration : face_sdf::VisualCalibration{};
+		auto calibration = previousCalibration;
 		const float strengthMin = 0.0f, strengthMax = 2.0f;
 		const float softnessMin = 0.25f, softnessMax = 4.0f;
 		const float biasMin = -45.0f, biasMax = 45.0f;
-		bool changed = dmui::ui::SliderScalar("SDF strength multiplier", &calibration.strengthScale, &strengthMin, &strengthMax, "%.2f", {});
+		using face_sdf::LightingMode;
+		const char* lightingModeName = "Multiply";
+		if (calibration.lightingMode == LightingMode::kHybrid)
+			lightingModeName = "Hybrid";
+		else if (calibration.lightingMode == LightingMode::kReplace)
+			lightingModeName = "Replace";
+		dmui::ui::TextWrapped("Primary direct diffuse mode: %s (experimental preview only)", lightingModeName);
+		bool changed = false;
+		if (dmui::ui::Button("Multiply##FaceSdfLightingMode")) {
+			calibration.lightingMode = LightingMode::kMultiply;
+			changed = true;
+		}
+		if (dmui::ui::Button("Hybrid##FaceSdfLightingMode")) {
+			calibration.lightingMode = LightingMode::kHybrid;
+			changed = true;
+		}
+		if (dmui::ui::Button("Replace##FaceSdfLightingMode")) {
+			calibration.lightingMode = LightingMode::kReplace;
+			changed = true;
+		}
+		if (calibration.lightingMode == LightingMode::kHybrid) {
+			const float minimum = 0.0f, maximum = 1.0f;
+			changed |= dmui::ui::SliderScalar("Native to SDF diffuse blend", &calibration.hybridWeight, &minimum, &maximum, "%.2f", {});
+		}
+		dmui::ui::TextWrapped("Hybrid/Replace reshape primary direct diffuse before shadow visibility. Other lighting lobes remain native. Strength changes shadow contrast; Hybrid blend 0 or strength 0 restores native diffuse.");
+		changed |= dmui::ui::SliderScalar("SDF strength multiplier", &calibration.strengthScale, &strengthMin, &strengthMax, "%.2f", {});
 		changed |= dmui::ui::SliderScalar("Edge softness multiplier", &calibration.softnessScale, &softnessMin, &softnessMax, "%.2f", {});
 		changed |= dmui::ui::SliderScalar("Threshold bias (angle maps, degrees)", &calibration.thresholdBiasDegrees, &biasMin, &biasMax, "%.1f", {});
 		changed |= dmui::ui::Checkbox("Swap left/right threshold channels", &calibration.swapSides);
@@ -1346,8 +1383,14 @@ namespace cs::features
 			calibration = {};
 			changed = true;
 		}
-		if (changed)
+		if (changed) {
+			if (previousCalibration.lightingMode != calibration.lightingMode || previousCalibration.hybridWeight != calibration.hybridWeight)
+				_lightingPreviewSamples.store(0, std::memory_order_relaxed);
 			_visualCalibration.store(std::make_shared<const face_sdf::VisualCalibration>(calibration), std::memory_order_release);
+			L->info("Face SDF calibration: mode={} hybrid={} strength={} softness={} bias_degrees={} swap_sides={}",
+				static_cast<std::uint32_t>(calibration.lightingMode), calibration.hybridWeight, calibration.strengthScale,
+				calibration.softnessScale, calibration.thresholdBiasDegrees, calibration.swapSides);
+		}
 		const auto immediateDiagnostics = std::format(
 			"Immediate: setup={} matched={} binds={}; Face descriptor/material candidates={}/{} samples={}; no-Face={} incomplete={} null pass/geometry/name={}/{}/{}; rejects shape/material/owner/race={}/{}/{}/{}; RT6 unavailable={}",
 			static_cast<unsigned long long>(_immediateSetupCalls.load(std::memory_order_relaxed)),

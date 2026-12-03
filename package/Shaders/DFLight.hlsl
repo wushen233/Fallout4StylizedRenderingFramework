@@ -16,9 +16,9 @@
 #endif
 #if defined(DIRECTIONAL) && defined(FACE_SDF) && !defined(SHADOW_ONLY)
 #	include "FO4/FaceSDF/LightConsumer.hlsli"
-#	define FO4_FACE_SDF_DIRECT_FACTOR(POSITION, LIGHT) FaceSdfDirectDiffuseFactor(POSITION, LIGHT, mul((float3x3)WorldToView, SharedData::DirLightDirection.xyz), WorldToView, ViewToClip, WorldToClip)
+#	define FO4_FACE_SDF_DIRECT_DIFFUSE(COLOR, BRDF, POSITION, DEPTH, LIGHT, SPECIAL, NATIVE_CONTACT) FaceSdfApplyDirectDiffuse(COLOR, BRDF, POSITION, DEPTH, LIGHT, mul((float3x3)WorldToView, SharedData::DirLightDirection.xyz), WorldToView, ViewToClip, WorldToClip, SPECIAL, NATIVE_CONTACT)
 #else
-#	define FO4_FACE_SDF_DIRECT_FACTOR(POSITION, LIGHT) 1.0
+#	define FO4_FACE_SDF_DIRECT_DIFFUSE(COLOR, BRDF, POSITION, DEPTH, LIGHT, SPECIAL, NATIVE_CONTACT) ((COLOR) * (BRDF))
 #endif
 #include "FO4/AmbientConsumer.hlsli"
 #include "FO4/SoftSunShadow.hlsli"
@@ -733,7 +733,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float ambientTerm = fresEdge * ambientFres * NdotL_clamped * roughness01;
 
 	float3 finalDiffuse = LightColor_row0.xyz * ambientTerm;
-	finalDiffuse += LightColor_row0.xyz * brdfShadowMix * FO4_FACE_SDF_DIRECT_FACTOR(input.position.xy, LightVector.xyz);
+	finalDiffuse += FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, false);
 
 	float backfaceWrap = saturate(-NdotL_raw);
 	finalDiffuse += LightColor_row0.xyz * (albedoPremult * backfaceWrap);
@@ -2585,7 +2585,7 @@ float2 goboUV = float2(omniUV.x,
 		float fresEdge = saturate(dot(viewDirNeg, -LightVector.xyz));
 		float ambientTerm = ambientFres * fresEdge * NdotL_clamped * roughness01;
 
-		float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix * FO4_FACE_SDF_DIRECT_FACTOR(input.position.xy, LightVector.xyz);
+		float3 finalDiffuse = FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 		finalDiffuse += LightColor_row0.xyz * ambientTerm;
 
 		float backfaceWrap = saturate(-NdotL_raw);
@@ -3456,7 +3456,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			}
 
 #	ifdef IGNOREROUGHNESS
-			float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix * FO4_FACE_SDF_DIRECT_FACTOR(input.position.xy, LightVector.xyz);
+			float3 finalDiffuse = FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 #	else
 #		ifdef FO4_DS2_REUSE_AMBIENT_VIEW_LOG
 	float ambientFres = exp2(ambientFresLog * 0.01);
@@ -3474,11 +3474,11 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #		endif
 
 #		ifdef FO4_DS2_REASSOC_ORDER
-	float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix * FO4_FACE_SDF_DIRECT_FACTOR(input.position.xy, LightVector.xyz);
+	float3 finalDiffuse = FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 	finalDiffuse += LightColor_row0.xyz * ambientTerm;
 #		else
 	float3 finalDiffuse = LightColor_row0.xyz * ambientTerm;
-	finalDiffuse += LightColor_row0.xyz * brdfShadowMix * FO4_FACE_SDF_DIRECT_FACTOR(input.position.xy, LightVector.xyz);
+	finalDiffuse += FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 #		endif
 #	endif
 
@@ -4479,7 +4479,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			}
 
 #	ifndef FO4_DS3_LATE_DIFFUSE
-			float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix * FO4_FACE_SDF_DIRECT_FACTOR(input.position.xy, LightVector.xyz);
+			float3 finalDiffuse = FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 #	endif
 
 #	ifndef IGNOREROUGHNESS
@@ -4498,7 +4498,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #		endif
 
 #		ifdef FO4_DS3_LATE_DIFFUSE
-			float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix * FO4_FACE_SDF_DIRECT_FACTOR(input.position.xy, LightVector.xyz);
+			float3 finalDiffuse = FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 			finalDiffuse += LightColor_row0.xyz * ambientTerm;
 #		else
 		finalDiffuse += LightColor_row0.xyz * ambientTerm;
@@ -6284,7 +6284,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			float NdotL_clamped = saturate(NdotL_raw);
 #	endif
 
-			float3 finalDiffuse = FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix * FO4_FACE_SDF_DIRECT_FACTOR(input.position.xy, LightVector.xyz);
+			float3 finalDiffuse = FO4_FACE_SDF_DIRECT_DIFFUSE(FO4LocalLightColor(LightColor_row0.xyz), brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0);
 			FO4_SOFT_LOBES_DECLARE(softDiffuse);
 
 #	if !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)

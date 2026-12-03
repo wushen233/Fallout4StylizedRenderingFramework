@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 
 #include "Render/PrepassTechnique.h"
 
@@ -23,6 +24,13 @@ namespace cs::features::face_sdf
 		bool valid = false;
 	};
 
+	enum class LightingMode : std::uint32_t
+	{
+		kMultiply = 0,
+		kHybrid = 1,
+		kReplace = 2
+	};
+
 	// Session-wide calibration relative to each immutable authored profile.
 	// Do not rotate the basis or the actual directional light vector.
 	struct VisualCalibration
@@ -31,6 +39,8 @@ namespace cs::features::face_sdf
 		float softnessScale = 1.0f;
 		float thresholdBiasDegrees = 0.0f;
 		bool swapSides = false;
+		LightingMode lightingMode = LightingMode::kMultiply;
+		float hybridWeight = 0.8f;
 	};
 
 	template <std::size_t N>
@@ -47,6 +57,36 @@ namespace cs::features::face_sdf
 		if (a_base[19] >= 0.5f)
 			result[21] = std::clamp(a_base[21] + std::clamp(a_calibration.thresholdBiasDegrees, -45.0f, 45.0f) / 180.0f, -0.25f, 0.25f);
 		result[22] = a_calibration.swapSides ? 1.0f : 0.0f;
+		return result;
+	}
+
+	// b8 is 64-byte aligned by the engine buffer helper. HLSL uses the first
+	// 16 bytes; padding is deterministic for the upload cache.
+	struct alignas(16) LightingConstants
+	{
+		std::uint32_t valid = 0;
+		std::uint32_t mode = 0;
+		float hybridWeight = 0.0f;
+		std::uint32_t padding[13]{};
+
+		bool operator==(const LightingConstants&) const = default;
+	};
+	static_assert(sizeof(LightingConstants) == 64);
+
+	inline LightingConstants MakeLightingConstants(bool a_valid, bool a_preview, const VisualCalibration& a_visual) noexcept
+	{
+		if (!a_valid)
+			return {};
+		LightingConstants result{ .valid = 1 };
+		// Production remains Multiply; non-default modes require opt-in preview.
+		if (!a_preview)
+			return result;
+		const auto mode = static_cast<std::uint32_t>(a_visual.lightingMode);
+		if (mode > static_cast<std::uint32_t>(LightingMode::kReplace) || !std::isfinite(a_visual.hybridWeight))
+			return {};
+		result.mode = mode;
+		if (a_visual.lightingMode == LightingMode::kHybrid)
+			result.hybridWeight = std::clamp(a_visual.hybridWeight, 0.0f, 1.0f);
 		return result;
 	}
 

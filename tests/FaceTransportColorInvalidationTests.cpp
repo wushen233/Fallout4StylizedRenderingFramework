@@ -12,8 +12,12 @@
 #endif
 
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <d3dcompiler.h>
+#include <fstream>
+#include <iterator>
+#include <string>
 
 namespace
 {
@@ -231,8 +235,9 @@ namespace
 
 }
 
-int main()
+int main(int argc, char** argv)
 {
+	assert(argc == 2);
 	{
 		using cs::engine::face_transport::ImmediateTerrainQueue;
 		ImmediateTerrainQueue<int> ready;
@@ -598,4 +603,76 @@ int main()
 			assert(pixel[2] <= 254);
 	}
 	VerifyEffectDecalPreservation(device.get(), context.get(), vs.get());
+
+	// Compile the real shared lighting-model HLSL, not a duplicate formula.
+	// A synthetic receiver tests the primary lobe and downstream visibility,
+	// not the complete native DFLight pass or the owner hardware.
+	{
+		std::ifstream modelFile(argv[1], std::ios::binary);
+		assert(modelFile);
+		std::string source((std::istreambuf_iterator<char>(modelFile)), std::istreambuf_iterator<char>());
+		source += R"(
+float4 main(float4 p : SV_Position) : SV_Target0 {
+	uint x = (uint)p.x;
+	uint y = (uint)p.y;
+	float3 sunColor = float3(1.0, 0.5, 0.25);
+	float3 nativeDiffuse = (x == 4 ? 0.0 : 0.2) * sunColor;
+	uint mode = x == 1 ? 0 : (x == 2 || x == 6) ? 1 : 2;
+	float weight = x == 6 ? 0.0 : 0.5;
+	float contact = x == 5 ? 0.0 : 1.0;
+	bool valid = x != 0;
+	float factor = 0.8;
+	if (y == 3) {
+		if (x == 0) { valid = true; mode = 99; }
+		if (x == 3) factor = 1.0;
+		if (x == 5) factor = asfloat(0x7fc00000);
+	}
+	float3 diffuse = FaceSdfComposeDirectDiffuse(nativeDiffuse, sunColor, valid, factor, mode, weight, contact, x == 7);
+	float visibility = y == 1 ? 0.0 : y == 2 ? 0.5 : 1.0;
+	return float4(diffuse * visibility, 1.0);
+}
+)";
+		const auto code = Compile(source.c_str(), "ps_5_0");
+		winrt::com_ptr<ID3D11PixelShader> ps;
+		assert(SUCCEEDED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, ps.put())));
+		const auto output = MakeTarget(device.get());
+		context->ClearState();
+		D3D11_RASTERIZER_DESC rsDesc{};
+		rsDesc.FillMode = D3D11_FILL_SOLID;
+		rsDesc.CullMode = D3D11_CULL_NONE;
+		rsDesc.DepthClipEnable = TRUE;
+		winrt::com_ptr<ID3D11RasterizerState> rs;
+		assert(SUCCEEDED(device->CreateRasterizerState(&rsDesc, rs.put())));
+		context->RSSetState(rs.get());
+		const D3D11_VIEWPORT vp{ 0, 0, static_cast<float>(kWidth), static_cast<float>(kHeight), 0, 1 };
+		context->RSSetViewports(1, &vp);
+		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		context->VSSetShader(vs.get(), nullptr, 0);
+		context->PSSetShader(ps.get(), nullptr, 0);
+		const float sentinel[4]{ 0.9f, 0.9f, 0.9f, 0.0f };
+		context->ClearRenderTargetView(output.rtv.get(), sentinel);
+		auto* rtv = output.rtv.get();
+		context->OMSetRenderTargets(1, &rtv, nullptr);
+		context->Draw(3, 0);
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		context->CopyResource(staging.get(), output.texture.get());
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		assert(SUCCEEDED(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped)));
+		constexpr std::array expected{ 0.2f, 0.16f, 0.5f, 0.8f, 0.8f, 0.0f, 0.2f, 0.2f };
+		constexpr std::array channelScale{ 1.0f, 0.5f, 0.25f };
+		for (UINT y = 0; y < kHeight; ++y) {
+			const auto* row = static_cast<const unsigned char*>(mapped.pData) + mapped.RowPitch * y;
+			const float visibility = y == 1 ? 0.0f : y == 2 ? 0.5f : 1.0f;
+			for (UINT x = 0; x < kWidth; ++x) {
+				const float value = y == 3 && x == 3 ? 1.0f : y == 3 && x == 5 ? 0.2f : expected[x];
+				for (unsigned channel = 0; channel < 3; ++channel) {
+					const float actual = row[x * 4 + channel] / 255.0f;
+					assert(std::abs(actual - value * visibility * channelScale[channel]) <= 1.0f / 255.0f);
+				}
+				assert(row[x * 4 + 3] == 255);
+			}
+		}
+		context->Unmap(staging.get(), 0);
+		context->ClearState();
+	}
 }

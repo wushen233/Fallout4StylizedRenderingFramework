@@ -530,7 +530,9 @@ target("FaceTransportColorInvalidationTests", function()
     add_files("tests/FaceTransportColorInvalidationTests.cpp")
     add_includedirs("src")
     add_syslinks("d3d11", "d3dcompiler")
-    add_tests("FaceTransportColorInvalidation")
+    add_tests("FaceTransportColorInvalidation", {
+        runargs = { path.join(os.projectdir(), "package/Shaders/FO4/FaceSDF/LightingModel.hlsli") }
+    })
 end)
 -- Each test binary carries its own d3dcompiler_47.dll (exe-dir lookup).
 local function stage_shader_compiler(target)

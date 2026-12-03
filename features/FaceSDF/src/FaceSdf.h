@@ -135,6 +135,8 @@ namespace cs::features
 		winrt::com_ptr<ID3D11Buffer> _drawConstantsOff;
 		winrt::com_ptr<ID3D11Buffer> _consumerConstants;
 		winrt::com_ptr<ID3D11Buffer> _consumerConstantsOff;
+		face_sdf::LightingConstants _uploadedLightingConstants{};
+		std::mutex _lightingUploadMutex;
 		std::atomic_bool _consumerReady{ false };
 		std::atomic_bool _producerDebugSelected{ false };
 		std::atomic_bool _lightingPreviewRequested{ false };

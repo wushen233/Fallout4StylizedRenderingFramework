@@ -42,7 +42,7 @@ bool EvaluateFaceSdf(
 	out float factor)
 {
 	factor = 1.0;
-	if (FaceSdfParameters.x < 0.5 ||
+	if (FaceSdfParameters.x < 0.5 || !isfinite(FaceSdfParameters.z) || FaceSdfParameters.z <= 0.0 ||
 		any(!isfinite(float4(forwardView, 1.0))) || any(!isfinite(float4(rightView, 1.0))) ||
 		any(!isfinite(float4(upView, 1.0))) || any(!isfinite(float4(sunDirectionView, 1.0))))
 		return false;

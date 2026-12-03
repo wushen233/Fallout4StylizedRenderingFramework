@@ -48,6 +48,25 @@ int main()
 	base[19] = 0.0f;
 	assert(CalibrateDrawConstants(base, { 1.0f, 1.0f, 45.0f, false })[21] == base[21]);
 
+	VisualCalibration lightingVisual;
+	assert(MakeLightingConstants(false, true, lightingVisual).valid == 0);
+	const auto multiply = MakeLightingConstants(true, true, lightingVisual);
+	assert(multiply.valid == 1 && multiply.mode == 0 && multiply.hybridWeight == 0.0f);
+	lightingVisual.lightingMode = LightingMode::kHybrid;
+	lightingVisual.hybridWeight = 0.35f;
+	const auto hybrid = MakeLightingConstants(true, true, lightingVisual);
+	assert(hybrid.valid == 1 && hybrid.mode == 1 && hybrid.hybridWeight == 0.35f);
+	assert(MakeLightingConstants(true, false, lightingVisual) == multiply);
+	lightingVisual.hybridWeight = 2.0f;
+	assert(MakeLightingConstants(true, true, lightingVisual).hybridWeight == 1.0f);
+	lightingVisual.lightingMode = LightingMode::kReplace;
+	assert(MakeLightingConstants(true, true, lightingVisual).mode == 2);
+	lightingVisual.lightingMode = static_cast<LightingMode>(99);
+	assert(MakeLightingConstants(true, true, lightingVisual).valid == 0);
+	lightingVisual.lightingMode = LightingMode::kHybrid;
+	lightingVisual.hybridWeight = std::numeric_limits<float>::quiet_NaN();
+	assert(MakeLightingConstants(true, true, lightingVisual).valid == 0);
+
 	EligibilityFacts eligible{
 		.featureEnabled = true,
 		.explicitProfileMatched = true,
