@@ -1221,6 +1221,9 @@ namespace cs::features
 		engine::BindInjectionConstantBuffers(a_context, render::kFaceSdfConsumerConstantsSlot.first, 1, &buffer);
 		if (lighting.valid && lighting.preview && visual.independentCascadeBypass && lighting.mode != 0)
 			engine::RequestFaceSdfMainWitness();
+		if (requested && matchedFrame && visual.independentCascadeBypass && IsEnabled() &&
+			_resourcesReady.load(std::memory_order_acquire) && (visual.lightingMode == face_sdf::LightingMode::kReplace || (visual.lightingMode == face_sdf::LightingMode::kHybrid && visual.hybridWeight > 0.0f)))
+			engine::RequestFaceSdfShadowReceiver();
 	}
 
 	bool FaceSDF::ValidateInjectionPrerequisites(std::string& a_error)
@@ -1265,7 +1268,7 @@ namespace cs::features
 			.Field("visual_direct_contrast", visual.directContrast)
 			.Field("visual_shadow_map_bypass", visual.shadowMapBypass)
 			.Field("independent_cascade_bypass_requested", visual.independentCascadeBypass)
-			.Field("independent_cascade_bypass_operational", false)
+			.Field("independent_cascade_binding_successes", engine::FaceSdfShadowBindingsSucceeded())
 			.Field("visual_lighting_debug", static_cast<std::uint32_t>(visual.lightingDebug))
 			.Field("profile_match_route", std::string_view("immediate_setup_geometry_and_command_buffer_single_draw_records"))
 			.Field("immediate_setup_calls", _immediateSetupCalls.load(std::memory_order_relaxed))
@@ -1406,7 +1409,8 @@ namespace cs::features
 		changed |= dmui::ui::Checkbox("Bypass cascade shadow map (diagnostic)", &calibration.shadowMapBypass);
 		if (preview && (calibration.lightingMode == face_sdf::LightingMode::kHybrid || calibration.lightingMode == face_sdf::LightingMode::kReplace)) {
 			changed |= dmui::ui::Checkbox("Independent cascade shadow bypass (diagnostic)", &calibration.independentCascadeBypass);
-			dmui::ui::TextWrapped("%s", "Independent cascade receiver unavailable");
+			const auto bindingStatus = std::format("Independent cascade successful CPU bindings this session: {}", engine::FaceSdfShadowBindingsSucceeded());
+			dmui::ui::TextWrapped("%s", bindingStatus.c_str());
 		}
 
 		using face_sdf::LightingDebugMode;

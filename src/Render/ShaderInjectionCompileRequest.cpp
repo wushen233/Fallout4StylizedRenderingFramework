@@ -83,6 +83,11 @@ namespace cs::engine
 			return std::nullopt;
 		if (!MergeDefines(request.defines, a_family.defines, a_error))
 			return std::nullopt;
+		if (a_runtime == GameRuntime::kOG && a_stage == ShaderStage::kPixel &&
+			a_target.id == ShaderInjectionTarget::kBsdfLight && request.defines.contains("FACE_SDF") &&
+			request.defines.contains("BSDFLIGHT_PS_SHADOW_ONLY") && request.defines.contains("DIRECTIONAL") &&
+			request.defines.contains("SHADOW_ONLY") && !request.defines.contains("AMBIENT") && !request.defines.contains("BLENDSPLIT"))
+			request.defines.emplace("FACE_SDF_INDEPENDENT_CASCADE_EXPERIMENT", "1");
 		if (a_error)
 			a_error->clear();
 		return request;

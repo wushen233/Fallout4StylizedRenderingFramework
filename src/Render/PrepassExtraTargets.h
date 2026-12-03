@@ -102,7 +102,10 @@ namespace cs::engine
 	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept;
 	void ObserveParallaxFaceTransportNonPrepass(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, std::uint8_t a_target, std::uint32_t a_pixelId, bool a_recordDraw) noexcept;
 	void BeginFaceSdfReceiverRoute(bool a_triShape) noexcept;
-	void FaceSdfReceiverFlush() noexcept;
+	void FaceSdfReceiverFlush(bool a_graphics) noexcept;
+	void RequestFaceSdfShadowReceiver() noexcept;
+	void StageFaceSdfShadowReceiver(ID3D11DeviceContext* a_context) noexcept;
+	std::uint64_t FaceSdfShadowBindingsSucceeded() noexcept;
 	void RequestFaceSdfMainWitness() noexcept;
 	void StageFaceSdfMainWitness(ID3D11DeviceContext* a_context) noexcept;
 	void EndFaceSdfReceiverRoute(bool a_normalReturn) noexcept;

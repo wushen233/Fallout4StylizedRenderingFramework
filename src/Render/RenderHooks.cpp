@@ -471,7 +471,7 @@ namespace cs::engine
 				if (!captureExact)
 					face_transport::InvalidateImmediateTerrainDraw();
 				const ScopedEngineDrawFlush flush(a_outputStateOnly, a_compute, dispatches);
-				FaceSdfReceiverFlush();
+				FaceSdfReceiverFlush(!a_outputStateOnly && !a_compute);
 				func(a_outputStateOnly, a_compute);
 				if (g_drawProfilingInstalled && !a_outputStateOnly && !a_compute)
 					render::profiling::RecordDraw();

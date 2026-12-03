@@ -5,7 +5,7 @@
 #	include "FO4/FaceSDF/ViewWitness.hlsli"
 #endif
 
-cbuffer FaceSdfShadowReceiver : register(b8)
+cbuffer FaceSdfConsumer : register(b8)
 {
 	uint FaceSdfShadowReceiverValid;
 	uint FaceSdfShadowPreviewEnabled;
@@ -13,7 +13,7 @@ cbuffer FaceSdfShadowReceiver : register(b8)
 	uint FaceSdfShadowReceiverAbi;
 };
 
-Texture2D<float4> FaceSdfShadowPayload : register(t66);
+Texture2D<float4> ParallaxShadowTexture : register(t66);
 
 bool FaceSdfAcceptIndependentCascade(float2 position, bool specialMaterial,
 	float4x4 worldToView, float4x4 viewToClip, float4x4 worldToClip)
@@ -23,11 +23,11 @@ bool FaceSdfAcceptIndependentCascade(float2 position, bool specialMaterial,
 		return false;
 
 	uint width, height;
-	FaceSdfShadowPayload.GetDimensions(width, height);
+	ParallaxShadowTexture.GetDimensions(width, height);
 	if (any(!isfinite(position)) || any(position < 0.0) || any(position >= float2(width, height)))
 		return false;
 
-	const float4 payload = FaceSdfShadowPayload.Load(int3(uint2(position), 0));
+	const float4 payload = ParallaxShadowTexture.Load(int3(uint2(position), 0));
 	return all(isfinite(payload)) && payload.b == 1.0 &&
 	       FaceSdfViewMatches(worldToView, viewToClip, worldToClip);
 }

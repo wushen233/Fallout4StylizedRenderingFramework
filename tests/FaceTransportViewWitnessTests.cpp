@@ -420,12 +420,12 @@ int main(int a_argc, char** a_argv)
 	assert(SUCCEEDED(shadowCompile));
 	winrt::com_ptr<ID3D11ShaderReflection> reflection;
 	assert(SUCCEEDED(D3DReflect(shadowCode->GetBufferPointer(), shadowCode->GetBufferSize(), __uuidof(ID3D11ShaderReflection), reflection.put_void())));
-	for (const auto& [name, slot] : std::array<std::pair<const char*, UINT>, 3>{ { { "FaceSdfShadowReceiver", 8 }, { "FaceSdfShadowPayload", 66 }, { "FaceSdfViewSnapshot", 68 } } }) {
+	for (const auto& [name, slot] : std::array<std::pair<const char*, UINT>, 3>{ { { "FaceSdfConsumer", 8 }, { "ParallaxShadowTexture", 66 }, { "FaceSdfViewSnapshot", 68 } } }) {
 		D3D11_SHADER_INPUT_BIND_DESC binding{};
 		assert(SUCCEEDED(reflection->GetResourceBindingDescByName(name, &binding)) && binding.BindPoint == slot);
 	}
 	D3D11_SHADER_BUFFER_DESC shadowBuffer{};
-	assert(SUCCEEDED(reflection->GetConstantBufferByName("FaceSdfShadowReceiver")->GetDesc(&shadowBuffer)));
+	assert(SUCCEEDED(reflection->GetConstantBufferByName("FaceSdfConsumer")->GetDesc(&shadowBuffer)));
 	assert(shadowBuffer.Size == sizeof(IndependentShadowConstants));
 	const auto compile = D3DCompileFromFile(shaderPath.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE, "main", "cs_5_0", 0, 0, code.put(), errors.put());
 	if (FAILED(compile) && errors)
