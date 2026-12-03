@@ -1,7 +1,9 @@
 #ifndef FO4_FACE_SDF_COMPOSITE_AMBIENT_RECEIVER
 #define FO4_FACE_SDF_COMPOSITE_AMBIENT_RECEIVER
 
-#include "FO4/FaceSDF/ViewWitness.hlsli"
+#ifndef FO4_FACE_SDF_VIEW_WITNESS
+#	include "FO4/FaceSDF/ViewWitness.hlsli"
+#endif
 
 cbuffer FaceSdfConsumer : register(b8)
 {

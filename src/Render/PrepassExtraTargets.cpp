@@ -1322,17 +1322,7 @@ namespace cs::engine
 			!identity(at(29).get()) || !identity(at(17).get()) || at(17).get() != render::GetCanonicalSceneDepthSRV() ||
 			!face_transport::ReadRasterMapping(a_context).Matches(snap.raster))
 			return false;
-		auto* payload = snap.payload.get();
-		auto* matrix = snap.matrix.get();
-		auto* constants = snap.constants.get();
-		BindInjectionShaderResources(a_context, 66, 1, &payload);
-		BindInjectionShaderResources(a_context, 68, 1, &matrix);
-		if (at(66).get() != payload || at(68).get() != matrix)
-			return false;
-		BindInjectionConstantBuffers(a_context, 8, 1, &constants);
-		winrt::com_ptr<ID3D11Buffer> actual;
-		a_context->PSGetConstantBuffers(8, 1, actual.put());
-		snap.consumed = actual.get() == constants;
+		snap.consumed = BindScopedFaceSdfCompositeSlots(a_context, snap.constants.get(), snap.payload.get(), snap.matrix.get());
 		if (snap.consumed) {
 			static unsigned samples = 0;
 			if (samples++ < 8)

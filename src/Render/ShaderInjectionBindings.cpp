@@ -21,6 +21,7 @@
 #include <atomic>
 #include <cstring>
 #include <d3d11.h>
+#include <d3d11_1.h>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -285,6 +286,7 @@ namespace cs::engine
 
 	ScopedShaderInjectionBindings::~ScopedShaderInjectionBindings() noexcept
 	{
+		RestoreCompositeSlots();
 		const auto finish = [this] {
 			t_bindings = _previous;
 			if (_stage == ShaderStage::kPixel && (!_previous || _previous->GetStage() != ShaderStage::kPixel))
@@ -836,6 +838,57 @@ namespace cs::engine
 			return;
 		}
 		ObserveExactDraw(a_context, a_originalTarget, static_cast<std::uint32_t>(*site), static_cast<std::uint32_t>(a_method));
+	}
+
+	void ScopedShaderInjectionBindings::RestoreCompositeSlots() noexcept
+	{
+		if (!_compositeContext)
+			return;
+		_compositeContext->PSSetConstantBuffers1(8, 1, &_compositePreviousBuffer, &_compositeFirst, &_compositeCount);
+		_compositeContext->PSSetShaderResources(66, 1, &_compositePreviousPayload);
+		_compositeContext->PSSetShaderResources(68, 1, &_compositePreviousMatrix);
+		if (_compositePreviousBuffer)
+			std::exchange(_compositePreviousBuffer, nullptr)->Release();
+		if (_compositePreviousPayload)
+			std::exchange(_compositePreviousPayload, nullptr)->Release();
+		if (_compositePreviousMatrix)
+			std::exchange(_compositePreviousMatrix, nullptr)->Release();
+		std::exchange(_compositeContext, nullptr)->Release();
+	}
+
+	bool ScopedShaderInjectionBindings::BindCompositeSlots(ID3D11DeviceContext* a_context, ID3D11Buffer* a_constants,
+		ID3D11ShaderResourceView* a_payload, ID3D11ShaderResourceView* a_matrix) noexcept
+	{
+		if (_stage != ShaderStage::kPixel || _compositeContext || !a_context || !a_constants || !a_payload || !a_matrix ||
+			FAILED(a_context->QueryInterface(IID_PPV_ARGS(&_compositeContext))))
+			return false;
+		_compositeContext->PSGetConstantBuffers1(8, 1, &_compositePreviousBuffer, &_compositeFirst, &_compositeCount);
+		_compositeContext->PSGetShaderResources(66, 1, &_compositePreviousPayload);
+		_compositeContext->PSGetShaderResources(68, 1, &_compositePreviousMatrix);
+		a_context->PSSetShaderResources(66, 1, &a_payload);
+		a_context->PSSetShaderResources(68, 1, &a_matrix);
+		winrt::com_ptr<ID3D11ShaderResourceView> payload, matrix;
+		a_context->PSGetShaderResources(66, 1, payload.put());
+		a_context->PSGetShaderResources(68, 1, matrix.put());
+		if (payload.get() != a_payload || matrix.get() != a_matrix) {
+			RestoreCompositeSlots();
+			return false;
+		}
+		a_context->PSSetConstantBuffers(8, 1, &a_constants);
+		winrt::com_ptr<ID3D11Buffer> constants;
+		UINT first = 0, count = 0;
+		_compositeContext->PSGetConstantBuffers1(8, 1, constants.put(), &first, &count);
+		if (constants.get() != a_constants || first != 0 || count < 2) {
+			RestoreCompositeSlots();
+			return false;
+		}
+		return true;
+	}
+
+	bool BindScopedFaceSdfCompositeSlots(ID3D11DeviceContext* a_context, ID3D11Buffer* a_constants,
+		ID3D11ShaderResourceView* a_payload, ID3D11ShaderResourceView* a_matrix) noexcept
+	{
+		return t_bindings && t_bindings->BindCompositeSlots(a_context, a_constants, a_payload, a_matrix);
 	}
 
 	bool IsActualFaceSdfCompositeShader(ID3D11DeviceContext* a_context) noexcept

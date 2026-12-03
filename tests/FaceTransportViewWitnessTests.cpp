@@ -574,4 +574,46 @@ int main(int a_argc, char** a_argv)
 	const IndependentShadowConstants wrongAbi{ 1, 1, 1, 0 };
 	context->UpdateSubresource(reused, 0, nullptr, &wrongAbi, 0, 0);
 	draw(native);
+	const auto ambientCode = compileDrawStage("AmbientTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> ambientPs;
+	assert(SUCCEEDED(device->CreatePixelShader(ambientCode->GetBufferPointer(), ambientCode->GetBufferSize(), nullptr, ambientPs.put())));
+	context->PSSetShader(ambientPs.get(), nullptr, 0);
+	struct AmbientConstants
+	{
+		std::array<float, 4> values;
+		UINT valid, abi, width, height;
+	};
+	static_assert(sizeof(AmbientConstants) == 32);
+	shadowDesc.ByteWidth = sizeof(AmbientConstants);
+	winrt::com_ptr<ID3D11Buffer> ambientConstants;
+	assert(SUCCEEDED(device->CreateBuffer(&shadowDesc, nullptr, ambientConstants.put())));
+	shadowDesc.ByteWidth = 16;
+	winrt::com_ptr<ID3D11Buffer> ssgiEnabled;
+	assert(SUCCEEDED(device->CreateBuffer(&shadowDesc, nullptr, ssgiEnabled.put())));
+	auto* ambientBuffer = ambientConstants.get();
+	auto* ssgiBuffer = ssgiEnabled.get();
+	context->PSSetConstantBuffers(8, 1, &ambientBuffer);
+	context->PSSetConstantBuffers(10, 1, &ssgiBuffer);
+	const auto ambientDraw = [&](AmbientConstants a_constants, ID3D11ShaderResourceView* a_face,
+								 ID3D11ShaderResourceView* a_matrix, UINT a_ssgi, const auto& a_expected) {
+		const std::array<UINT, 4> enabled{ a_ssgi };
+		context->UpdateSubresource(ssgiBuffer, 0, nullptr, enabled.data(), 0, 0);
+		context->UpdateSubresource(ambientBuffer, 0, nullptr, &a_constants, 0, 0);
+		context->PSSetShaderResources(66, 1, &a_face);
+		context->PSSetShaderResources(68, 1, &a_matrix);
+		draw(a_expected);
+	};
+	const AmbientConstants adjusted{ { 0.5f, 1, 1, 1 }, 1, 0x46414331u, 1, 1 };
+	const std::array<float, 4> halfAmbient{ 0.125f, 0.25f, 0.375f, 0.375f };
+	ambientDraw(adjusted, face.get(), vertexSnapshot.View(3), 1, halfAmbient);
+	ambientDraw(adjusted, nonFace.get(), vertexSnapshot.View(3), 1, native);
+	ambientDraw(adjusted, face.get(), vertexSnapshot.View(4), 1, native);
+	ambientDraw(adjusted, nullptr, vertexSnapshot.View(3), 1, native);
+	ambientDraw(adjusted, face.get(), vertexSnapshot.View(3), 0, native);
+	auto blocked = adjusted;
+	blocked.valid = 0;
+	ambientDraw(blocked, face.get(), vertexSnapshot.View(3), 1, native);
+	blocked = adjusted;
+	blocked.values[0] = 1.0f;
+	ambientDraw(blocked, face.get(), vertexSnapshot.View(3), 1, native);
 }

@@ -44,6 +44,8 @@ namespace RE
 	}
 }
 
+struct ID3D11DeviceContext1;
+
 namespace cs::feature_config
 {
 	struct ShaderOwnershipConfig;
@@ -123,9 +125,18 @@ namespace cs::engine
 		ScopedShaderInjectionBindings* GetPrevious() const noexcept { return _previous; }
 		// a_frameOwned captures a per-frame host slot above the engine range.
 		void Capture(ID3D11DeviceContext* a_context, ShaderResourceType a_type, std::uint32_t a_slot, bool a_frameOwned = false) noexcept;
+		bool BindCompositeSlots(ID3D11DeviceContext*, ID3D11Buffer*, ID3D11ShaderResourceView*, ID3D11ShaderResourceView*) noexcept;
 		void BindSampler(ID3D11DeviceContext* a_context, std::uint32_t a_slot, ID3D11SamplerState* a_sampler) noexcept;
 
 	private:
+		void RestoreCompositeSlots() noexcept;
+		ID3D11DeviceContext1* _compositeContext = nullptr;
+		ID3D11Buffer* _compositePreviousBuffer = nullptr;
+		ID3D11ShaderResourceView* _compositePreviousPayload = nullptr;
+		ID3D11ShaderResourceView* _compositePreviousMatrix = nullptr;
+		UINT _compositeFirst = 0;
+		UINT _compositeCount = 0;
+
 		struct Resource
 		{
 			std::uint32_t slot;
@@ -321,6 +332,7 @@ namespace cs::engine
 
 	const ShaderInjectionDefines* GetActiveShaderInjectionVariantDefines(
 		ShaderInjectionTarget a_target) noexcept;
+	bool BindScopedFaceSdfCompositeSlots(ID3D11DeviceContext*, ID3D11Buffer*, ID3D11ShaderResourceView*, ID3D11ShaderResourceView*) noexcept;
 	bool IsActualFaceSdfCompositeShader(ID3D11DeviceContext* a_context) noexcept;
 	bool IsActualFaceSdfReceiverShader(ID3D11DeviceContext* a_context, bool a_shadow) noexcept;
 	void ObserveFaceSdfLightingDrawBoundary(ID3D11DeviceContext* a_context, std::uintptr_t a_caller, unsigned a_method) noexcept;

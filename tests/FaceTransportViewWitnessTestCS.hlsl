@@ -28,3 +28,29 @@ float4 ShadowTestPS(float4 position : SV_Position) : SV_Target0
 		value.rgb = 1.0;
 	return value;
 }
+
+#include "../package/Shaders/FO4/FaceSDF/StylizedAmbient.hlsli"
+
+cbuffer TestComposite : register(b10)
+{
+	uint TestSsgiEnabled;
+};
+namespace ScreenSpaceGI
+{
+	static const bool Enabled = TestSsgiEnabled != 0;
+}
+#define ParallaxShadowTexture TestAmbientPayload
+#define FaceSdfConsumer TestAmbientConsumer
+#include "../package/Shaders/FO4/FaceSDF/CompositeAmbientReceiver.hlsli"
+#undef FaceSdfConsumer
+#undef ParallaxShadowTexture
+
+float4 AmbientTestPS(float4 position : SV_Position) : SV_Target0
+{
+	const FaceSdfAmbientResponse response = FaceSdfCompositeAmbient(
+		position.xy, float2(1, 1), 0, WorldToView, ViewToClip, WorldToClip);
+	const float3 nativeAmbient = float3(0.25, 0.5, 0.75);
+	return float4(FaceSdfAmbientAddback(nativeAmbient, nativeAmbient, nativeAmbient,
+					  response, 1, 1, 1, nativeAmbient, nativeAmbient, nativeAmbient),
+		0.375);
+}
