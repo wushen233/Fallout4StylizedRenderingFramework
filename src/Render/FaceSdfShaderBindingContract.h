@@ -4,6 +4,26 @@
 
 namespace cs::engine::face_transport
 {
+	enum class FaceReceiverFamily
+	{
+		kUnsupported,
+		kDirectionalMain,
+		kIndependentCascade,
+		kAmbientDiffuse
+	};
+
+	constexpr FaceReceiverFamily ClassifyFaceReceiver(bool a_directional, bool a_shadowOnly,
+		bool a_pureCascadeFamily, bool a_ambientFamily, bool a_ambientDefine, bool a_blendSplit) noexcept
+	{
+		if (a_ambientFamily)
+			return !a_directional && !a_shadowOnly && !a_blendSplit ? FaceReceiverFamily::kAmbientDiffuse : FaceReceiverFamily::kUnsupported;
+		if (!a_directional)
+			return FaceReceiverFamily::kUnsupported;
+		if (a_shadowOnly)
+			return a_pureCascadeFamily && !a_ambientDefine && !a_blendSplit ? FaceReceiverFamily::kIndependentCascade : FaceReceiverFamily::kUnsupported;
+		return !a_pureCascadeFamily ? FaceReceiverFamily::kDirectionalMain : FaceReceiverFamily::kUnsupported;
+	}
+
 	// Match the HLSL b8/t68 declarations in both graphics stages. Terrain
 	// replay owns b8 separately, even if a define happens to have value zero.
 	template <class Defines>

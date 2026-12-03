@@ -1,6 +1,7 @@
 #include "Render/PrepassExtraTargets.h"
 
 #include "Log.h"
+#include "Render/FaceSdfShaderBindingContract.h"
 #include "LogThrottle.h"
 #include "Render/EffectDecalShaderMetadata.h"
 #include "Render/Engine.h"
@@ -856,6 +857,38 @@ namespace cs::engine
 				entry.passLifetime.ObserveUnsupportedWriter(a_reason);
 	}
 
+	static const Entry* FindCurrentFacePublication(ID3D11DeviceContext* a_context) noexcept
+	{
+		if (!a_context || a_context != GetImmediateContext())
+			return nullptr;
+		const auto found = std::ranges::find_if(g_entries, [](const Entry& a_entry) { return a_entry.sharedParallax; });
+		if (found == g_entries.end() || !found->published || !found->publicationState.GenerationMatches() ||
+			found->frameSerial != (GetGraphicsState() ? GetGraphicsState()->frameCount : 0) ||
+			found->target.format != DXGI_FORMAT_R8G8B8A8_UNORM || found->rgbaFallback ||
+			!found->producerSharedData || found->producerViewAmbiguous || !found->texture ||
+			found->resourceGeneration != found->beginResourceGeneration)
+			return nullptr;
+
+		const bool passMatches = found->passLifetime.Matches(found->frameSerial, found->producerWitness.epoch, found->resourceGeneration, found->publicationId);
+		if (!g_lightingLifecycleHooked || !passMatches || !found->producerWitnessSeen || found->producerWitnessAmbiguous)
+			return nullptr;
+
+		ID3D11ShaderResourceView* target = nullptr;
+		a_context->PSGetShaderResources(*found->target.publishSlot, 1, &target);
+		const bool targetMatches = target && target == found->texture->srv.get();
+		if (target)
+			target->Release();
+		if (!targetMatches)
+			return nullptr;
+
+		D3D11_TEXTURE2D_DESC descriptor{};
+		found->texture->resource->GetDesc(&descriptor);
+		if (descriptor.Width != found->texture->desc.Width || descriptor.Height != found->texture->desc.Height ||
+			descriptor.Format != DXGI_FORMAT_R8G8B8A8_UNORM || descriptor.SampleDesc.Count != 1)
+			return nullptr;
+		return &*found;
+	}
+
 	bool ValidateParallaxFaceTransportConsumerView(
 		ID3D11DeviceContext* a_context,
 		std::uint64_t* a_resourceGeneration,
@@ -865,15 +898,8 @@ namespace cs::engine
 			*a_resourceGeneration = 0;
 		if (a_publicationId)
 			*a_publicationId = 0;
-		if (!a_context || a_context != GetImmediateContext())
-			return false;
-		const auto found = std::ranges::find_if(g_entries, [](const Entry& a_entry) { return a_entry.sharedParallax; });
-		if (found == g_entries.end() || !found->published || !found->publicationState.GenerationMatches() ||
-			found->frameSerial != (GetGraphicsState() ? GetGraphicsState()->frameCount : 0) ||
-			found->target.format != DXGI_FORMAT_R8G8B8A8_UNORM || found->rgbaFallback ||
-			!found->producerSharedData || found->producerViewAmbiguous || !found->producerLightSnapshotValid ||
-			found->producerLightSnapshotAmbiguous || !found->texture ||
-			found->resourceGeneration != found->beginResourceGeneration)
+		const auto* found = FindCurrentFacePublication(a_context);
+		if (!found || !found->producerLightSnapshotValid || found->producerLightSnapshotAmbiguous)
 			return false;
 
 		ID3D11Buffer* consumerSharedData = nullptr;
@@ -886,16 +912,16 @@ namespace cs::engine
 		                          consumerLight.frameSerial == found->producerLight.frameSerial &&
 		                          consumerLight.frameSerial == found->frameSerial &&
 		                          consumerLight.directionWS == found->producerLight.directionWS;
-		const bool passMatches = found->passLifetime.Matches(found->frameSerial, found->producerWitness.epoch, found->resourceGeneration, found->publicationId);
-		if (!g_lightingLifecycleHooked || !passMatches || !found->producerWitnessSeen || found->producerWitnessAmbiguous)
-			return false;
 
 		const auto& desc = found->texture->desc;
 		const auto consumerWitness = face_transport::ReadConsumerWitness(a_context, desc.Width, desc.Height, found->passLifetime.epoch);
+		const auto hasDefine = [](const char* a_name) {
+			return ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kBsdfLight, a_name);
+		};
+		const auto family = face_transport::ClassifyFaceReceiver(hasDefine("DIRECTIONAL"), hasDefine("SHADOW_ONLY"),
+			hasDefine("BSDFLIGHT_PS_SHADOW_ONLY"), hasDefine("BSDFLIGHT_PS_AMBIENT"), hasDefine("AMBIENT"), hasDefine("BLENDSPLIT"));
 		const auto mapping = face_transport::SelectDirectionalResourceMapping(
-			REX::FModule::IsRuntimeOG(),
-			ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kBsdfLight, "DIRECTIONAL"),
-			ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kBsdfLight, "SHADOW_ONLY"));
+			REX::FModule::IsRuntimeOG(), family == face_transport::FaceReceiverFamily::kDirectionalMain, hasDefine("SHADOW_ONLY"));
 		const bool resourceAndRasterMatch = found->producerWitness.MatchesDirectional(consumerWitness, mapping);
 		// The b12 COM identity is observational, not evidence that the mutable
 		// constant-buffer contents match. Do not promote this witness to a View proof.
@@ -933,19 +959,6 @@ namespace cs::engine
 		if (!production && !preview)
 			return false;
 
-		ID3D11ShaderResourceView* target = nullptr;
-		a_context->PSGetShaderResources(*found->target.publishSlot, 1, &target);
-		const bool targetMatches = target && target == found->texture->srv.get();
-		if (target)
-			target->Release();
-		if (!targetMatches)
-			return false;
-
-		D3D11_TEXTURE2D_DESC descriptor{};
-		found->texture->resource->GetDesc(&descriptor);
-		if (descriptor.Width != found->texture->desc.Width || descriptor.Height != found->texture->desc.Height ||
-			descriptor.Format != DXGI_FORMAT_R8G8B8A8_UNORM || descriptor.SampleDesc.Count != 1)
-			return false;
 		if (a_resourceGeneration)
 			*a_resourceGeneration = found->resourceGeneration;
 		if (a_publicationId)
