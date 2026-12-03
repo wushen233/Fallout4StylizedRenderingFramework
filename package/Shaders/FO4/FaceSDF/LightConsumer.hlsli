@@ -70,7 +70,7 @@ FaceSdfPixelState FaceSdfReadPixelState(float2 pixelPosition, float3 lightDirect
 	state.cascadeVisibility = 1.0;
 	state.applied = FaceSdfTryReadFactor(pixelPosition, lightDirectionView, sunDirectionView, worldToView, viewToClip, worldToClip, state.factor);
 	state.applied = state.applied && FaceSdfLightingMode <= 2 &&
-		(FaceSdfLightingMode == 0 || (!specialMaterial && (FaceSdfLightingMode == 2 || FaceSdfHybridWeight > 0.0)));
+	                (FaceSdfLightingMode == 0 || (!specialMaterial && (FaceSdfLightingMode == 2 || FaceSdfHybridWeight > 0.0)));
 	state.refine = state.applied && FaceSdfPreviewEnabled != 0 && FaceSdfLightingMode != 0;
 	if (state.refine) {
 		if (FaceSdfForceFullyLit != 0)

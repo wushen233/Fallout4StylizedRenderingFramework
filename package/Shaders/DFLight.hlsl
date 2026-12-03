@@ -19,7 +19,10 @@
 #	define FO4_FACE_SDF_DECLARE_PIXEL() FaceSdfPixelState faceSdfPixel = FaceSdfReadPixelState(input.position.xy, LightVector.xyz, mul((float3x3)WorldToView, SharedData::DirLightDirection.xyz), WorldToView, ViewToClip, WorldToClip, abs(matSample.w * 255.0 - 1.0) < 0.25)
 #	define FO4_FACE_SDF_DIRECT_DIFFUSE(COLOR, BRDF, POSITION, DEPTH, LIGHT, SPECIAL, NATIVE_CONTACT) FaceSdfApplyDirectDiffuse(COLOR, BRDF, POSITION, DEPTH, faceSdfPixel, SPECIAL, NATIVE_CONTACT)
 #	define FO4_FACE_SDF_CASCADE(VISIBILITY) VISIBILITY = FaceSdfAdjustCascade(faceSdfPixel, VISIBILITY)
-#	define FO4_FACE_SDF_WEIGHT(VALUE, WEIGHT) if (faceSdfPixel.refine && WEIGHT != 1.0) { VALUE *= WEIGHT; }
+#	define FO4_FACE_SDF_WEIGHT(VALUE, WEIGHT)      \
+		if (faceSdfPixel.refine && WEIGHT != 1.0) { \
+			VALUE *= WEIGHT;                        \
+		}
 #	define FO4_FACE_SDF_DEBUG(OUTPUT) FaceSdfDebugDirectional(faceSdfPixel, OUTPUT.diffuse.xyz, OUTPUT.specular.xyz)
 #else
 #	define FO4_FACE_SDF_DECLARE_PIXEL()
@@ -3244,7 +3247,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 	float3 albedoPremult = albedoSample.w * albedoSample.xyz;
 #	endif
 
-		FO4_FACE_SDF_CASCADE(shadow);
+			FO4_FACE_SDF_CASCADE(shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
 			float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
@@ -3533,7 +3536,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	endif
 			finalDiffuse += (forwardBlend * LightColor_row0.xyz) * albedoSample.xyz;
 
-		FO4_FACE_SDF_WEIGHT(brdfSpecular, FaceSdfSpecularWeight);
+			FO4_FACE_SDF_WEIGHT(brdfSpecular, FaceSdfSpecularWeight);
 #	ifdef WATER_EFFECTS
 			finalDiffuse *= causticsMult;
 			brdfSpecular *= causticsMult;
@@ -4264,7 +4267,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 
 			float shadow = ComputeDirectionalShadow(posView, linearizedDepth);
 
-		FO4_FACE_SDF_CASCADE(shadow);
+			FO4_FACE_SDF_CASCADE(shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
 			float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
@@ -4564,7 +4567,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	endif
 			finalDiffuse += (forwardBlend * LightColor_row0.xyz) * albedoSample.xyz;
 
-		FO4_FACE_SDF_WEIGHT(brdfSpecular, FaceSdfSpecularWeight);
+			FO4_FACE_SDF_WEIGHT(brdfSpecular, FaceSdfSpecularWeight);
 #	ifdef WATER_EFFECTS
 			finalDiffuse *= causticsMult;
 			brdfSpecular *= causticsMult;
@@ -6411,7 +6414,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			brdfSpecular *= causticsMult;
 #	endif
 
-		FO4_FACE_SDF_WEIGHT(brdfSpecular, FaceSdfSpecularWeight);
+			FO4_FACE_SDF_WEIGHT(brdfSpecular, FaceSdfSpecularWeight);
 #	ifdef SPECULAR
 #		ifdef FO4_UNSHADOWED_USES_GLOSS_FRESNEL
 #			if defined(FO4_UNSHADOWED_AMBIENT_IGNORE_ROUGHNESS) || defined(FO4_UNSHADOWED_AMBIENT_ROUGHNESS)
