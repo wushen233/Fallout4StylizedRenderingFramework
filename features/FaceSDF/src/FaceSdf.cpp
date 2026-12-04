@@ -1017,6 +1017,8 @@ namespace cs::features
 			}
 		}
 		const bool selected = selectedConstants && selectedTexture;
+		if (commandBufferRoute && stage == engine::ShaderStage::kPixel)
+			engine::character_inspector::NoteFaceReplay(selected);
 		const bool eligible = selected && selectedCalibration && a_context == engine::GetImmediateContext() && HasRGBA8TransportTarget();
 		if (selected && !eligible)
 			_rt6UnavailableDraws.fetch_add(1, std::memory_order_relaxed);

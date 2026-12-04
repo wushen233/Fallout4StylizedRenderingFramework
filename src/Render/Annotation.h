@@ -22,6 +22,7 @@ namespace cs::render::annotation
 	void SetRangeSink(const RangeSink& a_sink) noexcept;
 	// True while a capture tool or a registered range sink consumes the events.
 	[[nodiscard]] bool EventsConsumed() noexcept;
+	bool D3D11MarkersActive() noexcept;
 
 	class ScopedEvent
 	{

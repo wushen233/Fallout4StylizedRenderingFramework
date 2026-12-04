@@ -1,3 +1,4 @@
+#include "../src/Render/CharacterInspectorIdentity.h"
 #include "FaceSdfCommandBuffer.h"
 
 #ifdef NDEBUG
@@ -88,4 +89,13 @@ int main()
 		record = reinterpret_cast<char*>(other.data());
 	const auto invalid = BuildReplaySchedule(unterminated, registry, 7, profileHashes, drawProfiles);
 	assert(!invalid.valid);
+}
+
+namespace
+{
+	using cs::engine::character_inspector::MatchesInventory;
+	static_assert(MatchesInventory({ 1, 2, 3, 4 }, { 1, 2, 3, 4 }));
+	static_assert(!MatchesInventory({ 1, 2, 3, 4 }, { 9, 2, 3, 4 }));
+	static_assert(!MatchesInventory({ 1, 2, 3, 4 }, { 1, 2, 9, 4 }));
+	static_assert(!MatchesInventory({ 1, 2, 3, 0 }, { 1, 2, 3, 0 }));
 }

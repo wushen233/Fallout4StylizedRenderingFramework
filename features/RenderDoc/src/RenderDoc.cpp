@@ -1,4 +1,5 @@
 #include "RenderDoc.h"
+#include "Render/CharacterInspector.h"
 
 #include <renderdoc_app.h>
 
@@ -462,9 +463,10 @@ namespace cs::features
 				if (capture.request.target == CaptureTarget::kEngineD3D11 && _d3d12TargetAvailable.load(std::memory_order_acquire))
 					capture.binding.window = nullptr;
 				_api->StartFrameCapture(device, capture.binding.window);
+				cs::engine::character_inspector::BeginCaptureFrame(capture.id);
 				return;
 			}
-			// One file per frame, as the multi-frame hotkey has always produced.
+			cs::engine::character_inspector::EndCaptureFrame(capture.id);
 			if (!_api->EndFrameCapture(device, capture.binding.window)) {
 				failure = CaptureCompletion{ capture.id, capture.request.target, capture.request.frames, {}, "RenderDoc could not end the capture" };
 				_active.reset();

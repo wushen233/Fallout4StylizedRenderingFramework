@@ -1,10 +1,12 @@
 #include "Render/CharacterInspector.h"
+#include "Render/CharacterInspectorIdentity.h"
 
 #include "FaceSdfCommandBuffer.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/EnmsMaterialDeclaration.h"
 #include "Render/PrepassTechnique.h"
+#include "RenderDoc.h"
 #include "Utils/F4SEUserDirectory.h"
 
 #include "F4SE/API.h"
@@ -48,12 +50,14 @@ namespace cs::engine::character_inspector
 		Clock::time_point g_deadline;
 		unsigned g_observations = 0;
 		unsigned g_player = 0, g_nonPlayer = 0, g_unknown = 0, g_invalid = 0, g_capacityDrops = 0;
-		unsigned g_replayAttempts = 0, g_replayMatches = 0, g_replayFailures = 0;
+		unsigned g_replayAttempts = 0, g_replayMatches = 0, g_replayFailures = 0, g_faceReplayMatches = 0;
 		unsigned g_startFrame = 0, g_endFrame = 0;
 		std::atomic_uint g_lockDrops = 0;
 		Clock::time_point g_start, g_stop;
 		const char* g_stopReason = "idle";
-		std::uint64_t g_session = 0;
+		std::uint64_t g_session = 0, g_captureRequest = 0;
+		bool g_captureWindow = false, g_captureExport = false;
+		thread_local bool t_faceReplay = false;
 		Json g_inventory = Json::array();
 
 		void Stop(const char* a_reason)
@@ -127,7 +131,7 @@ namespace cs::engine::character_inspector
 		{
 			if (!g_active.load(std::memory_order_relaxed))
 				return false;
-			if (Clock::now() >= g_deadline || g_observations >= kObservationLimit) {
+			if ((!g_captureWindow && !g_captureWindow && Clock::now() >= g_deadline) || g_observations >= kObservationLimit) {
 				Stop(Clock::now() >= g_deadline ? "deadline" : "global safety budget");
 				return false;
 			}
@@ -245,6 +249,7 @@ namespace cs::engine::character_inspector
 
 	void ObserveSubmission(ID3D11DeviceContext* a_context, unsigned a_frame, unsigned a_ordinal, char* const* a_records) noexcept
 	{
+		const bool faceProfile = std::exchange(t_faceReplay, false);
 		if (!g_active.load(std::memory_order_relaxed) || !a_context)
 			return;
 		try {
@@ -271,16 +276,19 @@ namespace cs::engine::character_inspector
 						candidate = found->second->row;
 				}
 			}
-			if (candidate.is_null()) {
+			if (candidate.is_null() && !faceProfile) {
 				++g_replayFailures;
 				if (g_backgroundSubmissions >= kBackgroundSubmissionLimit)
 					return;
 				++g_backgroundSubmissions;
 			} else {
-				++g_replayMatches;
-				if (g_markers < kMarkerLimit && render::annotation::EventsConsumed()) {
+				if (faceProfile)
+					++g_faceReplayMatches;
+				if (!candidate.is_null())
+					++g_replayMatches;
+				if (g_captureWindow && g_markers < kMarkerLimit && render::annotation::D3D11MarkersActive()) {
 					++g_markers;
-					render::annotation::SetMarker(std::format("F4SRF player replay session {} row {} frame {} ordinal {}", g_session, candidate.get<std::size_t>(), a_frame, a_ordinal));
+					render::annotation::SetMarker(std::format("F4SRF replay session {} row {} frame {} ordinal {} face {}", g_session, candidate.is_null() ? kShapeLimit : candidate.get<std::size_t>(), a_frame, a_ordinal, faceProfile));
 				}
 			}
 			winrt::com_ptr<ID3D11VertexShader> vs;
@@ -311,7 +319,7 @@ namespace cs::engine::character_inspector
 				depthDesc.DepthEnable = TRUE;
 				depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
 			}
-			g_submissions.push_back({ { "frame", a_frame }, { "record_draw_ordinal", a_ordinal }, { "same_frame_record_candidate_row", candidate },
+			g_submissions.push_back({ { "frame", a_frame }, { "record_draw_ordinal", a_ordinal }, { "same_frame_record_candidate_row", candidate }, { "existing_face_profile_match", faceProfile },
 				{ "vs", Identity(vs.get()) }, { "ps", Identity(ps.get()) }, { "rtv0", Identity(rt.get()) },
 				{ "dsv", Identity(dsv.get()) }, { "depth_state", Identity(depth.get()) },
 				{ "depth_test", depthDesc.DepthEnable != FALSE }, { "depth_write_mask", depthDesc.DepthWriteMask },
@@ -327,11 +335,11 @@ namespace cs::engine::character_inspector
 
 	void MarkImmediateCandidate(const void* a_rendererGeometry, unsigned a_frame, unsigned a_route) noexcept
 	{
-		if (!a_rendererGeometry || !g_active.load(std::memory_order_relaxed) || !render::annotation::EventsConsumed())
+		if (!a_rendererGeometry || !g_active.load(std::memory_order_relaxed) || !render::annotation::D3D11MarkersActive())
 			return;
 		try {
 			std::unique_lock lock(g_mutex, std::try_to_lock);
-			if (!lock || Clock::now() >= g_deadline || g_markers >= kMarkerLimit)
+			if (!lock || !g_captureWindow || g_markers >= kMarkerLimit)
 				return;
 			const Json* match = nullptr;
 			for (const auto& row : g_shapes) {
@@ -352,30 +360,68 @@ namespace cs::engine::character_inspector
 		}
 	}
 
+	void NoteFaceReplay(bool a_matched) noexcept
+	{
+		t_faceReplay = g_active.load(std::memory_order_relaxed) && a_matched;
+	}
+
+	void BeginCaptureFrame(std::uint64_t a_request) noexcept
+	{
+		std::scoped_lock lock(g_mutex);
+		if (a_request == 0 || a_request != g_captureRequest)
+			return;
+		g_captureWindow = true;
+		g_start = Clock::now();
+		g_stopReason = "capturing";
+		const auto* state = GetGraphicsState();
+		g_startFrame = g_endFrame = state ? state->frameCount : 0;
+		g_active.store(true, std::memory_order_relaxed);
+	}
+
+	void EndCaptureFrame(std::uint64_t a_request) noexcept
+	{
+		std::scoped_lock lock(g_mutex);
+		if (a_request != g_captureRequest || !g_captureWindow)
+			return;
+		g_captureWindow = false;
+		g_captureExport = true;
+		Stop("capture frame ended");
+	}
+
 	void DrawSettings()
 	{
 		if (!dmui::ui::CollapsingHeader("Runtime Character Inspector (session only)"))
 			return;
-		if (dmui::ui::Button("Sample player prepass")) {
+		std::uint64_t request = 0;
+		if (dmui::ui::Button("Capture Character Frame")) {
+			auto queued = features::RenderDoc::GetSingleton()->RequestCapture({});
+			if (queued)
+				request = *queued;
+			else
+				g_exportStatus = queued.error().message;
+		}
+		if (dmui::ui::Button("Sample player prepass") || request) {
 			std::scoped_lock lock(g_mutex);
 			g_shapes = Json::array();
 			g_submissions = Json::array();
 			g_recordEvidence.clear();
 			g_observations = 0;
 			g_player = g_nonPlayer = g_unknown = g_invalid = g_capacityDrops = 0;
-			g_replayAttempts = g_replayMatches = g_replayFailures = 0;
+			g_replayAttempts = g_replayMatches = g_replayFailures = g_faceReplayMatches = 0;
 			g_lockDrops = 0;
 			g_inventory = Json::array();
 			++g_session;
 			const auto* state = GetGraphicsState();
 			g_startFrame = g_endFrame = state ? state->frameCount : 0;
 			g_start = Clock::now();
-			g_stopReason = "sampling";
+			g_stopReason = request ? "waiting for capture boundary" : "sampling";
+			g_captureRequest = request;
+			g_captureWindow = g_captureExport = false;
 			if (const auto* tasks = F4SE::GetTaskInterface())
 				tasks->AddTask([session = g_session] { Inventory(session); });
 			g_backgroundSubmissions = g_markers = 0;
 			g_deadline = Clock::now() + std::chrono::seconds(10);
-			g_active.store(true, std::memory_order_relaxed);
+			g_active.store(!request, std::memory_order_relaxed);
 		}
 		dmui::ui::SameLine();
 		if (dmui::ui::Button("Stop sampling")) {
@@ -384,24 +430,37 @@ namespace cs::engine::character_inspector
 				Stop("manual");
 		}
 
-		const bool exportRequested = dmui::ui::Button("Export character report");
+		bool exportRequested = dmui::ui::Button("Export character report");
 		Json shapes, submissions, stats, inventory;
 		unsigned observations = 0;
 		{
 			std::scoped_lock lock(g_mutex);
-			if (g_active.load(std::memory_order_relaxed) && Clock::now() >= g_deadline)
+			if (g_active.load(std::memory_order_relaxed) && !g_captureWindow && Clock::now() >= g_deadline)
 				Stop("deadline");
 			shapes = g_shapes;
+			const auto identity = [](const Json& a_row) {
+				return InstanceIdentity{ a_row.at("shape_instance").get<std::uint64_t>(), a_row.at("property_instance").get<std::uint64_t>(),
+					a_row.at("material_instance").get<std::uint64_t>(), a_row.at("renderer_geometry").get<std::uint64_t>() };
+			};
+			if (exportRequested || g_captureExport) {
+				for (auto& row : shapes) {
+					const auto observed = identity(row);
+					row["inventory_snapshot_tuple_match"] = std::ranges::any_of(g_inventory, [&](const Json& a_item) {
+						return MatchesInventory(observed, identity(a_item));
+					});
+				}
+			}
 			submissions = g_submissions;
 			observations = g_observations;
 			inventory = g_inventory;
+			exportRequested |= std::exchange(g_captureExport, false);
 			const auto end = g_active.load() ? Clock::now() : g_stop;
-			stats = { { "session", g_session }, { "elapsed_ms", g_session ? std::chrono::duration_cast<std::chrono::milliseconds>(end - g_start).count() : 0 },
+			stats = { { "session", g_session }, { "capture_request", g_captureRequest }, { "elapsed_ms", g_session ? std::chrono::duration_cast<std::chrono::milliseconds>(end - g_start).count() : 0 },
 				{ "start_frame", g_startFrame }, { "end_frame", g_endFrame }, { "stop_reason", g_stopReason },
 				{ "total_callbacks", observations + g_lockDrops.load() }, { "player_matches", g_player }, { "non_player_matches", g_nonPlayer },
 				{ "unresolved_ownership", g_unknown }, { "invalid_property_material", g_invalid }, { "lock_contention_drops", g_lockDrops.load() },
 				{ "unique_rows", shapes.size() }, { "capacity_drops", g_capacityDrops }, { "replay_attempts", g_replayAttempts },
-				{ "same_frame_replay_matches", g_replayMatches }, { "replay_association_failures", g_replayFailures } };
+				{ "same_frame_replay_matches", g_replayMatches }, { "existing_face_replay_profile_matches", g_faceReplayMatches }, { "replay_association_failures", g_replayFailures } };
 		}
 		dmui::ui::TextWrapped("%s | Observations: %u | Player rows: %zu | Replay draws: %zu | Inventory: %zu",
 			g_active.load(std::memory_order_relaxed) ? "Sampling" : "Stopped", observations, shapes.size(), submissions.size(), inventory.size());

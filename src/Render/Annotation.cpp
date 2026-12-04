@@ -75,6 +75,7 @@ namespace cs::render::annotation
 		rangeSink = a_sink;
 	}
 
+	bool D3D11MarkersActive() noexcept { return annotation && annotation->GetStatus(); }
 	bool EventsConsumed() noexcept
 	{
 		return annotation != nullptr || SinkActive();

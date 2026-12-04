@@ -464,6 +464,7 @@ namespace cs::engine
 			}
 			face_transport::ColorInvalidationRequest invalidation{};
 			auto* previousRequest = std::exchange(t_colorInvalidationRequest, &invalidation);
+			character_inspector::NoteFaceReplay(false);
 			if (g_deferredDrawAnchorInstalled)
 				DispatchInjectionsForBoundPixelShader(a_context, true, true);
 			t_colorInvalidationRequest = previousRequest;
