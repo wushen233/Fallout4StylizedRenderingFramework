@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -34,6 +35,7 @@ namespace cs
 		std::uint32_t width = 0;
 		std::uint32_t height = 0;
 		std::string_view unavailableText = "Texture not allocated.";
+		std::shared_ptr<const void> lifetime;
 	};
 
 	class DebugSnapshotRequest
@@ -95,6 +97,7 @@ namespace cs
 		std::string_view label;
 		FeatureDebugViewKind kind = FeatureDebugViewKind::kTexturePreview;
 		FeatureDebugTextureProvider textureProvider = nullptr;
+		bool sessionOnly = false;
 	};
 
 	struct FeatureDebugSelection

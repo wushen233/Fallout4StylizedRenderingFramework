@@ -106,12 +106,23 @@ namespace cs::features
 		std::uint64_t resourceGeneration = 0;
 		std::uint64_t publicationId = 0;
 		std::uint32_t frameSerial = 0;
+		bool coverage = false;
 	};
 
 	namespace
 	{
 		auto* L = cs::log::Get("cs.feature.facesdf");
 		constexpr std::size_t kSelectionStackCapacity = 16;
+
+		struct FaceCoveragePreviewCache
+		{
+			winrt::com_ptr<ID3D11Device> device;
+			winrt::com_ptr<ID3D11ComputeShader> shader;
+			winrt::com_ptr<ID3D11ShaderResourceView> srv;
+			winrt::com_ptr<ID3D11UnorderedAccessView> uav;
+			render::Extent extent;
+		};
+		FaceCoveragePreviewCache g_faceCoveragePreview;
 
 		// Called on the existing producer publication boundary. No engine UAV or
 		// material slot is borrowed. Reject occupied compute state instead of
@@ -140,19 +151,11 @@ namespace cs::features
 			if (previous || previousSource || previousOutput)
 				return nullptr;
 
-			struct Cache
-			{
-				winrt::com_ptr<ID3D11Device> device;
-				winrt::com_ptr<ID3D11ComputeShader> shader;
-				winrt::com_ptr<ID3D11ShaderResourceView> srv;
-				winrt::com_ptr<ID3D11UnorderedAccessView> uav;
-				render::Extent extent;
-			};
-			static Cache cache{};
 			winrt::com_ptr<ID3D11Device> device;
 			context->GetDevice(device.put());
+			auto& cache = g_faceCoveragePreview;
 			if (cache.device.get() != device.get() || cache.extent != active) {
-				Cache next{ .device = device, .extent = active };
+				FaceCoveragePreviewCache next{ .device = device, .extent = active };
 				next.shader = util::RequireComputeShader("FaceSDF/CoverageDebug", L"Data\\Shaders\\FO4\\FaceSDF\\CoverageDebugCS.hlsl");
 				D3D11_TEXTURE2D_DESC desc{};
 				desc.Width = active.width;
@@ -1173,15 +1176,18 @@ namespace cs::features
 		}
 		_publishedDebugPayload.store(nullptr, std::memory_order_release);
 		const bool coverage = _coverageDebugSelected.load(std::memory_order_acquire);
+		if (!coverage)
+			g_faceCoveragePreview = {};
 		if (!coverage && !_producerDebugSelected.load(std::memory_order_acquire))
 			return;
 		const auto payloadStamp = (static_cast<std::uint64_t>(a_publication.frameSerial) << 1) | 1u;
-		if (!engine::face_transport::CanExposeProducerPayloadDebug(
-				a_publication.published, a_publication.resourceReady,
-				a_publication.actualFormat == DXGI_FORMAT_R8G8B8A8_UNORM, a_publication.rgba8Fallback,
-				_payloadFrameStamp.load(std::memory_order_acquire) == payloadStamp,
-				a_publication.resourceGeneration, a_publication.publishedGeneration, a_publication.publicationId,
-				a_publication.frameSerial, a_publication.frameSerial)) {
+		const auto* graphics = engine::GetGraphicsState();
+		if (!graphics || !engine::face_transport::CanExposeProducerPayloadDebug(
+							 a_publication.published, a_publication.resourceReady,
+							 a_publication.actualFormat == DXGI_FORMAT_R8G8B8A8_UNORM, a_publication.rgba8Fallback,
+							 _payloadFrameStamp.load(std::memory_order_acquire) == payloadStamp,
+							 a_publication.resourceGeneration, a_publication.publishedGeneration, a_publication.publicationId,
+							 a_publication.frameSerial, graphics->frameCount)) {
 			_debugPublicationRejected.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
@@ -1200,13 +1206,16 @@ namespace cs::features
 
 		try {
 			auto* texture = coverage ? BuildFaceCoveragePreview(srv) : srv;
-			if (!texture)
+			if (!texture) {
+				_debugPublicationRejected.fetch_add(1, std::memory_order_relaxed);
 				return;
+			}
 			auto snapshot = std::make_shared<PublishedDebugPayload>();
 			snapshot->texture.copy_from(texture);
 			snapshot->resourceGeneration = a_publication.resourceGeneration;
 			snapshot->publicationId = a_publication.publicationId;
 			snapshot->frameSerial = a_publication.frameSerial;
+			snapshot->coverage = coverage;
 			_publishedDebugPayload.store(std::move(snapshot), std::memory_order_release);
 			_debugPublicationAccepted.fetch_add(1, std::memory_order_relaxed);
 			if (!coverage)
@@ -1682,7 +1691,8 @@ namespace cs::features
 											   } },
 			FeatureDebugView{ .id = "coverage_control", .label = "Face Coverage Debug (control; producer marker only)", .kind = FeatureDebugViewKind::kTexturePreview, .textureProvider = [](const Feature& a_feature) {
 								 return static_cast<const FaceSDF&>(a_feature).GetProducerPayloadDebugTexture();
-							 } } };
+							 },
+				.sessionOnly = true } };
 		return views;
 	}
 
@@ -1705,7 +1715,8 @@ namespace cs::features
 		const auto snapshot = _publishedDebugPayload.load(std::memory_order_acquire);
 		const auto* graphics = engine::GetGraphicsState();
 		if (!snapshot || !graphics || snapshot->frameSerial != graphics->frameCount ||
-			snapshot->resourceGeneration == 0 || snapshot->publicationId == 0 || !snapshot->texture)
+			snapshot->resourceGeneration == 0 || snapshot->publicationId == 0 || !snapshot->texture ||
+			snapshot->coverage != _coverageDebugSelected.load(std::memory_order_acquire))
 			return result;
 		winrt::com_ptr<ID3D11Resource> resource;
 		snapshot->texture->GetResource(resource.put());
@@ -1722,6 +1733,7 @@ namespace cs::features
 		result.width = desc.Width;
 		result.height = desc.Height;
 		result.unavailableText = "RT6 payload texture is unavailable.";
+		result.lifetime = snapshot;
 		return result;
 	}
 

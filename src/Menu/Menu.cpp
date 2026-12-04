@@ -64,6 +64,8 @@ namespace cs
 		if (const auto* previews = (*menu)["debug_view_previews"].as_table()) {
 			for (const auto& [feature, node] : *previews) {
 				if (const auto view = node.value<std::string>()) {
+					if (IsSessionOnlyDebugView(feature.str(), *view))
+						continue;
 					_debugViews.Select(
 						std::string(feature.str()),
 						*view,
@@ -88,8 +90,10 @@ namespace cs
 																	   .debugViewFeature = fullscreen.feature,
 																	   .debugView = fullscreen.view });
 		toml::table previews;
-		for (const auto& [feature, view] : _debugViews.Previews())
-			previews.insert_or_assign(feature, view);
+		for (const auto& [feature, view] : _debugViews.Previews()) {
+			if (!IsSessionOnlyDebugView(feature, view))
+				previews.insert_or_assign(feature, view);
+		}
 		menu.insert_or_assign("debug_view_previews", std::move(previews));
 
 		const auto result = feature_config::UpdateTopLevelSection("menu", menu);

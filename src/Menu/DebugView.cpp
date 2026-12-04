@@ -36,6 +36,12 @@ namespace
 
 namespace cs
 {
+	bool Menu::IsSessionOnlyDebugView(std::string_view a_feature, std::string_view a_view)
+	{
+		const auto* view = ResolveDebugView(a_feature, a_view);
+		return view && view->sessionOnly;
+	}
+
 	bool Menu::ShouldImportImage(
 		bool a_hasHandle,
 		ImageImportFailure a_previousFailure,
