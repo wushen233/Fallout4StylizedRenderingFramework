@@ -5,6 +5,7 @@
 #include "Render/ExactDrawAnchorContract.h"
 
 #include <atomic>
+#include <format>
 
 namespace cs::engine::face_transport::exact_draw
 {
@@ -62,6 +63,36 @@ namespace cs::engine::face_transport::exact_draw
 			       Contains(reinterpret_cast<std::uintptr_t>(info.BaseAddress), info.RegionSize, a_address, a_size);
 		}
 
+		void LogCommandBufferImage(const REX::FModuleSection& a_text, const REX::FModuleSection& a_pdata, std::uintptr_t a_base)
+		{
+			const auto rva = RE::ID::BSGraphics::Renderer::ProcessCommandBuffer.offset();
+			constexpr std::array sites{ 0u, 0x919u, 0x96Fu };
+			constexpr std::array names{ "entry", "DrawIndexed", "Draw" };
+			for (std::size_t i = 0; i < sites.size(); ++i) {
+				std::array<std::uint8_t, 16> bytes{};
+				if (!a_base || rva > UINTPTR_MAX - a_base || sites[i] > UINTPTR_MAX - a_base - rva)
+					return;
+				const auto address = a_base + rva + sites[i];
+				const bool readable = Contains(a_text.GetAddress(), a_text.GetSize(), address, bytes.size()) &&
+				                      IsExecutableImageWindow(a_base, address, bytes.size()) && Read(address, bytes);
+
+				DWORD64 imageBase{};
+				RUNTIME_FUNCTION bounds{};
+				const auto* function = readable ? RtlLookupFunctionEntry(address, &imageBase, nullptr) : nullptr;
+				const bool hasBounds = function && imageBase == a_base &&
+				                       Contains(a_pdata.GetAddress(), a_pdata.GetSize(), reinterpret_cast<std::uintptr_t>(function), sizeof(bounds)) &&
+				                       Read(reinterpret_cast<std::uintptr_t>(function), bounds);
+				std::string byteString;
+				if (readable) {
+					for (const auto byte : bytes)
+						byteString += std::format("{:02x} ", byte);
+				}
+				L->info("OG command buffer image: base={:#x} entry_rva={:#x} site={} site_rva={:#x} rx_window_read={} pdata={} begin={:#x} end={:#x} bytes={}",
+					a_base, rva, names[i], rva + sites[i], readable, hasBounds, bounds.BeginAddress, bounds.EndAddress,
+					byteString);
+			}
+		}
+
 		bool CheckFunctionBounds(const REX::FModuleSection& a_pdata, std::uintptr_t a_base, const Anchor& a_anchor) noexcept
 		{
 			DWORD64 imageBase{};
@@ -90,6 +121,8 @@ namespace cs::engine::face_transport::exact_draw
 		const auto base = module.GetBaseAddress();
 		const auto text = module.GetSection(".text");
 		const auto pdata = module.GetSection(".pdata");
+		if (version[0] == 1 && version[1] == 10 && version[2] == 163 && version[3] == 0)
+			LogCommandBufferImage(text, pdata, base);
 		std::size_t passed{};
 		for (const auto& anchor : anchors) {
 			const auto offset = ResolvedRouteOffset(anchor.site);

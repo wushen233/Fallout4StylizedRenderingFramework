@@ -227,10 +227,25 @@ namespace cs::engine
 		// Context::GetConstantBuffer level of the per-geometry cb2.
 		constexpr std::uint32_t kPerGeometryConstantLevel = 2;
 
+		[[nodiscard]] constexpr bool FitsBakedPrepassLane(std::int32_t a_offset, std::uint32_t a_registers) noexcept
+		{
+			// The lane is a complete float4 in the native per-geometry constant group.
+			return a_offset >= 0 && a_offset % kPrepassLaneComponents == 0 &&
+			       static_cast<std::uint32_t>(a_offset) / kPrepassLaneComponents < a_registers;
+		}
+
+		static_assert(FitsBakedPrepassLane(4, 2));
+		static_assert(!FitsBakedPrepassLane(4, 1));
+		static_assert(!FitsBakedPrepassLane(5, 2));
+		static_assert(!FitsBakedPrepassLane(-1, 2));
+		static_assert(FitsBakedPrepassLane(0, 0x40000000U));
+
 		struct PrepassLaneRequest
 		{
 			PrepassBakePath path;
 			RE::BSRenderPass* pass;
+			const RE::BSShader* shader;
+			const RE::BSGraphics::PixelShader* pixel;
 			std::uint32_t descriptor;
 			std::array<float, kPrepassLaneComponents> lane;
 			std::int32_t offset;  // dword offset in the pixel cb2 constants; -1 when unresolved
@@ -250,7 +265,7 @@ namespace cs::engine
 				return -1;
 			// Table bytes are dword offsets; 0xFF marks a constant the variant does not have.
 			const auto flags = static_cast<std::uint8_t>(a_pixel->constantTable[kPrepassMaterialFlagsSlot]);
-			return flags != 0xFF && flags >= 4 ? flags - 4 : -1;
+			return flags != 0xFF && flags >= 4 && flags % kPrepassLaneComponents == 0 ? flags - 4 : -1;
 		}
 
 		void CountLane(bool a_baked, std::uint32_t a_descriptor, std::int32_t a_offset) noexcept
@@ -281,12 +296,15 @@ namespace cs::engine
 			RE::BSRenderPass* a_pass,
 			PrepassBakePath a_path) noexcept
 		{
+			const auto* pixel = FindPrepassPixelShader(a_shader, a_pass->passEnum);
 			PrepassLaneRequest request{
 				.path = a_path,
 				.pass = a_pass,
+				.shader = a_shader,
+				.pixel = pixel,
 				.descriptor = a_pass->passEnum,
 				.lane = {},
-				.offset = PrepassLaneOffset(FindPrepassPixelShader(a_shader, a_pass->passEnum)),
+				.offset = PrepassLaneOffset(pixel),
 				.writeLane = true
 			};
 			PrepassDrawContext draw(a_pass, a_path);
@@ -386,7 +404,7 @@ namespace cs::engine
 				std::uint32_t a_level)
 			{
 				auto* group = func(a_renderer, a_pixel, a_level);
-				if (a_level == kPerGeometryConstantLevel)
+				if (a_level == kPerGeometryConstantLevel && t_prepassLane && t_prepassLane->pixel == a_pixel)
 					WriteImmediateLane(group);
 				return group;
 			}
@@ -420,7 +438,7 @@ namespace cs::engine
 					return func(a_self, a_pass);
 				auto request = (g_prepassLaneActive && (a_pass->passEnum & kPrepassLandscapeBit) == 0) ?
 				                   MakePrepassLaneRequest(a_self, a_pass, PrepassBakePath::kCommandBuffer) :
-				                   PrepassLaneRequest{ .path = PrepassBakePath::kCommandBuffer, .pass = a_pass, .descriptor = a_pass->passEnum, .lane = {}, .offset = -1, .writeLane = false };
+				                   PrepassLaneRequest{ .path = PrepassBakePath::kCommandBuffer, .pass = a_pass, .shader = a_self, .pixel = nullptr, .descriptor = a_pass->passEnum, .lane = {}, .offset = -1, .writeLane = false };
 				const util::ScopedValue scope{ t_prepassLane, &request };
 				return func(a_self, a_pass);
 			}
@@ -435,15 +453,15 @@ namespace cs::engine
 				RE::BSShader::BuildCommandBufferParam& a_param)
 			{
 				const auto* request = t_prepassLane;
-				const auto* pass = request && request->path == PrepassBakePath::kCommandBuffer ? request->pass : nullptr;
+				const bool matchingScope = request && request->path == PrepassBakePath::kCommandBuffer && request->shader == a_self;
+				const auto* pass = matchingScope ? request->pass : nullptr;
 				for (std::size_t i = 0; i < g_commandBufferObserverCount; ++i) {
 					const auto& observer = g_commandBufferObservers[i];
 					if (observer.callback && observer.owner)
 						observer.callback(const_cast<RE::BSRenderPass*>(pass), nullptr, observer.context, true);
 				}
-				if (request && request->path == PrepassBakePath::kCommandBuffer && request->writeLane) {
-					const bool fits = request->offset >= 0 && a_param.pixelConstants &&
-					                  static_cast<std::uint32_t>(request->offset) + kPrepassLaneComponents <= a_param.pixelRegisters * 4;
+				if (matchingScope && request->writeLane) {
+					const bool fits = a_param.pixelConstants && FitsBakedPrepassLane(request->offset, a_param.pixelRegisters);
 					if (fits)
 						std::ranges::copy(request->lane, a_param.pixelConstants + request->offset);
 					CountLane(fits, request->descriptor, request->offset);

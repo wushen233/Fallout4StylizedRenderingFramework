@@ -1,0 +1,29 @@
+# V4-24 Material Payload Blocker Report
+
+## Lane audit
+
+| Component | CPU classifier | Shader consumer and permutation |
+| --- | --- | --- |
+| X | LOD Blending, ClassifyObjectLOD / InObjectLOD | DFPrepass object LOD blending branch, gated by LOD Blending and the runtime enable flag |
+| Y | Terrain Variation, IsLandscapeTexturedMesh. Requires geometry, wrap-addressed material and a landscape diffuse texture. Excludes LOD, overlays and landscape materials | DFPrepass mesh Terrain Variation, gated by its feature, runtime enable and mesh-support setting |
+| Z | Extended Materials, IsParallaxEligible. Checks alpha-capable smoothness/specular mask format, excluding LOD and overlays | DFPrepass Extended Materials mesh parallax and its related gating; runtime EnableParallax |
+| W | Subsurface Scattering, IsHumanSkinDraw. Requires Face or SkinTint and an Actor race accepted by the SSS classifier | DFPrepass SSS profile output, on the relevant enabled SSS path |
+
+These are binary classifiers; each writes a complete float4 alongside the other registered components. A disabled Immediate classifier or an absent classifier contributes zero. Record baking evaluates registered classifiers independently of the feature's live setting, since the native record can be reused after a toggle. The new request is initialized to zeros before classification. There is no verified generic cache invalidation on material, equipment or Actor change, and a previous record can retain its original constants.
+
+The per-variant dword base comes from native PixelShader::constantTable index 8, the material-flags register offset minus four dwords. Stock non-landscape uses the preceding register as padding in the audited source layout. Landscape uses it as WetnessControl_Reflect and is excluded. Utility shaders do not establish the Prepass creator scope. The actual builder range is pixelRegisters float4 registers. V4-24 validates register alignment and compares the required register index directly against that range, avoiding overflow from multiplying the native count by four. Different shader objects entering the builder while a Prepass scope is active no longer receive its lane or pass identity.
+
+OG Immediate writes during FlushConstantGroup just before unmap. NG/AE write level 2 at GetShaderConstantGroupPS, which now requires the exact pixel-shader object from the classifier request. CommonLib's Immediate ConstantGroup exposes the buffer pointer, data pointer and whether it is a CPU work buffer, but no mapped span length. The checked builder bounds therefore do not establish Immediate span bounds. Build compatibility and existing registrations do not establish a free component across OG, NG and AE. Face SDF uses its own resources and Face branch to publish RT6; neither it nor the historical ENMS Lane V2 floating role packing supplies a free component.
+
+## Attempted routes and remaining evidence
+
+- **Bake-time.** All four components have owners. Even a seemingly inactive component can be read by a different emitted permutation or reused from a native record after a setting change. No Shoes marker was written. A separate register needs verified native table ownership and capacity before using it. First prove CPU classification, explicit zero and captured PS cb2 range at the same actual submission. Reuse of a cached, multi-view or rebuilt object must remain diagnostic until its generation contract is proven.
+- **Executor.** The accepted OG disk mapping is ID 673619, entry RVA 0x01D13A10 and file offset 0x01D12E10. The new preflight reads fixed 16-byte windows at the loaded entry and offsets +0x919 and +0x96F. It first checks committed executable image memory owned by the module and the .text bounds. The same-module unwind entry is accepted only inside .pdata. The log reports image base, RVAs, bytes and unwind bounds; it is read-only and independent from Exact Draw admission. Existing redirects and their validation are unchanged. The disk bytes and authored hook addresses establish neither active record operand nor loop boundary. No loaded OG process was available for runtime evidence. The log does not capture Record identity, the draw count per record, or nesting.
+- **Immediate alternative.** Extended Materials proves a material-wide predicate using the texture format and pass properties. SSS proves the codebase has an Actor lookup through scene geometry for skin. Neither proves an ordinary non-face Actor/shape/material association on a current native Immediate Draw. Combining those predicates without an attributable submission can select another Actor with the same material. There is no verified current non-face Immediate target.
+- **Pixel output and NPR.** Eight MRTs are occupied. No validated additional writer, shared UAV or stencil storage was established. No general material coverage or ownership is published, and existing NPR Core remains isolated. The audit and preflight add zero dispatches, draws, per-frame readbacks or GPU allocations.
+
+Next evidence step is an OG startup log with the three image windows. If these identify the original executor, inspect the loop and prove the live active-record operand at the existing Draw boundaries before adding any correlation. If the Windows unwind range splits an entry thunk and its body, follow the verified branch target within the image rather than inferring a record from draw ordinal. An independent native constant binding with a proven capacity and no permutation reader conflict remains the parallel technical alternative. The previous Face Coverage, Shoes Bake and ordinary Trace do not need to be repeated.
+
+## Verification boundary
+
+V4-23 run 47344179793 finished successfully. Lint and Windows Release passed; publication was skipped. V4-24 has no new game acceptance. The three image windows are a targeted probe, not evidence that the native record boundaries are already known.
