@@ -167,3 +167,23 @@ existing per-pixel and snapshot checks while retaining the material 1
 exclusion. WARP covers Face and Non-Face material 5, neutral and material
 1 fallback. The GPU comparison covers the real ComposeDiffuse and SSS
 integration. Final visual acceptance remains an OG runtime test.
+
+## V4-10 最终验收与冻结
+
+2026-12-04，Owner 接受 OG 1.10.163 Deferred Face SDF 实验基线。
+运行源码固定为 5e6dd2fc1d76d8a3491b83102be1264ee5658f9a，候选 v0.6.0-dev.2200。
+后续文档提交不改变运行身份。[CI 47283045606](https://github.com/wushen233/Fallout4StylizedRenderingFramework/actions/runs/47283045606)
+与 [候选包](https://github.com/wushen233/Fallout4StylizedRenderingFramework/actions/runs/47283045606/artifacts/15818190027)。
+内层 ZIP SHA-256 为 67FDAF0CCC20CB6A13A9687B2264E78ECCB7DF56EE0945B084F158AAA002BAB8。
+
+Owner 提供的独立日志核对记录 FO4CommunityShaders(20261204-072902).log
+确认 Runtime Shader 2818/2818，Ambient 四阶段最后限频样本均为 8192。
+这些是 CPU 事件计数。实机确认 Intensity 0/1/2、Normal、IBL、Color 单独及组合
+调整有效，非 Face 未观察到明显异常，Face SDF 开关正常。此前通过的 Tint、
+重启持久化及紧凑 UI 一并冻结。GPU 对照见上述 R10 EID 39219/39446。
+
+保留数学与资源合同、Shape/材质/角色身份、Direct/Tint、Independent Cascade、
+Composite Ambient、设置/UI 与 Native fallback。Ambient 近似重建原生累积环境光。
+Shadow Tint 控制替换直接光过渡。Cascade Bypass 仍是实验诊断。
+NG/AE 实机、Snapshot GPU 成本、整体性能和广泛场景稳定性尚待测量。
+下一阶段见 [V4-11 技术研究](FACE-SDF-V4-11-ENDFIELD-RESEARCH.md)。
