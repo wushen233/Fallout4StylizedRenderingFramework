@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Render/EnmsMaterialDeclaration.h"
+
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -25,9 +27,9 @@ namespace cs::engine::character_prototype
 
 	[[nodiscard]] inline bool Matches(
 		ShapeIdentity a_selected, ShapeIdentity a_observed, const WorldPublication& a_published,
-		const WorldPublication& a_current, bool a_og, bool a_opaque, bool a_faceOwnsDirect)
+		const WorldPublication& a_current, bool a_og, bool a_opaque, bool a_faceOwnsDirect, enms::MaterialRole a_role)
 	{
-		return a_og && a_opaque && !a_faceOwnsDirect &&
+		return a_og && a_opaque && !a_faceOwnsDirect && a_role == enms::MaterialRole::kClothCloth &&
 		       a_selected.actor != 0 && a_selected.shape != 0 && a_selected.material != 0 &&
 		       a_selected == a_observed && a_published == a_current &&
 		       a_current.view != 0 && a_current.generation != 0 &&

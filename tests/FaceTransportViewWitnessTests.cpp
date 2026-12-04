@@ -698,24 +698,32 @@ int main(int a_argc, char** a_argv)
 	scaled.values[0] = 1;
 	ambientDraw(scaled, scaledFace.get(), vertexSnapshot.View(3), 1, native, 0.25f, 0.25f);
 	using namespace cs::engine::character_prototype;
+	namespace enms = cs::engine::enms;
+	constexpr auto cloth = enms::Resolve("cloth.cloth").role;
+	static_assert(cloth == enms::MaterialRole::kClothCloth);
+	static_assert(enms::Resolve("face.face").role == enms::MaterialRole::kFaceFace);
+	static_assert(enms::Resolve("eye.iris").role == enms::MaterialRole::kEyeIris);
+	static_assert(enms::Resolve("metal.metal").status == enms::DeclarationStatus::kUnsupported);
+	static_assert(enms::Resolve("cloth..cloth").status == enms::DeclarationStatus::kInvalid);
 	const ShapeIdentity selected{ 1, 2, 3 };
 	const WorldPublication published{ 5, 6, 7, 1280, 720, 1920, 1080 };
-	assert(Matches(selected, selected, published, published, true, true, false));
-	assert(!Matches(selected, { 1, 9, 3 }, published, published, true, true, false));
-	assert(!Matches(selected, { 9, 2, 3 }, published, published, true, true, false));
-	assert(!Matches(selected, { 1, 2, 9 }, published, published, true, true, false));
-	assert(!Matches(selected, selected, published, published, false, true, false));
-	assert(!Matches(selected, selected, published, published, true, false, false));
-	assert(!Matches(selected, selected, published, published, true, true, true));
+	assert(Matches(selected, selected, published, published, true, true, false, cloth));
+	assert(!Matches(selected, selected, published, published, true, true, false, enms::MaterialRole::kNone));
+	assert(!Matches(selected, { 1, 9, 3 }, published, published, true, true, false, cloth));
+	assert(!Matches(selected, { 9, 2, 3 }, published, published, true, true, false, cloth));
+	assert(!Matches(selected, { 1, 2, 9 }, published, published, true, true, false, cloth));
+	assert(!Matches(selected, selected, published, published, false, true, false, cloth));
+	assert(!Matches(selected, selected, published, published, true, false, false, cloth));
+	assert(!Matches(selected, selected, published, published, true, true, true, cloth));
 	auto stale = published;
 	++stale.generation;
-	assert(!Matches(selected, selected, published, stale, true, true, false));
+	assert(!Matches(selected, selected, published, stale, true, true, false, cloth));
 	stale = published;
 	++stale.frame;
-	assert(!Matches(selected, selected, published, stale, true, true, false));
+	assert(!Matches(selected, selected, published, stale, true, true, false, cloth));
 	stale = published;
 	stale.activeWidth = stale.allocationWidth + 1;
-	assert(!Matches(selected, selected, stale, stale, true, true, false));
+	assert(!Matches(selected, selected, stale, stale, true, true, false, cloth));
 
 	const auto prototypeCode = compileDrawStage("CharacterPrototypeTestPS", "ps_5_0");
 	const auto writerCode = compileDrawStage("CharacterPrototypeOwnerPS", "ps_5_0");
@@ -772,8 +780,8 @@ int main(int a_argc, char** a_argv)
 	const std::array<float, 4> rampPrototype{ 0.375f, 0.375f, 0.4375f, 0.5f };
 	const std::array<float, 4> unlitPrototype{ 0.125f, 0.25f, 0.375f, 0.5f };
 	PrototypeConstants values{ 2, 0, 0, 0, {}, {}, { 1, 1 }, { 2, 1 }, 0, 0, 0, 0 };
-	const auto produce = [&](float a_x, float a_depth, ShapeIdentity a_shape) {
-		values.produced = Matches(selected, a_shape, fixture, fixture, true, true, false) ? 17u : 0u;
+	const auto produce = [&](float a_x, float a_depth, ShapeIdentity a_shape, enms::MaterialRole a_role = enms::MaterialRole::kClothCloth) {
+		values.produced = Matches(selected, a_shape, fixture, fixture, true, true, false, a_role) ? 17u : 0u;
 		values.depth = a_depth;
 		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
 		const D3D11_VIEWPORT producerViewport{ a_x, 0, 1, 1, 0, 1 };
@@ -792,7 +800,7 @@ int main(int a_argc, char** a_argv)
 	const auto experiment = [&](UINT a_mode, const WorldPublication& a_current, const DirectLighting& a_light,
 								const auto& a_expected, float a_offset = 0, bool a_face = false, bool a_hasResource = true) {
 		values.mode = a_mode;
-		values.token = Matches(selected, selected, fixture, a_current, true, true, a_face) && Valid(a_light) ? 17u : 0u;
+		values.token = Matches(selected, selected, fixture, a_current, true, true, a_face, cloth) && Valid(a_light) ? 17u : 0u;
 		values.direction = { a_light.toSunVS[0], a_light.toSunVS[1], a_light.toSunVS[2], 0 };
 		values.radiance = { a_light.radiance[0], a_light.radiance[1], a_light.radiance[2], 0 };
 		values.visibility = a_light.visibility;
@@ -845,7 +853,7 @@ int main(int a_argc, char** a_argv)
 		}
 		experiment(2, stalePublication, sun, nativePrototype);
 	}
-	assert(!Matches({}, {}, fixture, fixture, true, true, false));
+	assert(!Matches({}, {}, fixture, fixture, true, true, false, cloth));
 	auto blockedSun = sun;
 	blockedSun.visibility = 0;
 	experiment(2, fixture, blockedSun, unlitPrototype);
@@ -858,6 +866,8 @@ int main(int a_argc, char** a_argv)
 	values.allocation[0] = 3;
 	experiment(2, fixture, sun, nativePrototype);
 	values.allocation[0] = 2;
+	produce(0, 0.7f, selected, enms::MaterialRole::kNone);
+	experiment(2, fixture, sun, nativePrototype);
 	produce(0, 0.8f, { 1, 2, 4 });  // Changed equipped material wins and clears the token.
 	experiment(2, fixture, sun, nativePrototype);
 }
