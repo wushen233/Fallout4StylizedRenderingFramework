@@ -86,3 +86,38 @@ Tint uses DearModdingUI integer DragScalar. Drag to adjust and Ctrl-click to
 type. The editor shows a swatch and keeps the existing sRGB settings and
 per-tint reset. Modes and directional diagnostics wrap by measured host widths.
 Detailed counters are available under Detailed diagnostics.
+
+## V4-10-R8 Active render region
+
+R7 OG reported publication and Composite attempts through the sampled count of
+8,192, with zero successful Ambient CPU binds. The runtime rejection was
+texture_extent: both viewports used (0,0), 1280×720 inside a 1920×1080 allocation.
+
+FrameBuffer latches output and active render extents separately. CanonicalDepth
+allocates from the source depth and uses the latched active extent for its valid
+region. SSGI uses the same active extent for its work while keeping allocation
+size. DFComposite samples t0/t3/t4/t5/t6 with SV_POSITION.xy times b2
+VPOSOffset.xy. Its SSGI path loads NormalGloss and indirect data by integer
+screen texel. SceneViewPosition uses the shared dynamic-resolution conversion
+and canonical depth. The Face producer/consumer uses the upper-left scene texel
+grid. Temporal upscaling consumes the rendered region separately.
+
+The snapshot freezes allocation and active extent independently. The CPU
+requires equal zero-origin integer viewports inside the allocation, matching
+scissor and the current frame's latched render extent at freeze. The GPU checks
+the real payload allocation, bounds the face-marker load to the active extent
+and checks that native b2 addresses the allocation texel grid. Matching active
+and allocation sizes remains supported. Unknown mappings fall back to native.
+
+The existing capture_3 proves b2 for a native-size viewport. The scaled R7 log
+proves viewport and allocation sizes but contains no raw b2. Allocation-reciprocal
+b2 on the scaled target is therefore the coordinate contract enforced at draw
+time, and its actual value in that runtime remains to be confirmed. If CPU binds
+rise while pixels stay native, capture the scaled 2D accumulator draw with
+PS b2, b8, b12, t66, t68 and the GBuffer/SSGI SRVs for verification.
+
+CPU tests cover native and both reported scaled extents, a changed allocation,
+extent mismatch, multiple viewports and scissor rejection. WARP uses the real
+receiver and a larger allocated texture containing a stale off-region marker,
+and exercises the ambient addback. Full ComposeDiffuse integration is exercised
+by the shader compilation matrix, with pixel-level integration left to OG retest.

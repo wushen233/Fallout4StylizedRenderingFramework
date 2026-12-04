@@ -878,7 +878,7 @@ namespace cs::engine
 		winrt::com_ptr<ID3D11Buffer> constants;
 		UINT first = 0, count = 0;
 		_compositeContext->PSGetConstantBuffers1(8, 1, constants.put(), &first, &count);
-		if (constants.get() != a_constants || first != 0 || count < 2) {
+		if (constants.get() != a_constants || first != 0 || count < 3) {
 			RestoreCompositeSlots();
 			return false;
 		}

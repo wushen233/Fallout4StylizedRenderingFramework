@@ -11,6 +11,7 @@
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/FaceTransportViewWitness.h"
 #include "Render/FrameBindings.h"
+#include "Render/RenderExtents.h"
 #include "Render/RenderHooks.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjection.h"
@@ -129,6 +130,7 @@ namespace cs::engine
 			kSnapshotCreated,
 			kCompositeAttempted,
 			kSnapshotRejected,
+			kSnapshotExtentRejected,
 			kShaderRejected,
 			kResourceRejected,
 			kRasterRejected,
@@ -138,7 +140,7 @@ namespace cs::engine
 
 		void RecordAmbientStage(AmbientStage a_stage, std::uint64_t a_publication) noexcept
 		{
-			constexpr std::array names{ "requested", "snapshot_created", "composite_attempted", "snapshot_rejected", "shader_rejected",
+			constexpr std::array names{ "requested", "snapshot_created", "composite_attempted", "snapshot_rejected", "snapshot_extent_rejected", "shader_rejected",
 				"resource_rejected", "raster_rejected", "binding_rejected", "binding_success" };
 			static std::array<std::atomic_uint64_t, names.size()> counts{};
 			const auto index = static_cast<std::size_t>(a_stage);
@@ -1232,8 +1234,9 @@ namespace cs::engine
 		{
 			std::array<float, 4> values;
 			std::uint32_t valid, abi, width, height;
+			std::array<std::uint32_t, 4> activeExtent;
 		};
-		static_assert(sizeof(CompositeAmbientConstants) == 32);
+		static_assert(sizeof(CompositeAmbientConstants) == 48);
 
 		void FreezeCompositeFace(Entry& a_entry) noexcept
 		{
@@ -1256,6 +1259,13 @@ namespace cs::engine
 			snap.diffuse = face_transport::RenderTargetIdentity(targets->views[0].get(), extent.Width, extent.Height);
 			snap.secondary = face_transport::RenderTargetIdentity(targets->views[1].get(), extent.Width, extent.Height);
 			snap.raster = targets->raster;
+			const auto active = render::GetRenderResolution().render;
+			if (snap.raster.viewport.Width != static_cast<float>(active.width) ||
+				snap.raster.viewport.Height != static_cast<float>(active.height) ||
+				!face_transport::CompositeRasterMismatch(snap.raster, snap.raster, extent.Width, extent.Height).empty()) {
+				RecordAmbientStage(AmbientStage::kSnapshotExtentRejected, key.publication);
+				return;
+			}
 			winrt::com_ptr<ID3D11Device> device;
 			context->GetDevice(device.put());
 			if (!device || !snap.base || !snap.material || !snap.sourceDepth || !snap.diffuse || !snap.secondary)
@@ -1310,7 +1320,7 @@ namespace cs::engine
 			snap.payload->GetResource(payload.put());
 			context->CopyResource(payload.get(), a_entry.texture->resource.get());
 			context->CopyResource(matrixBuffer.get(), sourceMatrix);
-			const CompositeAmbientConstants constants{ g_compositeAmbient, 1, 0x46414331u, extent.Width, extent.Height };
+			const CompositeAmbientConstants constants{ g_compositeAmbient, 1, 0x46414332u, extent.Width, extent.Height, { active.width, active.height, 0, 0 } };
 			context->UpdateSubresource(snap.constants.get(), 0, nullptr, &constants, 0, 0);
 			snap.width = extent.Width;
 			snap.height = extent.Height;
@@ -1354,7 +1364,7 @@ namespace cs::engine
 		if (identity(at(0).get()).get() != snap.base.get() || identity(at(3).get()).get() != snap.material.get() ||
 			identity(at(5).get()).get() != snap.diffuse.get() || identity(at(6).get()).get() != snap.secondary.get() ||
 			identity(GetSceneDepthSRV()).get() != snap.sourceDepth.get() ||
-			!identity(at(29).get()) || !identity(at(17).get()) || at(17).get() != render::GetCanonicalSceneDepthSRV()) {
+			!identity(at(4).get()) || !identity(at(29).get()) || !identity(at(17).get()) || at(17).get() != render::GetCanonicalSceneDepthSRV()) {
 			record(AmbientStage::kResourceRejected);
 			return false;
 		}

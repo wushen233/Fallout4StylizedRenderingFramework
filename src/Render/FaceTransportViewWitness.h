@@ -100,7 +100,9 @@ namespace cs::engine::face_transport
 			return "viewport_origin";
 		if (main.Width != composite.Width || main.Height != composite.Height)
 			return "viewport_extent";
-		if (main.Width != static_cast<float>(a_width) || main.Height != static_cast<float>(a_height))
+		if (main.Width <= 0 || main.Height <= 0 || main.Width > static_cast<float>(a_width) ||
+			main.Height > static_cast<float>(a_height) || std::floor(main.Width) != main.Width ||
+			std::floor(main.Height) != main.Height)
 			return "texture_extent";
 		if (a_main.scissorEnabled != a_composite.scissorEnabled)
 			return "scissor_enable";

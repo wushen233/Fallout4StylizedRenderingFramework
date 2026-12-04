@@ -327,6 +327,16 @@ int main(int a_argc, char** a_argv)
 	assert(CompositeRasterMismatch(capturedMain, capturedComposite, 1920, 1080).empty());
 	assert(CompositeRasterMismatch(capturedMain, multipleMapping, 1920, 1080) == "invalid_viewport_or_scissor");
 	assert(CompositeRasterMismatch(capturedMain, capturedComposite, 1919, 1080) == "texture_extent");
+	for (const auto extent : { std::array{ 1280.0f, 720.0f }, std::array{ 960.0f, 540.0f } }) {
+		auto scaledMain = capturedMain;
+		auto scaledComposite = capturedComposite;
+		scaledMain.viewport.Width = scaledComposite.viewport.Width = extent[0];
+		scaledMain.viewport.Height = scaledComposite.viewport.Height = extent[1];
+		assert(CompositeRasterMismatch(scaledMain, scaledComposite, 1920, 1080).empty());
+		assert(CompositeRasterMismatch(scaledMain, scaledComposite, 1600, 900).empty());
+		assert(CompositeRasterMismatch(scaledMain, capturedComposite, 1920, 1080) == "viewport_extent");
+		assert(CompositeRasterMismatch(scaledMain, scaledComposite, 800, 450) == "texture_extent");
+	}
 	auto unsafeComposite = capturedComposite;
 	unsafeComposite.viewport.TopLeftX = 1;
 	assert(CompositeRasterMismatch(capturedMain, unsafeComposite, 1920, 1080) == "viewport_origin");
@@ -616,8 +626,9 @@ int main(int a_argc, char** a_argv)
 	{
 		std::array<float, 4> values;
 		UINT valid, abi, width, height;
+		std::array<UINT, 4> activeExtent;
 	};
-	static_assert(sizeof(AmbientConstants) == 32);
+	static_assert(sizeof(AmbientConstants) == 48);
 	shadowDesc.ByteWidth = sizeof(AmbientConstants);
 	winrt::com_ptr<ID3D11Buffer> ambientConstants;
 	assert(SUCCEEDED(device->CreateBuffer(&shadowDesc, nullptr, ambientConstants.put())));
@@ -629,15 +640,15 @@ int main(int a_argc, char** a_argv)
 	context->PSSetConstantBuffers(8, 1, &ambientBuffer);
 	context->PSSetConstantBuffers(10, 1, &ssgiBuffer);
 	const auto ambientDraw = [&](AmbientConstants a_constants, ID3D11ShaderResourceView* a_face,
-								 ID3D11ShaderResourceView* a_matrix, UINT a_ssgi, const auto& a_expected, float a_inverseWidth = 1.0f) {
-		const std::array<UINT, 4> enabled{ a_ssgi, std::bit_cast<UINT>(a_inverseWidth) };
+								 ID3D11ShaderResourceView* a_matrix, UINT a_ssgi, const auto& a_expected, float a_inverseWidth = 1.0f, float a_inverseHeight = 1.0f, float a_pixelOffset = 0.0f) {
+		const std::array<UINT, 4> enabled{ a_ssgi, std::bit_cast<UINT>(a_inverseWidth), std::bit_cast<UINT>(a_inverseHeight), std::bit_cast<UINT>(a_pixelOffset) };
 		context->UpdateSubresource(ssgiBuffer, 0, nullptr, enabled.data(), 0, 0);
 		context->UpdateSubresource(ambientBuffer, 0, nullptr, &a_constants, 0, 0);
 		context->PSSetShaderResources(66, 1, &a_face);
 		context->PSSetShaderResources(68, 1, &a_matrix);
 		draw(a_expected);
 	};
-	const AmbientConstants adjusted{ { 0.5f, 1, 1, 1 }, 1, 0x46414331u, 1, 1 };
+	const AmbientConstants adjusted{ { 0.5f, 1, 1, 1 }, 1, 0x46414332u, 1, 1, { 1, 1, 0, 0 } };
 	const std::array<float, 4> halfAmbient{ 0.125f, 0.25f, 0.375f, 0.375f };
 	ambientDraw(adjusted, face.get(), vertexSnapshot.View(3), 1, halfAmbient);
 	ambientDraw(adjusted, nonFace.get(), vertexSnapshot.View(3), 1, native);
@@ -651,4 +662,33 @@ int main(int a_argc, char** a_argv)
 	blocked = adjusted;
 	blocked.values[0] = 1.0f;
 	ambientDraw(blocked, face.get(), vertexSnapshot.View(3), 1, native);
+	// Model an upper-left 1x1 active region in a 4x4 allocation, with
+	// stale Face marker at x=1 just outside the active viewport.
+	td.Width = td.Height = 4;
+	std::array<std::array<float, 4>, 16> markers{};
+	markers[0][2] = 1.0f;
+	markers[1][2] = 1.0f;
+	const auto createScaledPayload = [&] {
+		const D3D11_SUBRESOURCE_DATA data{ markers.data(), sizeof(markers[0]) * 4, 0 };
+		winrt::com_ptr<ID3D11Texture2D> texture;
+		winrt::com_ptr<ID3D11ShaderResourceView> srv;
+		assert(SUCCEEDED(device->CreateTexture2D(&td, &data, texture.put())));
+		assert(SUCCEEDED(device->CreateShaderResourceView(texture.get(), nullptr, srv.put())));
+		return srv;
+	};
+	const auto scaledFace = createScaledPayload();
+	markers[0][2] = 0;
+	const auto scaledNonFace = createScaledPayload();
+	auto scaled = adjusted;
+	scaled.width = scaled.height = 4;
+	assert(CompositeRasterMismatch(ambientProducerRaster, ambientCompositeRaster, 4, 4).empty());
+	ambientDraw(scaled, scaledFace.get(), vertexSnapshot.View(3), 1, halfAmbient, 0.25f, 0.25f);
+	ambientDraw(scaled, scaledNonFace.get(), vertexSnapshot.View(3), 1, native, 0.25f, 0.25f);
+	ambientDraw(scaled, scaledFace.get(), vertexSnapshot.View(3), 1, native, 0.25f, 0.25f, 1);
+	ambientDraw(scaled, scaledFace.get(), vertexSnapshot.View(3), 1, native, 1, 1);
+	ambientDraw(scaled, face.get(), vertexSnapshot.View(3), 1, native, 0.25f, 0.25f);
+	ambientDraw(scaled, scaledFace.get(), vertexSnapshot.View(4), 1, native, 0.25f, 0.25f);
+	ambientDraw(scaled, scaledFace.get(), vertexSnapshot.View(3), 0, native, 0.25f, 0.25f);
+	scaled.values[0] = 1;
+	ambientDraw(scaled, scaledFace.get(), vertexSnapshot.View(3), 1, native, 0.25f, 0.25f);
 }
