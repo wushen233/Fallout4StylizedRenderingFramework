@@ -314,6 +314,14 @@ namespace cs::engine
 		}
 
 		thread_local DrawRoute t_drawRoute = DrawRoute::kNone;
+		thread_local std::optional<ScopedPixelShaderInjectionBindings>* t_compositeFlushBindings = nullptr;
+		DrawRoute EnterDrawRoute(DrawRoute a_route) noexcept
+		{
+			if (t_compositeFlushBindings && t_drawRoute == DrawRoute::kNone)
+				t_compositeFlushBindings->reset();
+			return std::exchange(t_drawRoute, a_route);
+		}
+
 		thread_local face_transport::ColorInvalidationRequest* t_colorInvalidationRequest = nullptr;
 		using ImmediateTerrainQueue = face_transport::ImmediateTerrainQueue<face_transport::ImmediateTerrainDraw>;
 		thread_local ImmediateTerrainQueue* t_immediateTerrainQueue = nullptr;
@@ -370,7 +378,7 @@ namespace cs::engine
 		{
 		public:
 			explicit DrawRouteScope(DrawRoute a_route) noexcept :
-				_previous(std::exchange(t_drawRoute, a_route)), _writer(ExactRoute(a_route)),
+				_previous(EnterDrawRoute(a_route)), _writer(ExactRoute(a_route)),
 				_previousTerrain(std::exchange(t_immediateTerrainQueue, &_terrain))
 			{
 				BeginFaceSdfReceiverRoute(a_route == DrawRoute::kTriShape);
@@ -465,6 +473,10 @@ namespace cs::engine
 		{
 			static void thunk(bool a_outputStateOnly, bool a_compute)
 			{
+				// The native fullscreen composite can flush without entering a geometry route.
+				const bool compositeFlush = t_compositeFlushBindings && t_drawRoute == DrawRoute::kNone;
+				if (compositeFlush)
+					t_compositeFlushBindings->reset();
 				const bool dispatches = g_deferredDrawAnchorInstalled && t_drawRoute != DrawRoute::kNone && t_drawRoute != DrawRoute::kCommandBuffer;
 				const bool observeWriter = face_transport::ShouldObserveImmediateWriter(a_outputStateOnly, a_compute, t_drawRoute == DrawRoute::kCommandBufferRecord);
 				const bool captureExact = RuntimeWriterScope::RegisterFlush(dispatches && observeWriter);
@@ -473,6 +485,10 @@ namespace cs::engine
 				const ScopedEngineDrawFlush flush(a_outputStateOnly, a_compute, dispatches);
 				FaceSdfReceiverFlush(!a_outputStateOnly && !a_compute);
 				func(a_outputStateOnly, a_compute);
+				if (compositeFlush && !a_outputStateOnly && !a_compute) {
+					t_compositeFlushBindings->emplace();
+					DispatchFaceSdfCompositeForBoundShader(GetImmediateContext());
+				}
 				if (g_drawProfilingInstalled && !a_outputStateOnly && !a_compute)
 					render::profiling::RecordDraw();
 				if (dispatches) {
@@ -505,7 +521,11 @@ namespace cs::engine
 			{
 				MarkRegistrationClosed();
 				Dispatch(g_preDeferredComposite, "Deferred composite pre");
-				func();
+				{
+					std::optional<ScopedPixelShaderInjectionBindings> bindings;
+					const util::ScopedValue scope{ t_compositeFlushBindings, &bindings };
+					func();
+				}
 				Dispatch(g_postDeferredComposite, "Deferred composite post");
 			}
 			static inline REL::Relocation<decltype(thunk)> func;

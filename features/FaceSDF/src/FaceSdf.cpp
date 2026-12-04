@@ -1405,8 +1405,29 @@ namespace cs::features
 		settingsRows(&Settings::directIntensity);
 		settingsRows(&Settings::shadowFloor);
 		settingsRows(&Settings::directContrast);
-		settingsRows(&Settings::litTint);
-		settingsRows(&Settings::shadowTint);
+		const auto tintEditor = [&](const char* a_label, settings::Float3& a_color) {
+			dmui::ui::TextColored(dmui::ui::Vec4{ a_color[0], a_color[1], a_color[2], 1.0f }, "%s", a_label);
+			bool changed = false;
+			bool completed = false;
+			constexpr std::array channels{ "R", "G", "B" };
+			for (std::size_t i = 0; i < channels.size(); ++i) {
+				const std::string label = std::string(channels[i]) + "##" + a_label;
+				int value = static_cast<int>(std::lround(a_color[i] * 255.0f));
+				if (dmui::ui::InputScalar(label.c_str(), &value)) {
+					a_color[i] = static_cast<float>(std::clamp(value, 0, 255)) / 255.0f;
+					changed = true;
+				}
+				completed |= dmui::ui::IsItemDeactivatedAfterEdit();
+			}
+			const std::string reset = std::string("Reset##") + a_label;
+			if (dmui::ui::Button(reset.c_str())) {
+				a_color = { 1, 1, 1 };
+				changed = completed = true;
+			}
+			edit.Apply({ changed, completed });
+		};
+		tintEditor("Lit tint (sRGB)", draft.litTint);
+		tintEditor("Shadow tint (sRGB)", draft.shadowTint);
 		dmui::ui::TextWrapped("Ambient Lighting (experimental OG + SSGI composite)");
 		settingsRows(&Settings::ambientIntensity);
 		settingsRows(&Settings::ambientNormalInfluence);

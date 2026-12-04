@@ -118,12 +118,35 @@ namespace cs::engine
 			winrt::com_ptr<ID3D11ShaderResourceView> payload, matrix;
 			winrt::com_ptr<ID3D11Buffer> constants;
 			UINT width = 0, height = 0;
-			bool consumed = false;
 		};
 		CompositeFaceSnapshot g_compositeFace;
 		std::array<float, 4> g_compositeAmbient{ 1, 1, 1, 1 };
 		bool g_compositeInside = false;
 		bool g_compositeHooks = false;
+		enum class AmbientStage
+		{
+			kRequested,
+			kSnapshotCreated,
+			kCompositeAttempted,
+			kSnapshotRejected,
+			kShaderRejected,
+			kResourceRejected,
+			kRasterRejected,
+			kBindingRejected,
+			kBindingSuccess
+		};
+
+		void RecordAmbientStage(AmbientStage a_stage, std::uint64_t a_publication) noexcept
+		{
+			constexpr std::array names{ "requested", "snapshot_created", "composite_attempted", "snapshot_rejected", "shader_rejected",
+				"resource_rejected", "raster_rejected", "binding_rejected", "binding_success" };
+			static std::array<std::atomic_uint64_t, names.size()> counts{};
+			const auto index = static_cast<std::size_t>(a_stage);
+			const auto count = counts[index].fetch_add(1, std::memory_order_relaxed) + 1;
+			if (count <= 4 || (count & (count - 1)) == 0)
+				L->info("Face SDF composite ambient: stage={} count={} publication={}", names[index], count, a_publication);
+		}
+
 		void FreezeCompositeFace(Entry& a_entry) noexcept;
 
 		void BeginCompositeFace() { g_compositeInside = true; }
@@ -1290,24 +1313,35 @@ namespace cs::engine
 			context->UpdateSubresource(snap.constants.get(), 0, nullptr, &constants, 0, 0);
 			snap.width = extent.Width;
 			snap.height = extent.Height;
-			snap.consumed = false;
 			snap.key = key;
+			RecordAmbientStage(AmbientStage::kSnapshotCreated, key.publication);
 		}
 	}
 
 	void SetFaceSdfCompositeAmbient(std::array<float, 4> a_values) noexcept
 	{
 		g_compositeAmbient = a_values;
+		if (a_values != std::array<float, 4>{ 1, 1, 1, 1 })
+			RecordAmbientStage(AmbientStage::kRequested, 0);
 	}
 
 	bool BindFaceSdfCompositeAmbient(ID3D11DeviceContext* a_context) noexcept
 	{
 		auto& snap = g_compositeFace;
 		const auto* graphics = GetGraphicsState();
-		if (!g_compositeInside || !snap.key.epoch || snap.consumed || !graphics ||
-			graphics->frameCount != snap.key.frame || !a_context || a_context != GetImmediateContext() ||
-			!IsActualFaceSdfCompositeShader(a_context))
+		if (!g_compositeInside || g_compositeAmbient == std::array<float, 4>{ 1, 1, 1, 1 })
 			return false;
+		const auto record = [&](AmbientStage a_stage) { RecordAmbientStage(a_stage, snap.key.publication); };
+		record(AmbientStage::kCompositeAttempted);
+		if (!snap.key.epoch || !graphics ||
+			graphics->frameCount != snap.key.frame || !a_context || a_context != GetImmediateContext()) {
+			record(AmbientStage::kSnapshotRejected);
+			return false;
+		}
+		if (!IsActualFaceSdfCompositeShader(a_context)) {
+			record(AmbientStage::kShaderRejected);
+			return false;
+		}
 		const auto identity = [&](ID3D11ShaderResourceView* a_view) {
 			return face_transport::ShaderResourceIdentity(a_view, snap.width, snap.height);
 		};
@@ -1319,16 +1353,20 @@ namespace cs::engine
 		if (identity(at(0).get()).get() != snap.base.get() || identity(at(3).get()).get() != snap.material.get() ||
 			identity(at(5).get()).get() != snap.diffuse.get() || identity(at(6).get()).get() != snap.secondary.get() ||
 			identity(GetSceneDepthSRV()).get() != snap.sourceDepth.get() ||
-			!identity(at(29).get()) || !identity(at(17).get()) || at(17).get() != render::GetCanonicalSceneDepthSRV() ||
-			!face_transport::ReadRasterMapping(a_context).Matches(snap.raster))
+			!identity(at(29).get()) || !identity(at(17).get()) || at(17).get() != render::GetCanonicalSceneDepthSRV()) {
+			record(AmbientStage::kResourceRejected);
 			return false;
-		snap.consumed = BindScopedFaceSdfCompositeSlots(a_context, snap.constants.get(), snap.payload.get(), snap.matrix.get());
-		if (snap.consumed) {
-			static unsigned samples = 0;
-			if (samples++ < 8)
-				L->info("Face SDF composite ambient CPU binding: publication={} epoch={} bytes={}", snap.key.publication, snap.key.epoch, std::uint64_t(snap.width) * snap.height * 4);
 		}
-		return snap.consumed;
+		if (!face_transport::ReadRasterMapping(a_context).Matches(snap.raster)) {
+			record(AmbientStage::kRasterRejected);
+			return false;
+		}
+		// A flush can precede another flush without submitting a draw. Revalidate
+		// each graphics flush in the first Composite scope. The shader always
+		// reads the original lighting accumulators; the scope never writes them.
+		const bool bound = BindScopedFaceSdfCompositeSlots(a_context, snap.constants.get(), snap.payload.get(), snap.matrix.get());
+		record(bound ? AmbientStage::kBindingSuccess : AmbientStage::kBindingRejected);
+		return bound;
 	}
 
 	void ObserveFaceSdfAccumulationDraw(ID3D11DeviceContext* a_context, bool a_shadowOnly, std::uint32_t a_descriptor) noexcept

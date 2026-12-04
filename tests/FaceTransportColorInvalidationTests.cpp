@@ -1,3 +1,4 @@
+#include "../features/FaceSDF/src/FaceSdfContract.h"
 #include "Render/EffectDecalPreservationContract.h"
 #include "Render/EffectDecalShaderMetadata.h"
 #include "Render/ExactDrawCOMBoundary.h"
@@ -680,6 +681,67 @@ float4 main(float4 p : SV_Position) : SV_Target0 {
 		}
 		context->Unmap(staging.get(), 0);
 		context->ClearState();
+		// Exercise the real direct consumer and production b8 packing. The
+		// test supplies an admitted state to isolate the direct tint lobe.
+		const auto shaderRoot = std::filesystem::path(argv[1]).parent_path().parent_path().parent_path();
+		const auto harnessPath = (shaderRoot / "FaceSdfTintTest.hlsl").string();
+		constexpr char tintSource[] = R"(
+namespace ExtendedMaterials { Texture2D<float4> ParallaxShadowTexture : register(t66); }
+#include "FO4/FaceSDF/LightConsumer.hlsli"
+float4 main(float4 p : SV_Position) : SV_Target0 {
+	uint x = (uint)p.x;
+	FaceSdfPixelState state = (FaceSdfPixelState)0;
+	state.applied = x != 3;
+	state.refine = state.applied;
+	state.factor = x == 1 ? 0.5 : x == 2 ? 0.0 : 1.0;
+	state.tintFactor = x == 0 ? 1.0 : 0.0;
+	return float4(FaceSdfApplyDirectDiffuse(1.0, 0.25, p.xyz, 0.0, state, false, false), 1.0);
+}
+)";
+		winrt::com_ptr<ID3DBlob> tintCode, tintErrors;
+		assert(SUCCEEDED(D3DCompile(tintSource, sizeof(tintSource) - 1, harnessPath.c_str(), nullptr,
+			D3D_COMPILE_STANDARD_FILE_INCLUDE, "main", "ps_5_0", 0, 0, tintCode.put(), tintErrors.put())));
+		ps = nullptr;
+		assert(SUCCEEDED(device->CreatePixelShader(tintCode->GetBufferPointer(), tintCode->GetBufferSize(), nullptr, ps.put())));
+		using namespace cs::features::face_sdf;
+		for (const auto mode : { LightingMode::kReplace, LightingMode::kHybrid }) {
+			VisualCalibration visual{};
+			visual.lightingMode = mode;
+			visual.hybridWeight = 0.5f;
+			visual.litTint = { 0.5f, 1.0f, 0.0f };
+			visual.shadowTint = { 0.0f, 0.5f, 1.0f };
+			const auto constants = MakeLightingConstants(true, true, visual);
+			D3D11_BUFFER_DESC desc{};
+			desc.ByteWidth = sizeof(constants);
+			desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+			D3D11_SUBRESOURCE_DATA init{ &constants };
+			winrt::com_ptr<ID3D11Buffer> buffer;
+			assert(SUCCEEDED(device->CreateBuffer(&desc, &init, buffer.put())));
+			auto* b8 = buffer.get();
+			context->PSSetConstantBuffers(8, 1, &b8);
+			context->RSSetState(rs.get());
+			context->RSSetViewports(1, &vp);
+			context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			context->VSSetShader(vs.get(), nullptr, 0);
+			context->PSSetShader(ps.get(), nullptr, 0);
+			context->OMSetRenderTargets(1, &rtv, nullptr);
+			context->Draw(3, 0);
+			context->OMSetRenderTargets(0, nullptr, nullptr);
+			context->CopyResource(staging.get(), output.texture.get());
+			assert(SUCCEEDED(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped)));
+			const auto* row = static_cast<const unsigned char*>(mapped.pData);
+			constexpr float linearMid = 0.21404114f;
+			constexpr std::array<std::array<float, 3>, 4> replace{ { { linearMid, 1.0f, 0.0f }, { 0.0f, linearMid * 0.5f, 0.5f },
+				{ 0.0f, 0.0f, 0.0f }, { 0.25f, 0.25f, 0.25f } } };
+			for (unsigned x = 0; x < replace.size(); ++x) {
+				for (unsigned channel = 0; channel < 3; ++channel) {
+					const float target = mode == LightingMode::kHybrid ? std::lerp(0.25f, replace[x][channel], 0.5f) : replace[x][channel];
+					assert(std::abs(row[x * 4 + channel] / 255.0f - target) <= 1.0f / 255.0f);
+				}
+			}
+			context->Unmap(staging.get(), 0);
+			context->ClearState();
+		}
 	}
 	{
 		const auto modelPath = std::filesystem::path(argv[1]).parent_path() / "StylizedAmbient.hlsli";

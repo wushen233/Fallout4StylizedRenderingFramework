@@ -891,6 +891,21 @@ namespace cs::engine
 		return t_bindings && t_bindings->BindCompositeSlots(a_context, a_constants, a_payload, a_matrix);
 	}
 
+	void DispatchFaceSdfCompositeForBoundShader(ID3D11DeviceContext* a_context) noexcept
+	{
+		const auto* bound = FindBoundPixelBinding();
+		if (!a_context || !bound || bound->target != ShaderInjectionTarget::kBsdfComposite)
+			return;
+		const util::ScopedValue scope{ t_activeVariant, bound->pixelVariant.get() };
+		// The enclosing composite path only adds the Face receiver callback.
+		for (const auto& bind : bound->published->binds) {
+			if (bind.owner && bind.owner->GetName() == "FaceSDF" && bind.owner->IsEnabled() &&
+				(bind.stages & ShaderStageBit(ShaderStage::kPixel)) != 0) {
+				render::RunRenderCallback(bind.owner, "Face SDF composite", [&] { bind.callback(a_context); });
+			}
+		}
+	}
+
 	bool IsActualFaceSdfCompositeShader(ID3D11DeviceContext* a_context) noexcept
 	{
 		const auto* bound = FindBoundPixelBinding();

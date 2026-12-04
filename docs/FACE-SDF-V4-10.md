@@ -16,3 +16,29 @@ ScreenSpaceGI::ComposeDiffuse has an explicit ambient-response overload. It clam
 The WARP test exercises the shared addback with synthetic fitted terms, including neutral, 0/0.5/1 intensity, DALC, low-direction reference, luminance-preserving neutral color, rejected receiver and separate native subtraction/AO. It does not simulate real RT6 publication or validate live IBL separation.
 
 A runtime caller still needs an independently valid Composite snapshot. The current capture demonstrates simultaneous use of the accumulator and GBuffer resources, but does not demonstrate that the producer RT6 payload is unchanged at EID 44239 or that its viewport maps identically to the producer raster. Validate those directly or freeze a guarded snapshot at the lighting boundary and validate its exact frame, viewport and view at the composite draw. Existing writers and their lifetime have not been changed.
+
+## V4-10-R6 runtime retest
+
+The OG dev.2198 report showed zero Ambient CPU bindings while the Independent
+Cascade receiver recorded 33,163 successful binds. The source had a dispatch
+gap for a fullscreen Composite that reaches SetDirtyStates outside the geometry
+Draw Route. R6 dispatches only the registered FaceSDF callback after a normal
+graphics flush in the first DeferredComposite invocation. It keeps the existing
+actual PS, snapshot, resource, raster and GPU matrix/pixel gates. A subsequent
+flush restores the previous bindings before revalidation. The callback does
+not mark a flush as a submitted draw. The first Composite post hook still
+retires the snapshot.
+
+Tint uses the existing 0–1 sRGB settings and production b8 conversion. The
+editor exposes RGB 0–255, a live color sample and per-tint reset. The current
+DearModdingUI forwarding SDK does not expose the host color picker. WARP tests
+upload the production b8 layout and invoke the real direct consumer function
+with an admitted state for both Hybrid and Replace. The test exercises
+non-neutral lit and shadow tint, zero direct response and native fallback.
+
+For the OG retest, enable preview in Replace with SSGI and IBL active. Use
+Ambient Intensity 0 and 1 at the same camera position. Check
+`snapshot_created`, `composite_attempted` and `binding_success` for the same
+publication in the log. Then test a strongly colored Lit Tint and a Shadow
+Tint with a nonzero Shadow Floor. A CPU bind does not establish pixel
+acceptance. Restart to check persistence and compare nearby non-Face geometry.
