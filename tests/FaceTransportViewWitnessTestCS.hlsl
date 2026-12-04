@@ -58,3 +58,27 @@ float4 AmbientTestPS(float4 position : SV_Position) : SV_Target0
 					  response, 1, 1, 1, nativeAmbient, nativeAmbient, nativeAmbient),
 		0.375);
 }
+
+// Isolated exercised receiver. Binding layout belongs to this fixture.
+#include "../package/Shaders/FO4/CharacterPrototype/Direct.hlsli"
+
+cbuffer CharacterPrototypeFixture : register(b9)
+{
+	uint PrototypeMode;
+	uint PrototypeMatches;
+	float PrototypeVisibility;
+	float PrototypeGeometryWeight;
+	float4 PrototypeSunDirection;
+	float4 PrototypeRadiance;
+};
+
+float4 CharacterPrototypeTestPS(float4 p : SV_Position) : SV_Target0
+{
+	// Native direct, other direct/indirect and alpha remain separately owned.
+	float3 nativeDirect = 0.25 * PrototypeRadiance.rgb * PrototypeVisibility;
+	float3 unchanged = float3(0.125, 0.25, 0.375);
+	return float4(unchanged + CharacterPrototypeSelectDirect(nativeDirect, PrototypeMode, PrototypeMatches != 0,
+								  float3(0, 0, 1), PrototypeSunDirection.xyz, PrototypeRadiance.rgb,
+								  PrototypeGeometryWeight, PrototypeVisibility),
+		0.5);
+}
