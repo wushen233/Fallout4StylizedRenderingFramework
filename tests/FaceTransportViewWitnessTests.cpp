@@ -1,3 +1,4 @@
+#include "Render/CharacterPrototypeContract.h"
 #include "Render/FaceTransportViewWitness.h"
 
 #ifdef NDEBUG
@@ -696,4 +697,69 @@ int main(int a_argc, char** a_argv)
 	ambientDraw(scaled, scaledFace.get(), vertexSnapshot.View(3), 0, native, 0.25f, 0.25f);
 	scaled.values[0] = 1;
 	ambientDraw(scaled, scaledFace.get(), vertexSnapshot.View(3), 1, native, 0.25f, 0.25f);
+	using namespace cs::engine::character_prototype;
+	const ShapeIdentity selected{ 1, 2, 3 };
+	const WorldPublication published{ 5, 6, 7, 1280, 720, 1920, 1080 };
+	assert(Matches(selected, selected, published, published, true, true, false));
+	assert(!Matches(selected, { 1, 9, 3 }, published, published, true, true, false));
+	assert(!Matches(selected, { 9, 2, 3 }, published, published, true, true, false));
+	assert(!Matches(selected, { 1, 2, 9 }, published, published, true, true, false));
+	assert(!Matches(selected, selected, published, published, false, true, false));
+	assert(!Matches(selected, selected, published, published, true, false, false));
+	assert(!Matches(selected, selected, published, published, true, true, true));
+	auto stale = published;
+	++stale.generation;
+	assert(!Matches(selected, selected, published, stale, true, true, false));
+	stale = published;
+	++stale.frame;
+	assert(!Matches(selected, selected, published, stale, true, true, false));
+	stale = published;
+	stale.activeWidth = stale.allocationWidth + 1;
+	assert(!Matches(selected, selected, stale, stale, true, true, false));
+
+	const auto prototypeCode = compileDrawStage("CharacterPrototypeTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> prototypePs;
+	assert(SUCCEEDED(device->CreatePixelShader(prototypeCode->GetBufferPointer(), prototypeCode->GetBufferSize(), nullptr, prototypePs.put())));
+	context->PSSetShader(prototypePs.get(), nullptr, 0);
+	struct PrototypeConstants
+	{
+		UINT mode, owns;
+		float visibility, geometry;
+		std::array<float, 4> direction, radiance;
+	};
+	static_assert(sizeof(PrototypeConstants) == 48);
+	D3D11_BUFFER_DESC prototypeDesc{};
+	prototypeDesc.ByteWidth = sizeof(PrototypeConstants);
+	prototypeDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	winrt::com_ptr<ID3D11Buffer> prototypeBuffer;
+	assert(SUCCEEDED(device->CreateBuffer(&prototypeDesc, nullptr, prototypeBuffer.put())));
+	auto* prototypeCb = prototypeBuffer.get();
+	context->PSSetConstantBuffers(9, 1, &prototypeCb);
+	const auto experiment = [&](UINT a_mode, bool a_owns, const DirectLighting& a_light, const auto& a_expected) {
+		const bool owns = a_owns && Valid(a_light);
+		const PrototypeConstants experimentValues{ a_mode, owns ? 1u : 0u, a_light.visibility, a_light.geometryWeight,
+			{ a_light.toSunVS[0], a_light.toSunVS[1], a_light.toSunVS[2], 0 },
+			{ a_light.radiance[0], a_light.radiance[1], a_light.radiance[2], 0 } };
+		context->UpdateSubresource(prototypeCb, 0, nullptr, &experimentValues, 0, 0);
+		draw(a_expected);
+	};
+	const auto sun = Adapt({ 1, 0, 0 },
+		{ { { 0, 0, -1 }, { 0, 1, 0 }, { 1, 0, 0 } } }, { 1, 0.5f, 0.25f }, 0.5f, 0.5f);
+	assert(Valid(sun));
+	const std::array<float, 4> nativePrototype{ 0.25f, 0.3125f, 0.40625f, 0.5f };
+	const std::array<float, 4> rampPrototype{ 0.375f, 0.375f, 0.4375f, 0.5f };
+	const std::array<float, 4> unlitPrototype{ 0.125f, 0.25f, 0.375f, 0.5f };
+	experiment(0, true, sun, nativePrototype);
+	experiment(1, true, sun, nativePrototype);
+	experiment(2, false, sun, nativePrototype);
+	experiment(2, true, sun, rampPrototype);
+	auto blockedSun = sun;
+	blockedSun.visibility = 0;
+	experiment(2, true, blockedSun, unlitPrototype);
+	auto reversedSun = sun;
+	reversedSun.toSunVS[2] = -1;
+	experiment(2, true, reversedSun, unlitPrototype);
+	auto invalidSun = sun;
+	invalidSun.toSunVS[2] = 0;
+	experiment(2, true, invalidSun, nativePrototype);
 }
