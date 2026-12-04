@@ -14,7 +14,7 @@ The disabled path does not allocate or scan the native list, submit GPU work, or
 
 The existing RT7 format is R8_UNORM and its red component carries the SSS profile. Extending it requires proof that every depth-winning writer overwrites the new marker, while known alpha discard, blend, decal, equal-depth and resource transitions preserve its semantics. A plain class-5 DFLight test still admits the documented blend alias; Face marker absence still cannot certify body skin. Thus the candidate has no new material ownership GPU bindings and no live NPR. The accepted isolated V4-26 replay is retained. The grazing-angle and resource-use event enumeration requested for extended visual validation were not completed in this candidate.
 
-The dev.149 log shows CreatePixelShaderHook Detours error 8 followed by the documented slot-15 vtable fallback in the existing hook wrapper. It also shows the captured run compiled 2818 variants with zero failures. Those facts establish successful fallback selection and shader compilation, but do not establish observation coverage for every device creation route. No Exact Draw gate uses the fallback as authorization.
+The dev.149 log shows CreatePixelShaderHook Detours error 8 followed by the documented slot-15 vtable fallback in the existing hook wrapper. The dev.149 startup processed 2,796 variants: 0 compiled, 2,796 cache hits and 0 failures. Those facts establish fallback selection and cache reuse, but do not establish observation coverage for every device creation route. No Exact Draw gate uses the fallback as authorization.
 
 ## Concentrated OG test
 

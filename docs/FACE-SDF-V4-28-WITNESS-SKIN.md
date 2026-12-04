@@ -23,3 +23,13 @@ The replay compiler now bounds the geometry divisor by 0.025, fades from Native 
 ## Concentrated OG test
 
 Use the source-verified candidate in an independent overlay. Start with F4SRF_OG_REPLAY_SLOTS=1 and SR/FG off. Load the existing scene with Shoes equipped, then Arm / reset OG replay slot sampling in Character Inspector. Capture the new target lines and stop the sampler. In the same session the independent execute-breakpoint check can corroborate current record and slot. No startup dump, prior Face Coverage reacquisition, equipment re-bake or new RDC is needed for this step.
+
+## dev.151 live validation
+
+The owner armed the sampler on OG 1.10.163 in the existing Shoes scene. The verified dev.151 archive and independent overlay matched on all 229 archive files. The replay-slots process opt-in was present and the executor-body dump was absent.
+
+The sample reached its 64-candidate budget. All 64 indexed count-30120 candidates had an available schedule and matched both arguments and record snapshot. No rejected candidates were logged. There were 64 target-bearing scopes, 63 with equal full observed/predicted counts. Scope 2003 stopped recording after 20 of 38 predictions when the sample budget reached 64. The highest observed prediction count was 65. The 3/128/192 limits were sufficient for these sampled candidate scopes. Other lists and different scenes remain unverified.
+
+All sampled rows used thread 27940, frames 9319–9340, and predicted slot 0. Zero-based ordinals 4, 19 and 31 occurred 21, 22 and 21 times respectively. Two predicted record addresses occurred. PS was present in 22 rows, so the aggregate is not exclusively material-pass evidence. Schedule build timing was 14/42/71 us min/median/max. Compare timing was 0/0/1 us and excludes graphics state queries and logging.
+
+The current startup log verified both original and redirected Indexed Draw windows at RVA 0x01D14329. Local capability checks found no available WinDbg/CDB installation. No independent register capture, same-submission correlation, generation confirmation or allocation lifetime witness was obtained. No breakpoint was set and the game was left running. The complete log and identity rows remain local.
