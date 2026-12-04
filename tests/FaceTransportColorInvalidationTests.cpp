@@ -710,11 +710,11 @@ float4 main(float4 p : SV_Position) : SV_Target0 {
 			visual.hybridWeight = 0.5f;
 			visual.litTint = { 0.5f, 1.0f, 0.0f };
 			visual.shadowTint = { 0.0f, 0.5f, 1.0f };
-			const auto constants = MakeLightingConstants(true, true, visual);
+			const auto tintConstants = MakeLightingConstants(true, true, visual);
 			D3D11_BUFFER_DESC desc{};
-			desc.ByteWidth = sizeof(constants);
+			desc.ByteWidth = sizeof(tintConstants);
 			desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-			D3D11_SUBRESOURCE_DATA init{ &constants };
+			D3D11_SUBRESOURCE_DATA init{ &tintConstants };
 			winrt::com_ptr<ID3D11Buffer> buffer;
 			assert(SUCCEEDED(device->CreateBuffer(&desc, &init, buffer.put())));
 			auto* b8 = buffer.get();
