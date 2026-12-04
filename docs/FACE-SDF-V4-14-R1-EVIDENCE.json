@@ -1,0 +1,79 @@
+{
+  "capture": "Fallout4_OG_0.6.0.0_20261204_174924_capture.rdc",
+  "bytes": 2907168108,
+  "api": "D3D11",
+  "renderdoc": "1.47",
+  "actions": 5066,
+  "draws": 4779,
+  "engineFrame": null,
+  "queries": [
+    {
+      "query": "Prepass",
+      "matches": 0,
+      "events": []
+    },
+    {
+      "query": "Motion",
+      "matches": 1,
+      "events": [
+        {
+          "eid": 44229,
+          "name": "Upscaling::UpscaleMotionAndMasks"
+        }
+      ]
+    },
+    {
+      "query": "Shadow",
+      "matches": 26,
+      "events": [
+        {
+          "eid": 631,
+          "name": "CloudShadows/CloudDraw"
+        },
+        {
+          "eid": 632,
+          "name": "CloudShadows::ClearLayer"
+        },
+        {
+          "eid": 649,
+          "name": "CloudShadows/CloudDraw"
+        },
+        {
+          "eid": 664,
+          "name": "CloudShadows/CloudDraw"
+        },
+        {
+          "eid": 679,
+          "name": "CloudShadows/CloudDraw"
+        },
+        {
+          "eid": 694,
+          "name": "CloudShadows/CloudDraw"
+        },
+        {
+          "eid": 708,
+          "name": "CloudShadows/CloudDraw"
+        },
+        {
+          "eid": 735,
+          "name": "CloudShadows/CloudDraw"
+        }
+      ]
+    },
+    {
+      "query": "F4SRF player",
+      "matches": 0,
+      "events": []
+    }
+  ],
+  "inspector": {
+    "observations": 8192,
+    "replaySamples": 8,
+    "associated": 0,
+    "player": "00000014",
+    "shape": "Shinano_Eye",
+    "descriptor": "0x111E",
+    "profile": "eye.eyeball",
+    "frame": 26585
+  }
+}

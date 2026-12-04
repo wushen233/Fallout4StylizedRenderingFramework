@@ -439,9 +439,9 @@ namespace cs::engine
 					scope.FinishNativeDraw();
 				} else {
 					DrawRouteScope scope(Route);
-					if constexpr (Route == DrawRoute::kTriShape) {
+					if constexpr (Route == DrawRoute::kTriShape || Route == DrawRoute::kTriShapeIndexed || Route == DrawRoute::kTriShapeLargeIndices || Route == DrawRoute::kDynamicTriShape) {
 						if (const auto* state = GetGraphicsState())
-							character_inspector::MarkImmediateCandidate(std::get<0>(std::forward_as_tuple(a_args...)), state->frameCount);
+							character_inspector::MarkImmediateCandidate(std::get<0>(std::forward_as_tuple(a_args...)), state->frameCount, static_cast<unsigned>(Route));
 					}
 					func(a_this, a_args...);
 					scope.FinishNativeDraw();
