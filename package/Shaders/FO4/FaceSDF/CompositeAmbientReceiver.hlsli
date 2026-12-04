@@ -19,8 +19,10 @@ FaceSdfAmbientResponse FaceSdfCompositeAmbient(float2 pixel, float2 inverseExten
 	float4x4 worldToView, float4x4 viewToClip, float4x4 worldToClip)
 {
 	FaceSdfAmbientResponse response = { false, 1.0, 1.0, 1.0, 1.0 };
+	// Skin (material 5) receives the first Composite's diffuse adjustment
+	// before the native skin scattering path. Material 1 stays excluded.
 	if (!ScreenSpaceGI::Enabled || FaceSdfAmbientValid != 1 || FaceSdfAmbientAbi != 0x46414332u ||
-		!isfinite(material) || abs(material * 255.0 - 5.0) < 0.25 || abs(material * 255.0 - 1.0) < 0.25 ||
+		!isfinite(material) || abs(material * 255.0 - 1.0) < 0.25 ||
 		any(!isfinite(FaceSdfAmbientValues)) || any(FaceSdfAmbientValues < 0.0) ||
 		any(FaceSdfAmbientValues > float4(2, 1, 1, 1)))
 		return response;

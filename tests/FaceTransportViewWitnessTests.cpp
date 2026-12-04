@@ -632,7 +632,7 @@ int main(int a_argc, char** a_argv)
 	shadowDesc.ByteWidth = sizeof(AmbientConstants);
 	winrt::com_ptr<ID3D11Buffer> ambientConstants;
 	assert(SUCCEEDED(device->CreateBuffer(&shadowDesc, nullptr, ambientConstants.put())));
-	shadowDesc.ByteWidth = 16;
+	shadowDesc.ByteWidth = 32;
 	winrt::com_ptr<ID3D11Buffer> ssgiEnabled;
 	assert(SUCCEEDED(device->CreateBuffer(&shadowDesc, nullptr, ssgiEnabled.put())));
 	auto* ambientBuffer = ambientConstants.get();
@@ -640,8 +640,8 @@ int main(int a_argc, char** a_argv)
 	context->PSSetConstantBuffers(8, 1, &ambientBuffer);
 	context->PSSetConstantBuffers(10, 1, &ssgiBuffer);
 	const auto ambientDraw = [&](AmbientConstants a_constants, ID3D11ShaderResourceView* a_face,
-								 ID3D11ShaderResourceView* a_matrix, UINT a_ssgi, const auto& a_expected, float a_inverseWidth = 1.0f, float a_inverseHeight = 1.0f, float a_pixelOffset = 0.0f) {
-		const std::array<UINT, 4> enabled{ a_ssgi, std::bit_cast<UINT>(a_inverseWidth), std::bit_cast<UINT>(a_inverseHeight), std::bit_cast<UINT>(a_pixelOffset) };
+								 ID3D11ShaderResourceView* a_matrix, UINT a_ssgi, const auto& a_expected, float a_inverseWidth = 1.0f, float a_inverseHeight = 1.0f, float a_pixelOffset = 0.0f, float a_material = 0.0f) {
+		const std::array<UINT, 8> enabled{ a_ssgi, std::bit_cast<UINT>(a_inverseWidth), std::bit_cast<UINT>(a_inverseHeight), std::bit_cast<UINT>(a_pixelOffset), std::bit_cast<UINT>(a_material) };
 		context->UpdateSubresource(ssgiBuffer, 0, nullptr, enabled.data(), 0, 0);
 		context->UpdateSubresource(ambientBuffer, 0, nullptr, &a_constants, 0, 0);
 		context->PSSetShaderResources(66, 1, &a_face);
@@ -651,6 +651,10 @@ int main(int a_argc, char** a_argv)
 	const AmbientConstants adjusted{ { 0.5f, 1, 1, 1 }, 1, 0x46414332u, 1, 1, { 1, 1, 0, 0 } };
 	const std::array<float, 4> halfAmbient{ 0.125f, 0.25f, 0.375f, 0.375f };
 	ambientDraw(adjusted, face.get(), vertexSnapshot.View(3), 1, halfAmbient);
+	constexpr float skin = 5.0f / 255.0f;
+	ambientDraw(adjusted, face.get(), vertexSnapshot.View(3), 1, halfAmbient, 1, 1, 0, skin);
+	ambientDraw(adjusted, nonFace.get(), vertexSnapshot.View(3), 1, native, 1, 1, 0, skin);
+	ambientDraw(adjusted, face.get(), vertexSnapshot.View(3), 1, native, 1, 1, 0, 1.0f / 255.0f);
 	ambientDraw(adjusted, nonFace.get(), vertexSnapshot.View(3), 1, native);
 	ambientDraw(adjusted, face.get(), vertexSnapshot.View(4), 1, native);
 	ambientDraw(adjusted, nullptr, vertexSnapshot.View(3), 1, native);
@@ -661,6 +665,7 @@ int main(int a_argc, char** a_argv)
 	ambientDraw(blocked, face.get(), vertexSnapshot.View(3), 1, native);
 	blocked = adjusted;
 	blocked.values[0] = 1.0f;
+	ambientDraw(blocked, face.get(), vertexSnapshot.View(3), 1, native, 1, 1, 0, skin);
 	ambientDraw(blocked, face.get(), vertexSnapshot.View(3), 1, native);
 	// Model an upper-left 1x1 active region in a 4x4 allocation, with
 	// stale Face marker at x=1 just outside the active viewport.

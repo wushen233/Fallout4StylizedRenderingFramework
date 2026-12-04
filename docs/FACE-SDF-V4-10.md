@@ -121,3 +121,49 @@ extent mismatch, multiple viewports and scissor rejection. WARP uses the real
 receiver and a larger allocated texture containing a stale off-region marker,
 and exercises the ambient addback. Full ComposeDiffuse integration is exercised
 by the shader compilation matrix, with pixel-level integration left to OG retest.
+
+## V4-10-R9 / R10 Material 5
+
+Capture Fallout4_OG_0.6.0.0_20261204_141553_capture_2.rdc, RenderDoc 1.47,
+first Composite EID 39219, DFComposite.PS ResourceId 53766. The allocation
+was 1920×1080 and the active region 1280×720. b2, b8, b12, t66 and t68 passed
+the draw-time inspection. All 5,458 active Face markers were on material 5,
+which the R8 shader explicitly excluded.
+
+Material 5 skips the ordinary secondary/specular block but consumes
+ComposeDiffuse. The subsequent SSS passes extract and scatter the first
+Composite diffuse according to the existing skin mask and profile.
+R10 leaves the lighting producer, skin classification and SSS pipeline intact.
+
+Replay replaced only the captured first Composite PS. The replacements
+used the R8 source, the captured define list and FXC Windows SDK 10.0.26100.0.
+Experimental variants enabled material 5 and forced the four response
+values independently. A is the original captured shader, B is all ones.
+Their entire stored color target matched byte for byte at EID 39219 and
+again after the post-SSS Composite EID 39446.
+
+| Replay, first Composite | Bright Face (281,329) | Dark Face (236,319) | Changed Face / other texels |
+| --- | --- | --- | --- |
+| A / B | 1.5, .992188, .75 | .453125, .277344, .210938 | 0 / 0 |
+| Intensity 0 | .875, .53125, .375 | .106445, .027344, .000313 | 5458 / 0 |
+| Normal Influence 0 | .953125, .609375, .46875 | .173828, .09375, .074219 | 5458 / 0 |
+| IBL Influence 0 | .96875, .625, .484375 | .183594, .104492, .083984 | 5458 / 0 |
+| Color Influence 0 | 1.546875, .976562, .734375 | .492188, .273438, .1875 | 5458 / 0 |
+
+The Non-Face sample (318,329) remained (.1875,.162109,.183594) in all
+comparisons. At EID 39446 the Intensity 0 case still changed all Face
+texels and 30 outside the Face marker. The first Composite changed zero
+outside the marker. The later differences occur after SSS and the second
+Composite, where neighborhood sampling can spread the diffuse change.
+
+The fitted ambient RGB was approximately (.641,.469,.383) on the bright
+sample and (.355,.266,.227) on the dark sample. Multi-bounce AO RGB was
+approximately (.984,.977,.969) and (.977,.945,.922). Bounce RGB remained
+below .0015 per channel in these samples. Diagnostic values were stored
+through the R11G11B10 target and include its quantization.
+
+This supports the focused shader change admitting material 5 under the
+existing per-pixel and snapshot checks while retaining the material 1
+exclusion. WARP covers Face and Non-Face material 5, neutral and material
+1 fallback. The GPU comparison covers the real ComposeDiffuse and SSS
+integration. Final visual acceptance remains an OG runtime test.
