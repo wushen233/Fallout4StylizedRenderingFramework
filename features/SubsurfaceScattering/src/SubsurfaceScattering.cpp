@@ -506,6 +506,22 @@ namespace cs::features
 			dmui::ui::Text("%s", "Skin Coverage requires OG 1.10.163 and F4SRF_OG_SKIN_COVERAGE=1 at startup.");
 		else if (!CanRun())
 			dmui::ui::Text("%s", "Skin Coverage requires active Subsurface Scattering.");
+		if (_skinExperiment) {
+			constexpr std::array modes{ "Native", "Neutral", "Soft NPR", "Hard NPR" };
+			dmui::ui::Text("%s", "Experimental Skin NPR");
+			for (std::uint32_t i = 0; i < modes.size(); ++i) {
+				if (i != 0)
+					dmui::ui::SameLine();
+				if (dmui::ui::Button(modes[i]))
+					_requestedSkinLightingMode = i;
+			}
+			const auto veto = CanRun() ? engine::GetSkinLightingVeto() : engine::SkinLightingVeto::kProducerUnavailable;
+			const char* reason = veto == engine::SkinLightingVeto::kProducerUnavailable     ? "producer unavailable" :
+			                     veto == engine::SkinLightingVeto::kDecalBoundaryUnverified ? "decal boundary unverified" :
+			                                                                                  "writer coverage unverified";
+			dmui::ui::Text("Requested: %s | Effective: Native | Lighting receiver blocked: %s", modes[_requestedSkinLightingMode], reason);
+		}
+
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
 		// The mean free path member splits into a color and a distance field.

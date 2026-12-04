@@ -37,6 +37,8 @@ namespace cs::engine
 	{
 		auto* L = cs::log::Get("cs.render.prepassextratargets");
 
+		std::atomic<SkinLightingVeto> g_skinLightingVeto{ SkinLightingVeto::kProducerUnavailable };
+
 		struct Entry
 		{
 			struct Contributor
@@ -67,6 +69,7 @@ namespace cs::engine
 			bool bindingAttempted = false;
 			bool bindingConfirmed = false;
 			bool srvBindingConfirmed = false;
+			bool skinDecalBoundary = false;
 			bool contextMatches = false;
 			bool published = false;
 			bool consumerEligible = false;
@@ -302,6 +305,9 @@ namespace cs::engine
 				entry.srvBindingConfirmed = false;
 				entry.contextMatches = false;
 				entry.prepassContextIdentity = 0;
+				entry.skinDecalBoundary = false;
+				if (entry.target.coveragePreview)
+					g_skinLightingVeto.store(SkinLightingVeto::kProducerUnavailable, std::memory_order_release);
 				if (entry.target.coveragePreview)
 					render::RunRenderCallback(entry.owner, "Invalidate experimental coverage", [&] {
 						entry.target.coveragePreview(nullptr, frameSerial, 0);
@@ -582,6 +588,14 @@ namespace cs::engine
 				                     entry.bindingConfirmed && entry.texture && entry.device == GetDevice() &&
 				                     entry.resourceGeneration == entry.beginResourceGeneration &&
 				                     reinterpret_cast<std::uintptr_t>(context) == entry.prepassContextIdentity;
+				const auto veto = !current                ? SkinLightingVeto::kProducerUnavailable :
+				                  entry.skinDecalBoundary ? SkinLightingVeto::kDecalBoundaryUnverified :
+				                                            SkinLightingVeto::kWriterCoverageUnverified;
+				g_skinLightingVeto.store(veto, std::memory_order_release);
+				if (entry.producerActive)
+					CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "Skin Lighting rejected: frame={} generation={} reason={} effective=Native",
+						entry.frameSerial, entry.resourceGeneration, !current ? "producer_unavailable" : entry.skinDecalBoundary ? "decal_boundary_unverified" :
+																																   "writer_coverage_unverified");
 				if (entry.producerActive)
 					CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "Skin Coverage publication: frame={} generation={} accepted={} define_and_binding_witness={} reason={}",
 						entry.frameSerial, entry.resourceGeneration, current, entry.bindingConfirmed,
@@ -979,11 +993,21 @@ namespace cs::engine
 		}
 	}
 
+	SkinLightingVeto GetSkinLightingVeto() noexcept
+	{
+		return g_skinLightingVeto.load(std::memory_order_acquire);
+	}
+
 	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept
 	{
-		for (auto& entry : g_entries)
+		for (auto& entry : g_entries) {
+			if (entry.target.coveragePreview && entry.writing && a_event == face_transport::TerrainEvent::kDecalBoundary) {
+				entry.skinDecalBoundary = true;
+				g_skinLightingVeto.store(SkinLightingVeto::kDecalBoundaryUnverified, std::memory_order_release);
+			}
 			if (entry.sharedParallax && entry.requestRGBA8)
 				entry.passLifetime.ObserveTerrainEvent(a_event);
+		}
 	}
 
 	void NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason a_reason) noexcept

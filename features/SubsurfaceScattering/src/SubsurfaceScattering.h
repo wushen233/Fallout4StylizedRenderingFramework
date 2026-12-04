@@ -97,6 +97,7 @@ namespace cs::features
 			std::uint64_t generation;
 		};
 		bool _skinExperiment = false;
+		std::uint32_t _requestedSkinLightingMode = 0;
 		std::atomic_bool _skinCoverageSelected{};
 		std::shared_ptr<render::RgbaPreview> _skinPreview;
 		render::Extent _skinPreviewExtent{};

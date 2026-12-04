@@ -44,6 +44,13 @@ namespace cs::engine
 	};
 
 	using PrepassExtraTargetId = std::size_t;
+	enum class SkinLightingVeto : std::uint8_t
+	{
+		kProducerUnavailable,
+		kWriterCoverageUnverified,
+		kDecalBoundaryUnverified
+	};
+	[[nodiscard]] SkinLightingVeto GetSkinLightingVeto() noexcept;
 
 	// Load/OnPostPostLoad only; nullopt if the slot is taken or hooks failed.
 	[[nodiscard]] std::optional<PrepassExtraTargetId> RegisterPrepassExtraTarget(Feature& a_owner, PrepassExtraTarget a_target);

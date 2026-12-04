@@ -997,6 +997,40 @@ int main(int a_argc, char** a_argv)
 	assert(coverageBytes[1] > 200 && coverageBytes[3] == 255);
 	assert(coverageBytes[5] < 20 && coverageBytes[7] == 255);
 	context->Unmap(coverageReadback.get(), 0);
+	const auto receiverCode = compileDrawStage("SkinDirectTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> receiver;
+	assert(SUCCEEDED(device->CreatePixelShader(receiverCode->GetBufferPointer(), receiverCode->GetBufferSize(), nullptr, receiver.put())));
+	drawSkin(1, 0.8f, false, 173, 255);
+	context->OMSetDepthStencilState(nullptr, 0);
+	const auto drawReceiver = [&](UINT a_mode, bool a_certified, bool a_face, float a_nDotL, const std::array<float, 4>& a_expected) {
+		values.mode = a_mode;
+		values.token = a_certified;
+		values.face = a_face;
+		values.radiance = { 1, 1, 1, 0 };
+		values.visibility = a_nDotL;
+		values.geometry = a_nDotL;
+		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
+		auto* profile = skinSrv.get();
+		context->PSSetShaderResources(1, 1, &profile);
+		context->PSSetShader(receiver.get(), nullptr, 0);
+		draw(a_expected);
+		profile = nullptr;
+		context->PSSetShaderResources(1, 1, &profile);
+	};
+	const std::array<float, 4> nativeSkin{ 0.125f, 0.25f, 0.375f, 0.5f };
+	drawReceiver(0, true, false, 1.0f, nativeSkin);
+	drawReceiver(1, true, false, 1.0f, nativeSkin);
+	drawReceiver(2, false, false, 1.0f, nativeSkin);
+	drawReceiver(2, true, true, 1.0f, nativeSkin);
+	drawReceiver(2, true, false, -0.1f, nativeSkin);
+	drawReceiver(2, true, false, 0.001f, nativeSkin);
+	drawReceiver(2, true, false, 1.0f, { 1.0f, 0.93f, 0.83f, 0.5f });
+	drawReceiver(3, true, false, 1.0f, { 1.35f, 1.35f * 0.81f, 1.35f * 0.58f, 0.5f });
+	drawSkin(0, 0.9f, false, 173, 0);
+	context->OMSetDepthStencilState(nullptr, 0);
+	drawReceiver(3, true, false, 1.0f, nativeSkin);
+	context->ClearDepthStencilView(ownershipDsv.get(), D3D11_CLEAR_DEPTH, 0, 0);
+
 	// The shipped green-channel variant reads the real RG8 writer output.
 	drawSkin(1, 0.8f, false, 173, 255);
 	context->OMSetDepthStencilState(nullptr, 0);
