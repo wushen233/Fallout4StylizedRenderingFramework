@@ -718,16 +718,22 @@ int main(int a_argc, char** a_argv)
 	assert(!Matches(selected, selected, stale, stale, true, true, false));
 
 	const auto prototypeCode = compileDrawStage("CharacterPrototypeTestPS", "ps_5_0");
-	winrt::com_ptr<ID3D11PixelShader> prototypePs;
+	const auto writerCode = compileDrawStage("CharacterPrototypeOwnerPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> prototypePs, writerPs;
 	assert(SUCCEEDED(device->CreatePixelShader(prototypeCode->GetBufferPointer(), prototypeCode->GetBufferSize(), nullptr, prototypePs.put())));
-	context->PSSetShader(prototypePs.get(), nullptr, 0);
+	assert(SUCCEEDED(device->CreatePixelShader(writerCode->GetBufferPointer(), writerCode->GetBufferSize(), nullptr, writerPs.put())));
+
 	struct PrototypeConstants
 	{
-		UINT mode, owns;
+		UINT mode, token;
 		float visibility, geometry;
 		std::array<float, 4> direction, radiance;
+		std::array<UINT, 2> active, allocation;
+		UINT produced;
+		float depth, offset;
+		UINT face;
 	};
-	static_assert(sizeof(PrototypeConstants) == 48);
+	static_assert(sizeof(PrototypeConstants) == 80);
 	D3D11_BUFFER_DESC prototypeDesc{};
 	prototypeDesc.ByteWidth = sizeof(PrototypeConstants);
 	prototypeDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
@@ -735,31 +741,123 @@ int main(int a_argc, char** a_argv)
 	assert(SUCCEEDED(device->CreateBuffer(&prototypeDesc, nullptr, prototypeBuffer.put())));
 	auto* prototypeCb = prototypeBuffer.get();
 	context->PSSetConstantBuffers(9, 1, &prototypeCb);
-	const auto experiment = [&](UINT a_mode, bool a_owns, const DirectLighting& a_light, const auto& a_expected) {
-		const bool owns = a_owns && Valid(a_light);
-		const PrototypeConstants experimentValues{ a_mode, owns ? 1u : 0u, a_light.visibility, a_light.geometryWeight,
-			{ a_light.toSunVS[0], a_light.toSunVS[1], a_light.toSunVS[2], 0 },
-			{ a_light.radiance[0], a_light.radiance[1], a_light.radiance[2], 0 } };
-		context->UpdateSubresource(prototypeCb, 0, nullptr, &experimentValues, 0, 0);
-		draw(a_expected);
-	};
+
+	D3D11_TEXTURE2D_DESC ownershipDesc{};
+	ownershipDesc.Width = 2;
+	ownershipDesc.Height = ownershipDesc.MipLevels = ownershipDesc.ArraySize = ownershipDesc.SampleDesc.Count = 1;
+	ownershipDesc.Format = DXGI_FORMAT_R32_UINT;
+	ownershipDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	winrt::com_ptr<ID3D11Texture2D> ownership, fixtureDepth;
+	winrt::com_ptr<ID3D11RenderTargetView> ownershipRtv;
+	winrt::com_ptr<ID3D11ShaderResourceView> ownershipSrv;
+	winrt::com_ptr<ID3D11DepthStencilView> ownershipDsv;
+	assert(SUCCEEDED(device->CreateTexture2D(&ownershipDesc, nullptr, ownership.put())));
+	assert(SUCCEEDED(device->CreateRenderTargetView(ownership.get(), nullptr, ownershipRtv.put())));
+	assert(SUCCEEDED(device->CreateShaderResourceView(ownership.get(), nullptr, ownershipSrv.put())));
+	ownershipDesc.Format = DXGI_FORMAT_D32_FLOAT;
+	ownershipDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+	assert(SUCCEEDED(device->CreateTexture2D(&ownershipDesc, nullptr, fixtureDepth.put())));
+	assert(SUCCEEDED(device->CreateDepthStencilView(fixtureDepth.get(), nullptr, ownershipDsv.put())));
+	D3D11_DEPTH_STENCIL_DESC ownershipDepthDesc{};
+	ownershipDepthDesc.DepthEnable = TRUE;
+	ownershipDepthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+	ownershipDepthDesc.DepthFunc = D3D11_COMPARISON_GREATER;
+	winrt::com_ptr<ID3D11DepthStencilState> ownershipDepth;
+	assert(SUCCEEDED(device->CreateDepthStencilState(&ownershipDepthDesc, ownershipDepth.put())));
+
 	const auto sun = Adapt({ 1, 0, 0 },
 		{ { { 0, 0, -1 }, { 0, 1, 0 }, { 1, 0, 0 } } }, { 1, 0.5f, 0.25f }, 0.5f, 0.5f);
-	assert(Valid(sun));
+	const WorldPublication fixture{ 5, 6, 7, 1, 1, 2, 1 };
 	const std::array<float, 4> nativePrototype{ 0.25f, 0.3125f, 0.40625f, 0.5f };
 	const std::array<float, 4> rampPrototype{ 0.375f, 0.375f, 0.4375f, 0.5f };
 	const std::array<float, 4> unlitPrototype{ 0.125f, 0.25f, 0.375f, 0.5f };
-	experiment(0, true, sun, nativePrototype);
-	experiment(1, true, sun, nativePrototype);
-	experiment(2, false, sun, nativePrototype);
-	experiment(2, true, sun, rampPrototype);
+	PrototypeConstants values{ 2, 0, 0, 0, {}, {}, { 1, 1 }, { 2, 1 }, 0, 0, 0, 0 };
+	const auto produce = [&](float a_x, float a_depth, ShapeIdentity a_shape) {
+		values.produced = Matches(selected, a_shape, fixture, fixture, true, true, false) ? 17u : 0u;
+		values.depth = a_depth;
+		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
+		const D3D11_VIEWPORT producerViewport{ a_x, 0, 1, 1, 0, 1 };
+		context->RSSetViewports(1, &producerViewport);
+		context->OMSetDepthStencilState(ownershipDepth.get(), 0);
+		auto* outputView = ownershipRtv.get();
+		context->OMSetRenderTargets(1, &outputView, ownershipDsv.get());
+		context->PSSetShader(writerPs.get(), nullptr, 0);
+		context->Draw(3, 0);
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		context->OMSetDepthStencilState(nullptr, 0);
+		context->RSSetViewports(1, &onePixel);
+	};
+	auto* prototypeMatrix = vertexSnapshot.View(3);
+	context->PSSetShaderResources(68, 1, &prototypeMatrix);
+	const auto experiment = [&](UINT a_mode, const WorldPublication& a_current, const DirectLighting& a_light,
+								const auto& a_expected, float a_offset = 0, bool a_face = false, bool a_hasResource = true) {
+		values.mode = a_mode;
+		values.token = Matches(selected, selected, fixture, a_current, true, true, a_face) && Valid(a_light) ? 17u : 0u;
+		values.direction = { a_light.toSunVS[0], a_light.toSunVS[1], a_light.toSunVS[2], 0 };
+		values.radiance = { a_light.radiance[0], a_light.radiance[1], a_light.radiance[2], 0 };
+		values.visibility = a_light.visibility;
+		values.geometry = a_light.geometryWeight;
+		values.offset = a_offset;
+		values.face = a_face ? 1u : 0u;
+		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
+		auto* ownerView = a_hasResource ? ownershipSrv.get() : nullptr;
+		context->PSSetShaderResources(0, 1, &ownerView);
+		context->PSSetShader(prototypePs.get(), nullptr, 0);
+		draw(a_expected);
+		ownerView = nullptr;
+		context->PSSetShaderResources(0, 1, &ownerView);
+	};
+	const float clearOwnership[4]{};
+	context->ClearRenderTargetView(ownershipRtv.get(), clearOwnership);
+	context->ClearDepthStencilView(ownershipDsv.get(), D3D11_CLEAR_DEPTH, 0, 0);
+	produce(0, 0.6f, selected);
+	produce(0, 0.4f, { 9, 2, 3 });  // Occluded non-target cannot clear the winner.
+	produce(1, 0.6f, selected);     // Deliberately stale mark outside active viewport.
+	experiment(0, fixture, sun, nativePrototype);
+	experiment(1, fixture, sun, nativePrototype);
+	experiment(2, fixture, sun, rampPrototype);
+	experiment(2, fixture, sun, nativePrototype, 1);
+	experiment(2, fixture, sun, nativePrototype, 0, true);
+	experiment(2, fixture, sun, nativePrototype, 0, false, false);
+	auto differentView = original;
+	differentView[0] = -1;
+	context->UpdateSubresource(cb.get(), 0, nullptr, differentView.data(), 0, 0);
+	experiment(2, fixture, sun, nativePrototype);
+	context->UpdateSubresource(cb.get(), 0, nullptr, original.data(), 0, 0);
+	for (int mismatch = 0; mismatch < 5; ++mismatch) {
+		auto stalePublication = fixture;
+		switch (mismatch) {
+		case 0:
+			++stalePublication.frame;
+			break;
+		case 1:
+			++stalePublication.view;
+			break;
+		case 2:
+			++stalePublication.generation;
+			break;
+		case 3:
+			++stalePublication.activeWidth;
+			break;
+		case 4:
+			++stalePublication.allocationWidth;
+			break;
+		}
+		experiment(2, stalePublication, sun, nativePrototype);
+	}
+	assert(!Matches({}, {}, fixture, fixture, true, true, false));
 	auto blockedSun = sun;
 	blockedSun.visibility = 0;
-	experiment(2, true, blockedSun, unlitPrototype);
-	auto reversedSun = sun;
-	reversedSun.toSunVS[2] = -1;
-	experiment(2, true, reversedSun, unlitPrototype);
+	experiment(2, fixture, blockedSun, unlitPrototype);
 	auto invalidSun = sun;
-	invalidSun.toSunVS[2] = 0;
-	experiment(2, true, invalidSun, nativePrototype);
+	invalidSun.radiance[0] = std::numeric_limits<float>::quiet_NaN();
+	experiment(2, fixture, invalidSun, nativePrototype);
+	invalidSun = sun;
+	invalidSun.visibility = std::numeric_limits<float>::infinity();
+	experiment(2, fixture, invalidSun, nativePrototype);
+	values.allocation[0] = 3;
+	experiment(2, fixture, sun, nativePrototype);
+	values.allocation[0] = 2;
+	produce(0, 0.8f, { 1, 2, 4 });  // Changed equipped material wins and clears the token.
+	experiment(2, fixture, sun, nativePrototype);
 }

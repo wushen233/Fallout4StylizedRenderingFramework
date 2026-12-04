@@ -61,24 +61,49 @@ float4 AmbientTestPS(float4 position : SV_Position) : SV_Target0
 
 // Isolated exercised receiver. Binding layout belongs to this fixture.
 #include "../package/Shaders/FO4/CharacterPrototype/Direct.hlsli"
+#include "../package/Shaders/FO4/CharacterPrototype/Ownership.hlsli"
+Texture2D<uint> PrototypeOwners : register(t0);
 
 cbuffer CharacterPrototypeFixture : register(b9)
 {
 	uint PrototypeMode;
-	uint PrototypeMatches;
+	uint PrototypeToken;
 	float PrototypeVisibility;
 	float PrototypeGeometryWeight;
 	float4 PrototypeSunDirection;
 	float4 PrototypeRadiance;
+	uint2 PrototypeActive;
+	uint2 PrototypeAllocation;
+	uint PrototypeProducedToken;
+	float PrototypeProducerDepth;
+	float PrototypeSampleOffset;
+	uint PrototypeFaceOwner;
 };
 
 float4 CharacterPrototypeTestPS(float4 p : SV_Position) : SV_Target0
 {
-	// Native direct, other direct/indirect and alpha remain separately owned.
-	float3 nativeDirect = 0.25 * PrototypeRadiance.rgb * PrototypeVisibility;
+	// Native input is already evaluated and independent of the prototype.
+	float3 nativeDirect = float3(0.125, 0.0625, 0.03125);
+	const bool owns = CharacterPrototypeOwnsPixel(PrototypeOwners, p.xy + float2(PrototypeSampleOffset, 0),
+						  PrototypeToken, PrototypeActive, PrototypeAllocation, PrototypeFaceOwner != 0) &&
+	                  FaceSdfViewMatches(WorldToView, ViewToClip, WorldToClip);
 	float3 unchanged = float3(0.125, 0.25, 0.375);
-	return float4(unchanged + CharacterPrototypeSelectDirect(nativeDirect, PrototypeMode, PrototypeMatches != 0,
+	return float4(unchanged + CharacterPrototypeSelectDirect(nativeDirect, PrototypeMode, owns,
 								  float3(0, 0, 1), PrototypeSunDirection.xyz, PrototypeRadiance.rgb,
 								  PrototypeGeometryWeight, PrototypeVisibility),
 		0.5);
+}
+
+struct PrototypeOwnerOutput
+{
+	uint owner: SV_Target0;
+	float depth: SV_Depth;
+};
+
+PrototypeOwnerOutput CharacterPrototypeOwnerPS()
+{
+	PrototypeOwnerOutput output;
+	output.owner = PrototypeProducedToken;
+	output.depth = PrototypeProducerDepth;
+	return output;
 }
