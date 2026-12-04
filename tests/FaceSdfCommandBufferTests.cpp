@@ -32,6 +32,21 @@ namespace
 int main()
 {
 	using namespace cs::engine::character_inspector;
+	using namespace std::chrono_literals;
+	RecordObservationLifetime lifetime;
+	const auto start = RecordObservationLifetime::TimePoint{} + 1s;
+	lifetime.Arm(start);
+	assert(!lifetime.Expired(start + 89s));
+	assert(lifetime.Expired(start + 90s));
+	lifetime.Observe(start + 91s);
+	assert(!lifetime.HasObservation());  // A timed-out search cannot be revived.
+	lifetime.Arm(start);
+	lifetime.Observe(start + 80s);
+	assert(lifetime.HasObservation() && !lifetime.Expired(start + 91s));
+	lifetime.Observe(start + 800s);
+	assert(lifetime.Expired(start + 980s));  // Later callbacks do not extend retention.
+	for (unsigned mask = 0; mask < 16; ++mask)
+		assert(ValidateCaptureEvidence(mask & 1, mask & 2, mask & 4, mask & 8) == (mask == 7));
 	struct TransferCase
 	{
 		bool capture, armed, active, expired;

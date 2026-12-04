@@ -1,0 +1,32 @@
+{
+  "draw": 18986,
+  "first_lighting": 43871,
+  "vs": "ResourceId::44089",
+  "ps": "ResourceId::48126",
+  "dsv": "ResourceId::911",
+  "face": "ResourceId::111942",
+  "vs_cb_slots": [
+    "dcl_constantbuffer cb12[37] (PerFrame_CB12), immediateIndexed",
+    "dcl_constantbuffer cb1[1] (PerMaterial_CB1), immediateIndexed",
+    "dcl_constantbuffer cb10[180] (PerSkin_CB10), dynamicIndexed",
+    "dcl_constantbuffer cb9[180] (PerSkin_CB9), dynamicIndexed"
+  ],
+  "post_vs": {
+    "vertexResource": "ResourceId::1000000000000000385",
+    "vertexStride": 84,
+    "indices": 30120
+  },
+  "depth_stride": 4,
+  "pre_clear_consumer": 25709,
+  "clear_event": 25710,
+  "shoe_depth_matches_at_first_lighting": 0,
+  "shoe_coverage": 2930,
+  "native_mrt_unchanged": true,
+  "gpu_input_sha256": "e21fa36e2dc385c5ee0aaf65afc6874fb4e6ba82caad7f3e207254c9af089f4c",
+  "samples": {
+    "(480, 682)": 3,
+    "(558, 681)": 3,
+    "(525, 343)": 4,
+    "(579, 684)": 2
+  }
+}

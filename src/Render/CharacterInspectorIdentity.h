@@ -1,7 +1,9 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace cs::engine::character_inspector
 {
@@ -98,5 +100,35 @@ namespace cs::engine::character_inspector
 	[[nodiscard]] constexpr std::uint64_t RecordWatchBit(std::uintptr_t a_address)
 	{
 		return std::uint64_t{ 1 } << (((a_address >> 4) ^ (a_address >> 13)) & 63);
+	}
+
+	class RecordObservationLifetime
+	{
+	public:
+		using TimePoint = std::chrono::steady_clock::time_point;
+		void Arm(TimePoint a_now) noexcept
+		{
+			_waitEnd = a_now + std::chrono::seconds(90);
+			_observedEnd.reset();
+		}
+		void Observe(TimePoint a_now) noexcept
+		{
+			if (!_observedEnd && a_now < _waitEnd)
+				_observedEnd = a_now + std::chrono::minutes(15);
+		}
+		[[nodiscard]] bool Expired(TimePoint a_now) const noexcept
+		{
+			return a_now >= _observedEnd.value_or(_waitEnd);
+		}
+		[[nodiscard]] bool HasObservation() const noexcept { return _observedEnd.has_value(); }
+
+	private:
+		TimePoint _waitEnd{};
+		std::optional<TimePoint> _observedEnd;
+	};
+
+	[[nodiscard]] constexpr bool ValidateCaptureEvidence(bool a_fingerprint, bool a_tuple, bool a_fresh, unsigned a_drops) noexcept
+	{
+		return a_fingerprint && a_tuple && a_fresh && a_drops == 0;
 	}
 }
