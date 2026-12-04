@@ -4,6 +4,7 @@
 #	undef NDEBUG
 #endif
 
+#include <bit>
 #include <cassert>
 #include <cstdio>
 #include <d3d11shader.h>
@@ -317,7 +318,29 @@ int main(int a_argc, char** a_argv)
 	assert(!producer.Matches(ReadConsumerWitness(context.get(), kExtent, kExtent, 3)));
 	const std::array<D3D11_VIEWPORT, 2> multiple{ vp, smaller };
 	context->RSSetViewports(static_cast<UINT>(multiple.size()), multiple.data());
-	assert(!ReadRasterMapping(context.get()).valid);
+	const auto multipleMapping = ReadRasterMapping(context.get());
+	assert(!multipleMapping.valid && multipleMapping.viewportCount == 2);
+	const RasterMapping capturedMain{ .viewport = { 0, 0, 1920, 1080, 0.01f, 1 }, .valid = true };
+	auto capturedComposite = capturedMain;
+	capturedComposite.viewport.MinDepth = 0;
+	assert(!capturedMain.Matches(capturedComposite));
+	assert(CompositeRasterMismatch(capturedMain, capturedComposite, 1920, 1080).empty());
+	assert(CompositeRasterMismatch(capturedMain, multipleMapping, 1920, 1080) == "invalid_viewport_or_scissor");
+	assert(CompositeRasterMismatch(capturedMain, capturedComposite, 1919, 1080) == "texture_extent");
+	auto unsafeComposite = capturedComposite;
+	unsafeComposite.viewport.TopLeftX = 1;
+	assert(CompositeRasterMismatch(capturedMain, unsafeComposite, 1920, 1080) == "viewport_origin");
+	unsafeComposite = capturedComposite;
+	unsafeComposite.viewport.Height = 1079;
+	assert(CompositeRasterMismatch(capturedMain, unsafeComposite, 1920, 1080) == "viewport_extent");
+	unsafeComposite = capturedComposite;
+	unsafeComposite.scissorEnabled = true;
+	unsafeComposite.scissor = { 0, 0, 1920, 1080 };
+	assert(CompositeRasterMismatch(capturedMain, unsafeComposite, 1920, 1080) == "scissor_enable");
+	auto clippedMain = capturedMain;
+	clippedMain.scissorEnabled = true;
+	clippedMain.scissor = { 1, 0, 1920, 1080 };
+	assert(CompositeRasterMismatch(clippedMain, unsafeComposite, 1920, 1080) == "scissor_rect");
 	context->RSSetViewports(1, &vp);
 
 	D3D11_RASTERIZER_DESC rasterDesc{};
@@ -574,6 +597,17 @@ int main(int a_argc, char** a_argv)
 	const IndependentShadowConstants wrongAbi{ 1, 1, 1, 0 };
 	context->UpdateSubresource(reused, 0, nullptr, &wrongAbi, 0, 0);
 	draw(native);
+	auto producerViewport = onePixel;
+	producerViewport.MinDepth = 0.01f;
+	context->RSSetViewports(1, &producerViewport);
+	const auto ambientProducerRaster = ReadRasterMapping(context.get());
+	context->RSSetViewports(1, &onePixel);
+	const auto ambientCompositeRaster = ReadRasterMapping(context.get());
+	assert(!ambientProducerRaster.Matches(ambientCompositeRaster));
+	assert(CompositeRasterMismatch(ambientProducerRaster, ambientCompositeRaster, 1, 1).empty());
+	assert(ShaderResourceIdentity(face.get(), 1, 1).get() != ShaderResourceIdentity(nonFace.get(), 1, 1).get());
+	assert(!ShaderResourceIdentity(face.get(), 2, 1));
+
 	const auto ambientCode = compileDrawStage("AmbientTestPS", "ps_5_0");
 	winrt::com_ptr<ID3D11PixelShader> ambientPs;
 	assert(SUCCEEDED(device->CreatePixelShader(ambientCode->GetBufferPointer(), ambientCode->GetBufferSize(), nullptr, ambientPs.put())));
@@ -595,8 +629,8 @@ int main(int a_argc, char** a_argv)
 	context->PSSetConstantBuffers(8, 1, &ambientBuffer);
 	context->PSSetConstantBuffers(10, 1, &ssgiBuffer);
 	const auto ambientDraw = [&](AmbientConstants a_constants, ID3D11ShaderResourceView* a_face,
-								 ID3D11ShaderResourceView* a_matrix, UINT a_ssgi, const auto& a_expected) {
-		const std::array<UINT, 4> enabled{ a_ssgi };
+								 ID3D11ShaderResourceView* a_matrix, UINT a_ssgi, const auto& a_expected, float a_inverseWidth = 1.0f) {
+		const std::array<UINT, 4> enabled{ a_ssgi, std::bit_cast<UINT>(a_inverseWidth) };
 		context->UpdateSubresource(ssgiBuffer, 0, nullptr, enabled.data(), 0, 0);
 		context->UpdateSubresource(ambientBuffer, 0, nullptr, &a_constants, 0, 0);
 		context->PSSetShaderResources(66, 1, &a_face);
@@ -610,6 +644,7 @@ int main(int a_argc, char** a_argv)
 	ambientDraw(adjusted, face.get(), vertexSnapshot.View(4), 1, native);
 	ambientDraw(adjusted, nullptr, vertexSnapshot.View(3), 1, native);
 	ambientDraw(adjusted, face.get(), vertexSnapshot.View(3), 0, native);
+	ambientDraw(adjusted, face.get(), vertexSnapshot.View(3), 1, native, 0.5f);
 	auto blocked = adjusted;
 	blocked.valid = 0;
 	ambientDraw(blocked, face.get(), vertexSnapshot.View(3), 1, native);

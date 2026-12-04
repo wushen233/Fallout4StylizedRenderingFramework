@@ -1380,6 +1380,26 @@ namespace cs::features
 		settings::SettingsEdit edit{ *this };
 		const auto settingsRows = edit.Bind(_live);
 		auto& draft = settingsRows.Values();
+		DMUI_StyleMetrics style{};
+		(void)dmui::ui::GetStyleMetrics(style);
+		const auto buttonWidth = [&](const char* a_label) {
+			return dmui::ui::CalcTextSize(a_label, nullptr, true).x + 2 * style.framePadding.x;
+		};
+		const auto choiceButton = [&](const char* a_label, bool a_selected, float& a_remaining) {
+			const float width = std::min(buttonWidth(a_label), std::max(1.0f, dmui::ui::GetContentRegionAvail().x));
+			if (a_remaining >= width + style.itemSpacing.x) {
+				dmui::ui::SameLine();
+				a_remaining -= width + style.itemSpacing.x;
+			} else {
+				a_remaining = dmui::ui::GetContentRegionAvail().x - width;
+			}
+			if (a_selected)
+				dmui::ui::PushStyleColor(dmui::ui::Color::kButton, dmui::ui::GetStyleColor(dmui::ui::Color::kButtonActive));
+			const bool pressed = dmui::ui::Button(a_label, { width, 0 });
+			if (a_selected)
+				dmui::ui::PopStyleColor();
+			return pressed;
+		};
 
 		dmui::ui::TextWrapped("Persistent lighting settings");
 		settingsRows(&Settings::strengthScale);
@@ -1388,11 +1408,12 @@ namespace cs::features
 		settingsRows(&Settings::swapSides);
 		dmui::ui::TextWrapped("Experimental lighting settings");
 		settingsRows(&Settings::experimentalPreview);
+		float modeRow = -1.0f;
 		for (const auto& [label, mode] : std::array{
 				 std::pair{ "Multiply##FaceSdfLightingMode", LightingMode::kMultiply },
 				 std::pair{ "Hybrid##FaceSdfLightingMode", LightingMode::kHybrid },
 				 std::pair{ "Replace##FaceSdfLightingMode", LightingMode::kReplace } }) {
-			if (dmui::ui::Button(label)) {
+			if (choiceButton(label, draft.lightingMode == mode, modeRow)) {
 				draft.lightingMode = mode;
 				edit.Apply({ true, true });
 			}
@@ -1405,24 +1426,47 @@ namespace cs::features
 		settingsRows(&Settings::directIntensity);
 		settingsRows(&Settings::shadowFloor);
 		settingsRows(&Settings::directContrast);
+		dmui::ui::TextWrapped("Tint RGB (0-255). Drag or Ctrl-click to type.");
 		const auto tintEditor = [&](const char* a_label, settings::Float3& a_color) {
-			dmui::ui::TextColored(dmui::ui::Vec4{ a_color[0], a_color[1], a_color[2], 1.0f }, "%s", a_label);
-			bool changed = false;
-			bool completed = false;
-			constexpr std::array channels{ "R", "G", "B" };
+			const std::string reset = std::string("Reset##") + a_label;
+			const float availableTitle = dmui::ui::GetContentRegionAvail().x;
+			const float swatchSize = std::max(1.0f, std::min(dmui::ui::GetFrameHeight(), availableTitle));
+			const auto origin = dmui::ui::GetCursorScreenPos();
+			const dmui::ui::Vec2 limit{ origin.x + swatchSize, origin.y + swatchSize };
+			const auto component = [](float a_value) { return static_cast<std::uint32_t>(std::lround(a_value * 255.0f)); };
+			const auto color = 0xff000000u | component(a_color[0]) | (component(a_color[1]) << 8) | (component(a_color[2]) << 16);
+			dmui::ui::WindowDrawList().AddRectFilled(origin, limit, color);
+			dmui::ui::WindowDrawList().AddRect(origin, limit, 0xff808080u);
+			dmui::ui::Dummy({ swatchSize, swatchSize });
+			const float titleWidth = dmui::ui::CalcTextSize(a_label).x;
+			const bool inlineTitle = availableTitle >= swatchSize + style.itemSpacing.x + titleWidth;
+			if (inlineTitle)
+				dmui::ui::SameLine();
+			dmui::ui::TextWrapped("%s", a_label);
+			const float occupied = titleWidth + (inlineTitle ? swatchSize + style.itemSpacing.x : 0.0f);
+			if (availableTitle >= occupied + style.itemSpacing.x + buttonWidth(reset.c_str()))
+				dmui::ui::SameLine();
+			bool changed = dmui::ui::Button(reset.c_str());
+			bool completed = changed;
+			if (changed)
+				a_color = { 1, 1, 1 };
+
+			constexpr std::array channels{ "R %d", "G %d", "B %d" };
+			constexpr int minimum = 0, maximum = 255;
+			const float available = dmui::ui::GetContentRegionAvail().x;
+			const float preferredWidth = dmui::ui::CalcTextSize("R 255").x + 4 * style.framePadding.x;
+			const bool inlineChannels = available >= 3 * preferredWidth + 2 * style.itemSpacing.x;
 			for (std::size_t i = 0; i < channels.size(); ++i) {
-				const std::string label = std::string(channels[i]) + "##" + a_label;
+				if (i != 0 && inlineChannels)
+					dmui::ui::SameLine();
+				const auto label = std::format("##{}:{}", a_label, i);
+				dmui::ui::SetNextItemWidth(std::max(1.0f, std::min(available, preferredWidth)));
 				int value = static_cast<int>(std::lround(a_color[i] * 255.0f));
-				if (dmui::ui::InputScalar(label.c_str(), &value)) {
-					a_color[i] = static_cast<float>(std::clamp(value, 0, 255)) / 255.0f;
+				if (dmui::ui::DragScalar(label.c_str(), &value, 1.0f, &minimum, &maximum, channels[i], dmui::ui::SliderFlags::kAlwaysClamp)) {
+					a_color[i] = static_cast<float>(std::clamp(value, minimum, maximum)) / 255.0f;
 					changed = true;
 				}
 				completed |= dmui::ui::IsItemDeactivatedAfterEdit();
-			}
-			const std::string reset = std::string("Reset##") + a_label;
-			if (dmui::ui::Button(reset.c_str())) {
-				a_color = { 1, 1, 1 };
-				changed = completed = true;
 			}
 			edit.Apply({ changed, completed });
 		};
@@ -1434,14 +1478,12 @@ namespace cs::features
 		settingsRows(&Settings::iblInfluence);
 		settingsRows(&Settings::ambientColorInfluence);
 		const auto ambientStatus = std::format("Ambient successful CPU bindings this session: {}", _ambientBindings.load(std::memory_order_relaxed));
-		dmui::ui::TextWrapped("%s", ambientStatus.c_str());
 		settingsRows(&Settings::nativeWrapWeight);
 		settingsRows(&Settings::nativeFresnelWeight);
 		settingsRows(&Settings::specularWeight);
 		if (draft.experimentalPreview && draft.lightingMode != LightingMode::kMultiply)
 			settingsRows(&Settings::independentCascadeBypass);
 		const auto bindingStatus = std::format("Independent cascade successful CPU bindings this session: {}", engine::FaceSdfShadowBindingsSucceeded());
-		dmui::ui::TextWrapped("%s", bindingStatus.c_str());
 		if (dmui::ui::Button("Reset Lighting Settings")) {
 			draft = _live.DefaultSettings();
 			edit.Apply({ true, true });
@@ -1456,14 +1498,15 @@ namespace cs::features
 		const std::array debugNames{ "Off", "Consumer validity", "Applied SDF factor", "Cascade shadow visibility", "Consumer rejection reason" };
 		const auto debugIndex = static_cast<std::size_t>(diagnostics.lightingDebug);
 		dmui::ui::TextWrapped("Directional pass debug: %s", debugNames[debugIndex < debugNames.size() ? debugIndex : 0]);
+		float debugRow = -1.0f;
 		for (std::size_t i = 0; i < debugNames.size(); ++i) {
 			const auto label = std::format("{}##FaceSdfLightingDebug", debugNames[i]);
-			if (dmui::ui::Button(label.c_str())) {
+			if (choiceButton(label.c_str(), debugIndex == i, debugRow)) {
 				diagnostics.lightingDebug = static_cast<LightingDebugMode>(i);
 				changed = true;
 			}
 		}
-		if (dmui::ui::Button("Reset Diagnostics")) {
+		if (choiceButton("Reset Diagnostics", false, debugRow)) {
 			diagnostics.forceFullyLit = false;
 			diagnostics.shadowMapBypass = false;
 			diagnostics.lightingDebug = LightingDebugMode::kOff;
@@ -1478,6 +1521,10 @@ namespace cs::features
 			calibration.lightingDebug = diagnostics.lightingDebug;
 			_visualCalibration.store(std::make_shared<const face_sdf::VisualCalibration>(calibration), std::memory_order_release);
 		}
+		if (!dmui::ui::CollapsingHeader("Detailed diagnostics"))
+			return;
+		dmui::ui::TextWrapped("%s", ambientStatus.c_str());
+		dmui::ui::TextWrapped("%s", bindingStatus.c_str());
 		const auto immediateDiagnostics = std::format(
 			"Immediate: setup={} matched={} binds={}; Face descriptor/material candidates={}/{} samples={}; no-Face={} incomplete={} null pass/geometry/name={}/{}/{}; rejects shape/material/owner/race={}/{}/{}/{}; RT6 unavailable={}",
 			static_cast<unsigned long long>(_immediateSetupCalls.load(std::memory_order_relaxed)),
@@ -1497,7 +1544,7 @@ namespace cs::features
 			static_cast<unsigned long long>(_raceMismatchDraws.load(std::memory_order_relaxed)),
 			static_cast<unsigned long long>(_rt6UnavailableDraws.load(std::memory_order_relaxed)));
 		dmui::ui::TextWrapped("%s", immediateDiagnostics.c_str());
-		dmui::ui::TextDisabled(
+		dmui::ui::TextWrapped(
 			"RT6: contributor active=%s; shader callbacks=%llu; publication callbacks=%llu; debug publication accepted=%llu rejected=%llu. Counts are since startup.",
 			_transportContributorActive.load(std::memory_order_relaxed) ? "yes" : "no",
 			static_cast<unsigned long long>(_shaderBindingCallbackCalls.load(std::memory_order_relaxed)),

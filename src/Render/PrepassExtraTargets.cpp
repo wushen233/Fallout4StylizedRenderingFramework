@@ -1358,7 +1358,21 @@ namespace cs::engine
 			record(AmbientStage::kResourceRejected);
 			return false;
 		}
-		if (!face_transport::ReadRasterMapping(a_context).Matches(snap.raster)) {
+		const auto raster = face_transport::ReadRasterMapping(a_context);
+		if (const auto mismatch = face_transport::CompositeRasterMismatch(snap.raster, raster, snap.width, snap.height); !mismatch.empty()) {
+			static std::uint64_t samples = 0;
+			++samples;
+			if (samples <= 4 || (samples & (samples - 1)) == 0) {
+				const auto describe = [](const face_transport::RasterMapping& a_mapping) {
+					const auto& v = a_mapping.viewport;
+					const auto& r = a_mapping.scissor;
+					return std::format("valid={} viewport_count={} viewport=({},{},{},{},{},{}) scissor_enabled={} scissor_count={} rect=({},{},{},{})",
+						a_mapping.valid, a_mapping.viewportCount, v.TopLeftX, v.TopLeftY, v.Width, v.Height, v.MinDepth, v.MaxDepth,
+						a_mapping.scissorEnabled, a_mapping.scissorCount, r.left, r.top, r.right, r.bottom);
+				};
+				L->info("Face SDF composite raster mismatch: publication={} reason={} texture={}x{} main=[{}] composite=[{}]",
+					snap.key.publication, mismatch, snap.width, snap.height, describe(snap.raster), describe(raster));
+			}
 			record(AmbientStage::kRasterRejected);
 			return false;
 		}

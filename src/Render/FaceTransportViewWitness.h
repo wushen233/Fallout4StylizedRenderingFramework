@@ -7,6 +7,7 @@
 #include <d3d11.h>
 #include <d3d11_1.h>
 #include <limits>
+#include <string_view>
 #include <utility>
 #include <winrt/base.h>
 
@@ -75,6 +76,8 @@ namespace cs::engine::face_transport
 		D3D11_RECT scissor{};
 		bool scissorEnabled = false;
 		bool valid = false;
+		UINT viewportCount = 0;
+		UINT scissorCount = 0;
 
 		[[nodiscard]] bool Matches(const RasterMapping& a_other) const noexcept
 		{
@@ -84,6 +87,31 @@ namespace cs::engine::face_transport
 		}
 	};
 
+	// Composite samples the original lighting textures by SV_POSITION.xy.
+	// Each pass still uses its own native viewport depth transform and tests.
+	[[nodiscard]] inline std::string_view CompositeRasterMismatch(const RasterMapping& a_main,
+		const RasterMapping& a_composite, UINT a_width, UINT a_height) noexcept
+	{
+		if (!a_main.valid || !a_composite.valid)
+			return "invalid_viewport_or_scissor";
+		const auto& main = a_main.viewport;
+		const auto& composite = a_composite.viewport;
+		if (main.TopLeftX != 0 || main.TopLeftY != 0 || composite.TopLeftX != 0 || composite.TopLeftY != 0)
+			return "viewport_origin";
+		if (main.Width != composite.Width || main.Height != composite.Height)
+			return "viewport_extent";
+		if (main.Width != static_cast<float>(a_width) || main.Height != static_cast<float>(a_height))
+			return "texture_extent";
+		if (a_main.scissorEnabled != a_composite.scissorEnabled)
+			return "scissor_enable";
+		const auto& lhs = a_main.scissor;
+		const auto& rhs = a_composite.scissor;
+		if (a_main.scissorEnabled &&
+			(lhs.left != rhs.left || lhs.top != rhs.top || lhs.right != rhs.right || lhs.bottom != rhs.bottom))
+			return "scissor_rect";
+		return {};
+	}
+
 	inline RasterMapping ReadRasterMapping(ID3D11DeviceContext* a_context) noexcept
 	{
 		RasterMapping result;
@@ -91,6 +119,7 @@ namespace cs::engine::face_transport
 			return result;
 		UINT count = 0;
 		a_context->RSGetViewports(&count, nullptr);
+		result.viewportCount = count;
 		if (count != 1)
 			return result;
 		a_context->RSGetViewports(&count, &result.viewport);
@@ -110,6 +139,7 @@ namespace cs::engine::face_transport
 		if (result.scissorEnabled) {
 			count = 0;
 			a_context->RSGetScissorRects(&count, nullptr);
+			result.scissorCount = count;
 			if (count != 1)
 				return result;
 			a_context->RSGetScissorRects(&count, &result.scissor);

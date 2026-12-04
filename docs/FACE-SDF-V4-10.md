@@ -43,3 +43,46 @@ Ambient Intensity 0 and 1 at the same camera position. Check
 publication in the log. Then test a strongly colored Lit Tint and a Shadow
 Tint with a nonzero Shadow Floor. A CPU bind does not establish pixel
 acceptance. Restart to check persistence and compare nearby non-Face geometry.
+
+## V4-10-R7 Composite raster compatibility and compact controls
+
+The R6 OG retest on dev.2197 passed Face SDF, Independent Cascade (43,986
+successful CPU bindings), live Lit Tint, Shadow Tint across the direct-light
+transition, and persistence across restart. Shadow Tint colors the replacement
+direct lobe and needs nonzero direct light to contribute. R6 Ambient remained
+inactive. The runtime log at lines 518–521 shows request, snapshot creation,
+Composite attempt and raster rejection on publication 21616. The final logged
+threshold reached 16,384 in each of those stages, with zero successful Ambient
+bindings. These are sampled CPU event counters.
+
+RenderDoc 1.47 D3D11 replay of capture_3 gave the following pass state.
+
+| Event | Enabled viewports | Origin and extent | Depth range | Scissor |
+| --- | ---: | --- | --- | --- |
+| 42783 Directional Main | 1 | (0,0), 1920×1080 | 0.01–1 | Disabled |
+| 43708 Independent Cascade | 1 | (0,0), 1920×1080 | 0.01–1 | Disabled |
+| 44239 Composite | 1 | (0,0), 1920×1080 | 0–1 | Disabled |
+
+The first 192 bytes of PS b12 were identical at all three events. Composite b2
+VPOSOffset[0] was (1/1920, 1/1080, 1920, 1080). Composite RTV 536, depth 551,
+t0/3/4/5/6 resources 618/624/621/757/760, canonical depth t17 resource 26758,
+derived normal t29 resource 79 and Face payload 24543 were all 1920×1080,
+mip 0, single slice and single sample. Composite and Main had depth testing
+enabled with depth writes disabled. Independent Cascade used stencil with
+depth testing disabled. The engine keeps each pass's native depth state.
+The D3D11 viewport calculation applies MinDepth and MaxDepth to Z, and the
+Face Receiver samples the source texture by SV_POSITION.xy and checks b2 on
+the GPU. [D3D11 rasterizer viewport transform](https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-rasterizer-stage-getting-started)
+
+The Composite check accepts valid depth ranges independently when each viewport
+covers the same zero-origin texture extent and the active scissor state matches.
+Other passes retain strict raster identity. Rejections report the specific
+mapping field and the captured state of both passes. WARP replays the depth
+range difference and reads back the production Composite receiver response,
+including wrong inverse extent, wrong matrix, missing payload, Non-Face,
+SSGI off and neutral cases.
+
+Tint uses DearModdingUI integer DragScalar. Drag to adjust and Ctrl-click to
+type. The editor shows a swatch and keeps the existing sRGB settings and
+per-tint reset. Modes and directional diagnostics wrap by measured host widths.
+Detailed counters are available under Detailed diagnostics.
