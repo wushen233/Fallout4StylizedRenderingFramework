@@ -28,7 +28,7 @@ Based on [Skyrim Community Shaders](https://github.com/community-shaders/skyrim-
 
 ## F4SRF project direction
 
-This fork develops **Fallout 4 Stylized Rendering Framework (F4SRF)** on top of Community Shaders. Its long-term visual targets are both **Arknights: Endfield** and **Girls' Frontline 2: Exilium**, covering characters, world environments, and color/post-processing together. Shared rendering techniques belong to the reusable framework; style-specific models, ramps, color responses and other artistic choices belong to selectable profiles. Native rendering remains available.
+This fork develops **Fallout 4 Stylized Rendering Framework (F4SRF)** on top of Community Shaders. Its long-term visual targets are both **Arknights: Endfield** and **Girls' Frontline 2: Exilium**, covering characters, world environments, and color/post-processing together. Shared rendering techniques belong to the reusable framework; style-specific models, ramps, color responses and other artistic choices belong to selectable profiles. Native rendering remains available. **Implementation is Endfield-first:** establish and validate the Endfield rendering route using the available Fallout 4 reference case, then evaluate Exilium reuse in a later phase; the two styles need not be developed concurrently.
 
 See the [project handoff and reading order](docs/rebuild/README.md), [authoritative architecture and product goals](docs/rebuild/ARCHITECTURE.md), [roadmap](docs/rebuild/ROADMAP.md), and [research index](docs/rebuild/RESEARCH.md). Face SDF is one component, not the scope of the entire project. These are development goals, not a claim that both styles or all features are implemented.
 
