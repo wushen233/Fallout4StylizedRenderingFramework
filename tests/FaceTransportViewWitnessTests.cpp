@@ -994,4 +994,30 @@ int main(int a_argc, char** a_argv)
 	assert(coverageBytes[1] > 200 && coverageBytes[3] == 255);
 	assert(coverageBytes[5] < 20 && coverageBytes[7] == 255);
 	context->Unmap(coverageReadback.get(), 0);
+	// The shipped green-channel variant reads the real RG8 writer output.
+	drawSkin(1, 0.8f, false, 173, 255);
+	context->OMSetDepthStencilState(nullptr, 0);
+	const D3D_SHADER_MACRO skinCoverageDefines[] = { { "F4SRF_SKIN_COVERAGE", "1" }, {} };
+	winrt::com_ptr<ID3DBlob> skinCoverageCode, skinCoverageErrors;
+	assert(SUCCEEDED(D3DCompileFromFile(coveragePath.c_str(), skinCoverageDefines, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+		"main", "cs_5_0", D3DCOMPILE_WARNINGS_ARE_ERRORS, 0, skinCoverageCode.put(), skinCoverageErrors.put())));
+	winrt::com_ptr<ID3D11ComputeShader> skinCoverageShader;
+	assert(SUCCEEDED(device->CreateComputeShader(skinCoverageCode->GetBufferPointer(), skinCoverageCode->GetBufferSize(),
+		nullptr, skinCoverageShader.put())));
+	coverageSource = skinSrv.get();
+	coverageTarget = coverageUav.get();
+	context->CSSetShader(skinCoverageShader.get(), nullptr, 0);
+	context->CSSetShaderResources(0, 1, &coverageSource);
+	context->CSSetUnorderedAccessViews(0, 1, &coverageTarget, nullptr);
+	context->Dispatch(1, 1, 1);
+	coverageSource = nullptr;
+	coverageTarget = nullptr;
+	context->CSSetShader(nullptr, nullptr, 0);
+	context->CSSetShaderResources(0, 1, &coverageSource);
+	context->CSSetUnorderedAccessViews(0, 1, &coverageTarget, nullptr);
+	context->CopyResource(coverageReadback.get(), coverageOutput.get());
+	assert(SUCCEEDED(context->Map(coverageReadback.get(), 0, D3D11_MAP_READ, 0, &coverageMapping)));
+	coverageBytes = static_cast<const std::uint8_t*>(coverageMapping.pData);
+	assert(coverageBytes[1] > 200 && coverageBytes[5] < 20);
+	context->Unmap(coverageReadback.get(), 0);
 }

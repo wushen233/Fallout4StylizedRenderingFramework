@@ -6,6 +6,7 @@
 #include "Render/Extent.h"
 #include "Render/LightingRenderPasses.h"
 #include "Render/PrepassExtraTargets.h"
+#include "Render/RgbaPreview.h"
 #include "ShaderDefines.h"
 #include "SubsurfaceScatteringConstants.h"
 #include "SubsurfaceScatteringSettings.h"
@@ -35,6 +36,8 @@ namespace cs::features
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;
 		void OnRuntimeQuarantined(std::string_view, std::string_view) noexcept override { RestoreNativeControls(); }
 		void DrawSettings() override;
+		engine::ShaderDefineOptions GetShaderDefineOptions(engine::ShaderInjectionTarget) const override;
+		void OnDebugViewSelected(std::uint32_t) noexcept override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink&) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
@@ -67,7 +70,8 @@ namespace cs::features
 		{
 			kNone,
 			kMask,
-			kDiffuse
+			kDiffuse,
+			kSkinCoverage
 		};
 
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
@@ -85,6 +89,20 @@ namespace cs::features
 		static void OnLightingRenderPasses(const cs::engine::LightingRenderPassesCall&, const RE::BSShaderProperty::RenderPassArray*) noexcept;
 		void UpdateConsumer(bool a_produced);
 		FeatureDebugTexture GetDebugTexture(Preview a_view) const;
+		void PublishSkinCoverage(ID3D11ShaderResourceView*, std::uint32_t, std::uint64_t);
+		struct Coverage
+		{
+			std::shared_ptr<render::RgbaPreview> preview;
+			std::uint32_t frame;
+			std::uint64_t generation;
+		};
+		bool _skinExperiment = false;
+		std::atomic_bool _skinCoverageSelected{};
+		std::shared_ptr<render::RgbaPreview> _skinPreview;
+		render::Extent _skinPreviewExtent{};
+		winrt::com_ptr<ID3D11Device> _skinPreviewDevice;
+		winrt::com_ptr<ID3D11ComputeShader> _skinPreviewShader;
+		std::atomic<std::shared_ptr<const Coverage>> _skinPublication;
 
 		settings::LiveSettings<subsurface_scattering::kSchema> _live;
 		const Settings& _settings = _live.Get();

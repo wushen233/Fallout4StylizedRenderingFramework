@@ -33,12 +33,22 @@ namespace cs::render
 	{
 		if (!a_context || !a_shader || !a_source || !_uav)
 			return;
+		Invalidate();
 		ID3D11UnorderedAccessView* uav = _uav.get();
 		ID3D11UnorderedAccessView* const noUav = nullptr;
 		ID3D11ShaderResourceView* const noSrv = nullptr;
 		ID3D11SamplerState* const noSampler = nullptr;
 		a_context->CSSetShaderResources(0, 1, &a_source);
 		a_context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+		winrt::com_ptr<ID3D11ShaderResourceView> boundSource;
+		winrt::com_ptr<ID3D11UnorderedAccessView> boundOutput;
+		a_context->CSGetShaderResources(0, 1, boundSource.put());
+		a_context->CSGetUnorderedAccessViews(0, 1, boundOutput.put());
+		if (boundSource.get() != a_source || boundOutput.get() != uav) {
+			a_context->CSSetShaderResources(0, 1, &noSrv);
+			a_context->CSSetUnorderedAccessViews(0, 1, &noUav, nullptr);
+			return;
+		}
 		if (a_sampler)
 			a_context->CSSetSamplers(0, 1, &a_sampler);
 		a_context->CSSetShader(a_shader, nullptr, 0);

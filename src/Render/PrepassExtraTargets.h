@@ -39,6 +39,8 @@ namespace cs::engine
 		std::array<float, 4> clear{};
 		std::optional<std::uint32_t> publishSlot;  // pixel SRV slot bound after the prepass
 		std::function<bool()> active;              // evaluated once per prepass start
+		DXGI_FORMAT experimentalFormat = DXGI_FORMAT_UNKNOWN;
+		std::function<void(ID3D11ShaderResourceView*, std::uint32_t, std::uint64_t)> coveragePreview;
 	};
 
 	using PrepassExtraTargetId = std::size_t;

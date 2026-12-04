@@ -194,15 +194,26 @@ namespace cs::engine
 			}
 		}
 
+		bool SupportsExperimentalTarget(ID3D11Device* a_device, DXGI_FORMAT a_format)
+		{
+			UINT support{};
+			constexpr UINT required = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_RENDER_TARGET |
+			                          D3D11_FORMAT_SUPPORT_SHADER_LOAD | D3D11_FORMAT_SUPPORT_BLENDABLE;
+			return a_format != DXGI_FORMAT_UNKNOWN && SUCCEEDED(a_device->CheckFormatSupport(a_format, &support)) &&
+			       (support & required) == required;
+		}
+
 		bool EnsureTexture(Entry& a_entry, const RE::BSGraphics::State& a_graphics)
 		{
 			auto& texture = a_entry.texture;
 			auto* const currentDevice = GetDevice();
 			if (!currentDevice)
 				return false;
-			const auto requestedFormat = a_entry.sharedParallax ?
-			                                 (a_entry.requestRGBA8 && !a_entry.rgbaFallback ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R8_UNORM) :
-			                                 a_entry.target.format;
+			const auto experimentalFormat = a_entry.target.experimentalFormat;
+			const bool useExperiment = experimentalFormat != DXGI_FORMAT_UNKNOWN &&
+			                           SupportsExperimentalTarget(currentDevice, experimentalFormat);
+			const auto requestedFormat = useExperiment ? experimentalFormat : a_entry.sharedParallax ? (a_entry.requestRGBA8 && !a_entry.rgbaFallback ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R8_UNORM) :
+			                                                                                           a_entry.target.format;
 			if (texture && a_entry.device == currentDevice && texture->desc.Width == a_graphics.screenWidth &&
 				texture->desc.Height == a_graphics.screenHeight && texture->desc.Format == requestedFormat) {
 				winrt::com_ptr<ID3D11Device> resourceDevice;
@@ -218,7 +229,8 @@ namespace cs::engine
 					a_graphics.screenWidth, a_graphics.screenHeight, requestedFormat,
 					D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, name);
 				a_entry.device = currentDevice;
-				a_entry.target.format = requestedFormat;
+				if (!useExperiment)
+					a_entry.target.format = requestedFormat;
 				a_entry.rgbaFallback = false;
 				++a_entry.resourceGeneration;
 				a_entry.published = false;
@@ -244,6 +256,12 @@ namespace cs::engine
 				} catch (...) {
 					CS_LOG_EVERY_MS(L, 2000, spdlog::level::warn, "Shared RT6 RGBA8 and R8 fallback allocations failed.");
 				}
+			}
+			if (useExperiment) {
+				// Preserve the SSS R profile on the base allocation. Even a shader
+				// compiled with the experimental macro emits the same R value.
+				a_entry.target.experimentalFormat = DXGI_FORMAT_UNKNOWN;
+				return EnsureTexture(a_entry, a_graphics);
 			}
 			return false;
 		}
@@ -280,6 +298,10 @@ namespace cs::engine
 				entry.srvBindingConfirmed = false;
 				entry.contextMatches = false;
 				entry.prepassContextIdentity = 0;
+				if (entry.target.coveragePreview)
+					render::RunRenderCallback(entry.owner, "Invalidate experimental coverage", [&] {
+						entry.target.coveragePreview(nullptr, frameSerial, 0);
+					});
 				entry.producerSharedData = nullptr;
 				entry.producerViewAmbiguous = false;
 				entry.producerLight = {};
@@ -298,7 +320,7 @@ namespace cs::engine
 				return;
 			}
 			for (auto& entry : g_entries) {
-				if (entry.sharedParallax)
+				if (entry.sharedParallax || entry.target.coveragePreview)
 					entry.prepassContextIdentity = reinterpret_cast<std::uintptr_t>(context);
 			}
 			// The prepass renders into the target, so no stage may still sample it.
@@ -339,6 +361,8 @@ namespace cs::engine
 				context->ClearRenderTargetView(entry.texture->rtv.get(), entry.target.clear.data());
 				entry.ready = true;
 				entry.writing = true;
+				if (entry.target.coveragePreview)
+					entry.beginResourceGeneration = entry.resourceGeneration;
 				entry.frameSerial = graphics->frameCount;
 				entry.beginResourceGeneration = entry.resourceGeneration;
 				if (entry.sharedParallax) {
@@ -449,16 +473,37 @@ namespace cs::engine
 					break;
 				}
 			}
-			if (epoch == cache.epoch && resourceGeneration == cache.resourceGeneration && a_context == cache.context)
-				return;
-			cache = { epoch, resourceGeneration, a_context };
-			// FO4: extra slots follow the engine's six G-buffer targets, left as bound.
-			RebindReadyTargets(a_context, count, [](const Entry& a_entry, ID3D11RenderTargetView*& a_slot) {
-				auto* const rtv = a_entry.texture->rtv.get();
-				const bool changed = a_slot != rtv;
-				a_slot = rtv;
-				return changed;
-			});
+			if (epoch != cache.epoch || resourceGeneration != cache.resourceGeneration || a_context != cache.context) {
+				cache = { epoch, resourceGeneration, a_context };
+				// FO4: extra slots follow the engine's six G-buffer targets, left as bound.
+				RebindReadyTargets(a_context, count, [](const Entry& a_entry, ID3D11RenderTargetView*& a_slot) {
+					auto* const rtv = a_entry.texture->rtv.get();
+					const bool changed = a_slot != rtv;
+					a_slot = rtv;
+					return changed;
+				});
+			}
+			for (auto& entry : g_entries) {
+				if (!entry.target.coveragePreview || !entry.ready || !entry.writing || entry.bindingConfirmed ||
+					entry.texture->desc.Format != DXGI_FORMAT_R8G8_UNORM ||
+					reinterpret_cast<std::uintptr_t>(a_context) != entry.prepassContextIdentity ||
+					!ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kDeferredPrepass, "F4SRF_SKIN_PRODUCER_ISOLATED"))
+					continue;
+				std::array<ID3D11RenderTargetView*, kMaxRenderTargets> targets{};
+				a_context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), nullptr);
+				winrt::com_ptr<ID3D11BlendState> blend;
+				UINT sampleMask{};
+				a_context->OMGetBlendState(blend.put(), nullptr, &sampleMask);
+				D3D11_BLEND_DESC blendDesc{};
+				if (blend)
+					blend->GetDesc(&blendDesc);
+				const auto& slot = blendDesc.RenderTarget[blendDesc.IndependentBlendEnable ? entry.target.rtvSlot : 0];
+				entry.bindingConfirmed = targets[entry.target.rtvSlot] == entry.texture->rtv.get() && (sampleMask & 1) &&
+				                         (!blend || (!slot.BlendEnable && (slot.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_GREEN)));
+				for (auto* target : targets)
+					if (target)
+						target->Release();
+			}
 		}
 
 		void LogTerrainEntry(const Entry& a_entry)
@@ -525,6 +570,19 @@ namespace cs::engine
 					a_slot = nullptr;
 				return changed;
 			});
+			for (auto& entry : g_entries) {
+				if (!entry.target.coveragePreview)
+					continue;
+				const auto* graphics = GetGraphicsState();
+				const bool current = graphics && entry.frameSerial == graphics->frameCount && entry.ready &&
+				                     entry.bindingConfirmed && entry.texture && entry.device == GetDevice() &&
+				                     entry.resourceGeneration == entry.beginResourceGeneration &&
+				                     reinterpret_cast<std::uintptr_t>(context) == entry.prepassContextIdentity;
+				render::RunRenderCallback(entry.owner, "Prepass experimental coverage", [&] {
+					entry.target.coveragePreview(current ? entry.texture->srv.get() : nullptr, entry.frameSerial, entry.resourceGeneration);
+				});
+			}
+
 			for (const auto& entry : g_entries) {
 				if (!entry.ready || !entry.target.publishSlot)
 					continue;

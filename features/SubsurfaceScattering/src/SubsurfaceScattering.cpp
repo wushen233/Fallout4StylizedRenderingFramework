@@ -61,7 +61,21 @@ namespace cs::features
 			FailLoad("Subsurface Scattering shader contribution registration failed.");
 			return;
 		}
-		_profileTarget = cs::engine::RegisterPrepassExtraTarget(*this, { .name = "SubsurfaceScattering/Profile", .rtvSlot = cs::render::kSssProfileTargetSlot.first, .format = DXGI_FORMAT_R8_UNORM, .active = [this] { return CanRun(); } });
+		const auto version = REX::FModule::GetExecutingModule().GetFileVersion();
+		wchar_t experiment[2]{};
+		_skinExperiment = version[0] == 1 && version[1] == 10 && version[2] == 163 && version[3] == 0 &&
+		                  GetEnvironmentVariableW(L"F4SRF_OG_SKIN_COVERAGE", experiment, 2) == 1 && experiment[0] == L'1';
+		engine::PrepassExtraTarget profile{ .name = "SubsurfaceScattering/Profile",
+			.rtvSlot = render::kSssProfileTargetSlot.first,
+			.format = DXGI_FORMAT_R8_UNORM,
+			.active = [this] { return CanRun(); } };
+		if (_skinExperiment) {
+			profile.experimentalFormat = DXGI_FORMAT_R8G8_UNORM;
+			profile.coveragePreview = [this](auto* source, auto frame, auto generation) {
+				PublishSkinCoverage(source, frame, generation);
+			};
+		}
+		_profileTarget = engine::RegisterPrepassExtraTarget(*this, std::move(profile));
 		if (!_profileTarget || !cs::engine::RegisterPrepassDrawClassifier(*this, cs::engine::PrepassLaneComponent::kW, &sss::IsHumanSkinDraw)) {
 			FailLoad("Subsurface Scattering skin profile registration failed.");
 			return;
@@ -371,6 +385,68 @@ namespace cs::features
 		UpdateConsumer(true);
 	}
 
+	engine::ShaderDefineOptions SubsurfaceScattering::GetShaderDefineOptions(engine::ShaderInjectionTarget a_target) const
+	{
+		if (_skinExperiment && a_target == engine::ShaderInjectionTarget::kDeferredPrepass)
+			return { { "F4SRF_SKIN_PRODUCER_ISOLATED", "1" } };
+		return {};
+	}
+
+	void SubsurfaceScattering::OnDebugViewSelected(std::uint32_t) noexcept
+	{
+		_skinCoverageSelected.store(SelectedPreview() == Preview::kSkinCoverage);
+		_skinPublication.store(nullptr);
+	}
+
+	void SubsurfaceScattering::PublishSkinCoverage(ID3D11ShaderResourceView* a_source, std::uint32_t a_frame, std::uint64_t a_generation)
+	{
+		_skinPublication.store(nullptr);
+		if (!_skinCoverageSelected.load()) {
+			_skinPreview.reset();
+			_skinPreviewDevice = nullptr;
+			_skinPreviewShader = nullptr;
+			return;
+		}
+		if (!a_source || !a_generation)
+			return;
+		auto* context = engine::GetImmediateContext();
+		auto* device = engine::GetDevice();
+		const auto active = render::GetRenderResolution().render;
+		D3D11_SHADER_RESOURCE_VIEW_DESC sourceView{};
+		a_source->GetDesc(&sourceView);
+		winrt::com_ptr<ID3D11Resource> source;
+		a_source->GetResource(source.put());
+		const auto texture = source.try_as<ID3D11Texture2D>();
+		if (!context || !device || !active.IsValid() || !texture ||
+			sourceView.Format != DXGI_FORMAT_R8G8_UNORM || sourceView.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
+			return;
+		D3D11_TEXTURE2D_DESC desc{};
+		texture->GetDesc(&desc);
+		if (desc.Format != sourceView.Format || desc.SampleDesc.Count != 1 || active.width > desc.Width || active.height > desc.Height)
+			return;
+		winrt::com_ptr<ID3D11ComputeShader> shader;
+		winrt::com_ptr<ID3D11ShaderResourceView> srv;
+		winrt::com_ptr<ID3D11UnorderedAccessView> uav;
+		context->CSGetShader(shader.put(), nullptr, nullptr);
+		context->CSGetShaderResources(0, 1, srv.put());
+		context->CSGetUnorderedAccessViews(0, 1, uav.put());
+		if (shader || srv || uav)
+			return;
+
+		if (!_skinPreview || _skinPreviewDevice.get() != device || _skinPreviewExtent != active) {
+			auto preview = std::make_shared<render::RgbaPreview>();
+			preview->Create(device, active.width, active.height, "SubsurfaceScattering/SkinCoverage");
+			_skinPreviewShader = util::RequireComputeShader("SubsurfaceScattering/SkinCoverage",
+				L"Data\\Shaders\\FO4\\FaceSDF\\CoverageDebugCS.hlsl", { { "F4SRF_SKIN_COVERAGE", "1" } });
+			_skinPreview = std::move(preview);
+			_skinPreviewDevice.copy_from(device);
+			_skinPreviewExtent = active;
+		}
+		_skinPreview->Convert(context, _skinPreviewShader.get(), a_source);
+		if (_skinCoverageSelected.load())
+			_skinPublication.store(std::make_shared<Coverage>(Coverage{ _skinPreview, a_frame, a_generation }));
+	}
+
 	std::span<const FeatureDebugView> SubsurfaceScattering::GetDebugViews() const noexcept
 	{
 		static constexpr std::array views{
@@ -379,13 +455,26 @@ namespace cs::features
 							 } },
 			FeatureDebugView{ .id = "diffuse", .label = "Diffuse without albedo", .kind = FeatureDebugViewKind::kTexturePreview, .textureProvider = [](const Feature& a_feature) {
 								 return static_cast<const SubsurfaceScattering&>(a_feature).GetDebugTexture(Preview::kDiffuse);
-							 } }
+							 } },
+			FeatureDebugView{ .id = "skin_coverage", .label = "Skin Coverage Debug (coverage only)", .kind = FeatureDebugViewKind::kTexturePreview, .textureProvider = [](const Feature& a_feature) {
+								 return static_cast<const SubsurfaceScattering&>(a_feature).GetDebugTexture(Preview::kSkinCoverage);
+							 },
+				.sessionOnly = true }
 		};
-		return views;
+		return std::span<const FeatureDebugView>{ views }.first(_skinExperiment ? views.size() : views.size() - 1);
 	}
 
 	FeatureDebugTexture SubsurfaceScattering::GetDebugTexture(Preview a_view) const
 	{
+		if (a_view == Preview::kSkinCoverage) {
+			const auto current = _skinPublication.load();
+			constexpr auto unavailable = "No current RG8 Skin Coverage. Requires active Subsurface Scattering and a matching prepass.";
+			if (SelectedPreview() != a_view || !current || !current->generation || current->frame != engine::GetFrameCount())
+				return { .unavailableText = unavailable };
+			auto result = current->preview->GetDebugTexture(unavailable);
+			result.lifetime = current;
+			return result;
+		}
 		FeatureDebugTexture result{ .unavailableText = "Buffer not allocated." };
 		if (SelectedPreview() == a_view && _resourcesReady) {
 			result.texture = (a_view == Preview::kMask ? _textures.mask : _textures.diffuseNoAlbedo)->srv.get();
