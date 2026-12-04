@@ -63,6 +63,36 @@ namespace cs::engine::face_transport::exact_draw
 			       Contains(reinterpret_cast<std::uintptr_t>(info.BaseAddress), info.RegionSize, a_address, a_size);
 		}
 
+		// Capture only the exact OG unwind range observed at all three native sites.
+		// This developer opt-in does not participate in any installation decision.
+		void LogCommandBufferBody(const REX::FModuleSection& a_text, std::uintptr_t a_base,
+			std::uintptr_t a_rva, const RUNTIME_FUNCTION& a_bounds)
+		{
+			wchar_t enabled[2]{};
+			if (GetEnvironmentVariableW(L"F4SRF_OG_EXECUTOR_BODY", enabled, std::size(enabled)) != 1 || enabled[0] != L'1')
+				return;
+			constexpr std::uint32_t kBegin = 0x01D13A10;
+			constexpr std::uint32_t kEnd = 0x01D1440A;
+			if (a_rva != kBegin || a_bounds.BeginAddress != kBegin || a_bounds.EndAddress != kEnd ||
+				!a_base || a_base > UINTPTR_MAX - kEnd) {
+				L->warn("OG command buffer body: unexpected unwind range; skipped");
+				return;
+			}
+			const auto address = a_base + kBegin;
+			std::array<std::uint8_t, kEnd - kBegin> body{};
+			if (!Contains(a_text.GetAddress(), a_text.GetSize(), address, body.size()) ||
+				!IsExecutableImageWindow(a_base, address, body.size()) || !Read(address, body)) {
+				L->warn("OG command buffer body: executable image read failed; skipped");
+				return;
+			}
+			for (std::size_t offset = 0; offset < body.size(); offset += 64) {
+				std::string hex;
+				for (const auto byte : std::span{ body }.subspan(offset, std::min<std::size_t>(64, body.size() - offset)))
+					hex += std::format("{:02x}", byte);
+				L->info("OG command buffer body: rva={:#x} bytes={}", kBegin + offset, hex);
+			}
+		}
+
 		void LogCommandBufferImage(const REX::FModuleSection& a_text, const REX::FModuleSection& a_pdata, std::uintptr_t a_base, std::string_view a_phase)
 		{
 			const auto rva = RE::ID::BSGraphics::Renderer::ProcessCommandBuffer.offset();
@@ -94,6 +124,8 @@ namespace cs::engine::face_transport::exact_draw
 				L->info("OG command buffer image: phase={} runtime=1.10.163.0 base={:#x} address_id=673619 expected_rva=0x1d13a10 resolved_rva={:#x} site={} site_rva={:#x} read_status={} pdata={} begin={:#x} end={:#x} bytes={}",
 					a_phase, a_base, rva, names[i], rva + sites[i], readStatus, hasBounds, bounds.BeginAddress, bounds.EndAddress,
 					byteString);
+				if (i == 0 && hasBounds && a_phase == "before_entry_detour")
+					LogCommandBufferBody(a_text, a_base, rva, bounds);
 			}
 		}
 
