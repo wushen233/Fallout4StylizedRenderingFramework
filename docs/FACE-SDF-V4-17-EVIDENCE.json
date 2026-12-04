@@ -1,0 +1,300 @@
+{
+  "captures": [
+    {
+      "event": 17968,
+      "resource": 46141,
+      "extent": [
+        1920,
+        1080
+      ],
+      "format": "R8G8B8A8_UNORM",
+      "sha256": "48589e559d91bd0bf2641b84408345fd68d05ffaa8b3ebef60f4ddfe182da088",
+      "probe_bytes": {
+        "(500, 340)": [
+          255,
+          0,
+          0,
+          255
+        ],
+        "(482, 322)": [
+          255,
+          0,
+          0,
+          255
+        ],
+        "(530, 451)": [
+          255,
+          0,
+          0,
+          255
+        ]
+      },
+      "nonzero_rgb": 2073600
+    },
+    {
+      "event": 17969,
+      "resource": 46141,
+      "extent": [
+        1920,
+        1080
+      ],
+      "format": "R8G8B8A8_UNORM",
+      "sha256": "7d5aa8a2f80c738ed2ee7220eec61598097b4f75b197030086edf0d4a535450b",
+      "probe_bytes": {
+        "(500, 340)": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "(482, 322)": [
+          255,
+          0,
+          0,
+          255
+        ],
+        "(530, 451)": [
+          255,
+          0,
+          0,
+          255
+        ]
+      },
+      "nonzero_rgb": 2073600,
+      "png": "head-payload-after.png",
+      "alpha": "Discard"
+    },
+    {
+      "event": 16316,
+      "resource": 978,
+      "extent": [
+        1920,
+        1080
+      ],
+      "format": "R8G8B8A8_SRGB",
+      "sha256": "04172ee94b28726b93be541e1284ca9662455f681559abc3e00afc48f6fb2992",
+      "probe_bytes": {
+        "(500, 340)": [
+          88,
+          84,
+          80,
+          0
+        ],
+        "(482, 322)": [
+          109,
+          104,
+          97,
+          0
+        ],
+        "(530, 451)": [
+          78,
+          67,
+          49,
+          0
+        ]
+      },
+      "nonzero_rgb": 921503
+    },
+    {
+      "event": 16317,
+      "resource": 978,
+      "extent": [
+        1920,
+        1080
+      ],
+      "format": "R8G8B8A8_SRGB",
+      "sha256": "dfad11c82a0b85fc7e5516fb4e747dc3599db37f83a986abce6104e0a2ba36a9",
+      "probe_bytes": {
+        "(500, 340)": [
+          88,
+          84,
+          80,
+          0
+        ],
+        "(482, 322)": [
+          109,
+          104,
+          97,
+          0
+        ],
+        "(530, 451)": [
+          77,
+          66,
+          49,
+          0
+        ]
+      },
+      "nonzero_rgb": 921503
+    },
+    {
+      "event": 17158,
+      "resource": 978,
+      "extent": [
+        1920,
+        1080
+      ],
+      "format": "R8G8B8A8_SRGB",
+      "sha256": "973ca3ac6cef5c533739f49c225d98f1742052f7025dc306ffa7c2b8af534fe6",
+      "probe_bytes": {
+        "(500, 340)": [
+          88,
+          84,
+          80,
+          0
+        ],
+        "(482, 322)": [
+          109,
+          104,
+          97,
+          0
+        ],
+        "(530, 451)": [
+          77,
+          66,
+          49,
+          0
+        ]
+      },
+      "nonzero_rgb": 921506
+    },
+    {
+      "event": 17159,
+      "resource": 978,
+      "extent": [
+        1920,
+        1080
+      ],
+      "format": "R8G8B8A8_SRGB",
+      "sha256": "feeab9c74581b4708aefbb3cb223b7666b3a0242b65821a5b92deee68e18c919",
+      "probe_bytes": {
+        "(500, 340)": [
+          88,
+          84,
+          80,
+          0
+        ],
+        "(482, 322)": [
+          109,
+          104,
+          97,
+          0
+        ],
+        "(530, 451)": [
+          77,
+          66,
+          49,
+          0
+        ]
+      },
+      "nonzero_rgb": 921506
+    },
+    {
+      "event": 42179,
+      "resource": 978,
+      "extent": [
+        1920,
+        1080
+      ],
+      "format": "R8G8B8A8_SRGB",
+      "sha256": "4cdd172f0851db963d05a7bf503e5dbe4e7c5a12dbad024cce33ac1e917ac959",
+      "probe_bytes": {
+        "(500, 340)": [
+          255,
+          221,
+          201,
+          0
+        ],
+        "(482, 322)": [
+          175,
+          190,
+          208,
+          0
+        ],
+        "(530, 451)": [
+          77,
+          66,
+          49,
+          0
+        ]
+      },
+      "nonzero_rgb": 921473,
+      "png": "albedo-at-lighting.png",
+      "alpha": "Discard"
+    },
+    {
+      "event": 42179,
+      "resource": 46141,
+      "extent": [
+        1920,
+        1080
+      ],
+      "format": "R8G8B8A8_UNORM",
+      "sha256": "b26e18fd3e7dabcd96680cba2ea9dc7567f1a7e7be4af48664acdaed0bb43f3f",
+      "probe_bytes": {
+        "(500, 340)": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "(482, 322)": [
+          255,
+          0,
+          0,
+          255
+        ],
+        "(530, 451)": [
+          255,
+          0,
+          0,
+          255
+        ]
+      },
+      "nonzero_rgb": 2073600,
+      "png": "face-payload-at-lighting.png",
+      "alpha": "Discard"
+    },
+    {
+      "event": 43925,
+      "resource": 45974,
+      "extent": [
+        1280,
+        720
+      ],
+      "format": "R11G11B10_FLOAT",
+      "sha256": "7a0337ac315f2c331ef4fcc3cb8e23c3154d0b4ffbef6706f599f9c0326a573f",
+      "probe_bytes": {
+        "(500, 340)": [
+          201,
+          35,
+          93,
+          113
+        ],
+        "(482, 322)": [
+          242,
+          82,
+          216,
+          100
+        ],
+        "(530, 451)": [
+          52,
+          171,
+          216,
+          92
+        ]
+      },
+      "nonzero_rgb": 921600,
+      "png": "composite-before-presentation.png",
+      "alpha": "Discard"
+    }
+  ],
+  "head_native_payload_changed_pixels": 2837,
+  "outfit_native_albedo_changed_pixels": 671,
+  "shoe_shader": {
+    "resource": "ResourceId::25199",
+    "discard_lines": []
+  },
+  "outfit_probe_albedo_survives_later_writes": true,
+  "shoe_albedo_observed_changes": 2419,
+  "shoe_albedo_unchanged_at_lighting": 2103
+}

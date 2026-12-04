@@ -18,4 +18,8 @@ namespace cs::engine::character_inspector
 	{
 		return a_capture && a_trace && a_active && !a_expired && a_drops == 0;
 	}
+	[[nodiscard]] constexpr bool SingleRecordReplay(bool a_record, bool a_terminated, unsigned a_draws, bool a_overflow) noexcept
+	{
+		return a_record && a_terminated && a_draws == 1 && !a_overflow;
+	}
 }

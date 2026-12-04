@@ -42,6 +42,18 @@ int main()
 
 	CommandBufferAssociationRegistry registry;
 	assert(registry.Publish(face.data(), *faceFingerprint, 7, 0, 0xA11CE));
+	using cs::engine::character_inspector::SingleRecordReplay;
+	for (unsigned draws = 0; draws < 4; ++draws) {
+		for (bool terminated : { false, true }) {
+			for (bool overflow : { false, true }) {
+				const auto attach = SingleRecordReplay(true, terminated, draws, overflow);
+				assert(attach == (terminated && draws == 1 && !overflow));
+				if (attach)
+					assert(registry.Resolve(face.data(), *faceFingerprint, 7));
+			}
+		}
+	}
+	assert(!SingleRecordReplay(false, true, 1, false));
 	const auto association = registry.Resolve(face.data(), *faceFingerprint, 7);
 	assert(association && association->generation != 0 && association->profileIndex == 0);
 	assert(!registry.Resolve(face.data(), *otherFingerprint, 7));

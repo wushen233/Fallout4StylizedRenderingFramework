@@ -437,6 +437,7 @@ namespace cs::engine
 					DrawRouteScope scope(Route);
 					func(a_this, a_args...);
 					scope.FinishNativeDraw();
+					character_inspector::ObserveReplayCompletion(t_commandBufferReplayDrawState.records, t_commandBufferReplayDrawState.ordinal, t_commandBufferReplayDrawState.overflow);
 				} else {
 					DrawRouteScope scope(Route);
 					if constexpr (Route == DrawRoute::kTriShape || Route == DrawRoute::kTriShapeIndexed || Route == DrawRoute::kTriShapeLargeIndices || Route == DrawRoute::kDynamicTriShape) {
@@ -470,7 +471,7 @@ namespace cs::engine
 			t_colorInvalidationRequest = previousRequest;
 			if (t_commandBufferReplayDrawState.active) {
 				const auto* state = GetGraphicsState();
-				character_inspector::ObserveSubmission(a_context, state ? state->frameCount : 0, t_commandBufferReplayDrawState.ordinal, t_commandBufferReplayDrawState.records);
+				character_inspector::ObserveSubmission(a_context, state ? state->frameCount : 0, t_commandBufferReplayDrawState.ordinal);
 			}
 			(a_context->*Draw)(a_args...);
 			if (invalidation.context) {
