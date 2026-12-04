@@ -892,6 +892,58 @@ int main(int a_argc, char** a_argv)
 	experiment(2, fixture, sun, rampPrototype);
 	produce(0, 0.9f, { 1, 2, 4 }, enms::MaterialRole::kNone, false, true);
 	experiment(2, fixture, sun, nativePrototype);
-	produce(0, 0.8f, { 1, 2, 4 });  // Changed equipped material wins and clears the token.
+	context->ClearRenderTargetView(ownershipRtv.get(), clearOwnership);
+	context->ClearDepthStencilView(ownershipDsv.get(), D3D11_CLEAR_DEPTH, 0, 0);
+	produce(0, 0.6f, selected);
+	experiment(2, fixture, sun, rampPrototype);
+	produce(0, 0.8f, { 1, 2, 4 });  // Changed equipped material wins and clears a valid token.
 	experiment(2, fixture, sun, nativePrototype);
+
+	// Run the shipped Face Coverage control on an oversized captured-style
+	// source and an independently sized active-region output.
+	const auto coveragePath = shaderPath.parent_path().parent_path() / "package/Shaders/FO4/FaceSDF/CoverageDebugCS.hlsl";
+	winrt::com_ptr<ID3DBlob> coverageCode, coverageErrors;
+	assert(SUCCEEDED(D3DCompileFromFile(coveragePath.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+		"main", "cs_5_0", D3DCOMPILE_WARNINGS_ARE_ERRORS, 0, coverageCode.put(), coverageErrors.put())));
+	winrt::com_ptr<ID3D11ComputeShader> coverageShader;
+	assert(SUCCEEDED(device->CreateComputeShader(coverageCode->GetBufferPointer(), coverageCode->GetBufferSize(),
+		nullptr, coverageShader.put())));
+	D3D11_TEXTURE2D_DESC coverageDesc{};
+	coverageDesc.Width = 3;
+	coverageDesc.Height = coverageDesc.MipLevels = coverageDesc.ArraySize = coverageDesc.SampleDesc.Count = 1;
+	coverageDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	coverageDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	const std::array<std::uint32_t, 3> coverageMarkers{ 0xFFFF0000, 0xFFFE0000, 0xFFFF0000 };
+	const D3D11_SUBRESOURCE_DATA initialCoverage{ coverageMarkers.data(), 12, 0 };
+	winrt::com_ptr<ID3D11Texture2D> coverageInput, coverageOutput, coverageReadback;
+	winrt::com_ptr<ID3D11ShaderResourceView> coverageSrv;
+	winrt::com_ptr<ID3D11UnorderedAccessView> coverageUav;
+	assert(SUCCEEDED(device->CreateTexture2D(&coverageDesc, &initialCoverage, coverageInput.put())));
+	assert(SUCCEEDED(device->CreateShaderResourceView(coverageInput.get(), nullptr, coverageSrv.put())));
+	coverageDesc.Width = 2;
+	coverageDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+	assert(SUCCEEDED(device->CreateTexture2D(&coverageDesc, nullptr, coverageOutput.put())));
+	assert(SUCCEEDED(device->CreateUnorderedAccessView(coverageOutput.get(), nullptr, coverageUav.put())));
+	coverageDesc.Usage = D3D11_USAGE_STAGING;
+	coverageDesc.BindFlags = 0;
+	coverageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	assert(SUCCEEDED(device->CreateTexture2D(&coverageDesc, nullptr, coverageReadback.put())));
+	auto* coverageSource = coverageSrv.get();
+	auto* coverageTarget = coverageUav.get();
+	context->CSSetShader(coverageShader.get(), nullptr, 0);
+	context->CSSetShaderResources(0, 1, &coverageSource);
+	context->CSSetUnorderedAccessViews(0, 1, &coverageTarget, nullptr);
+	context->Dispatch(1, 1, 1);
+	coverageSource = nullptr;
+	coverageTarget = nullptr;
+	context->CSSetShader(nullptr, nullptr, 0);
+	context->CSSetShaderResources(0, 1, &coverageSource);
+	context->CSSetUnorderedAccessViews(0, 1, &coverageTarget, nullptr);
+	context->CopyResource(coverageReadback.get(), coverageOutput.get());
+	D3D11_MAPPED_SUBRESOURCE coverageMapping{};
+	assert(SUCCEEDED(context->Map(coverageReadback.get(), 0, D3D11_MAP_READ, 0, &coverageMapping)));
+	const auto* coverageBytes = static_cast<const std::uint8_t*>(coverageMapping.pData);
+	assert(coverageBytes[1] > 200 && coverageBytes[3] == 255);
+	assert(coverageBytes[5] < 20 && coverageBytes[7] == 255);
+	context->Unmap(coverageReadback.get(), 0);
 }

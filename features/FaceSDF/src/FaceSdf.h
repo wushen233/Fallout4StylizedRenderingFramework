@@ -151,6 +151,7 @@ namespace cs::features
 		std::atomic<std::uint64_t> _lightingPreviewBinds{ 0 };
 		std::atomic<unsigned> _lightingPreviewSamples{ 0 };
 		std::atomic<std::uint64_t> _payloadFrameStamp{ 0 };
+		std::atomic_bool _coverageDebugSelected{ false };
 		std::atomic<std::shared_ptr<const PublishedDebugPayload>> _publishedDebugPayload;
 		engine::PrepassExtraTargetId _transportTarget{};
 		bool _hasTransportTarget = false;

@@ -1,0 +1,14 @@
+{
+  "event": 25710,
+  "destination": "ResourceId::911",
+  "calls": [
+    {
+      "Context": 7,
+      "pDepthStencilView": 912,
+      "ClearFlags": 2,
+      "Depth": 4607182418800017408,
+      "Stencil": 0,
+      "DebugMessages": 0
+    }
+  ]
+}
