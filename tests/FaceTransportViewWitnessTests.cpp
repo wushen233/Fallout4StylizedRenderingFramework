@@ -899,6 +899,54 @@ int main(int a_argc, char** a_argv)
 	produce(0, 0.8f, { 1, 2, 4 });  // Changed equipped material wins and clears a valid token.
 	experiment(2, fixture, sun, nativePrototype);
 
+	const auto skinCode = compileDrawStage("SkinProducerTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> skinPs;
+	assert(SUCCEEDED(device->CreatePixelShader(skinCode->GetBufferPointer(), skinCode->GetBufferSize(), nullptr, skinPs.put())));
+	D3D11_TEXTURE2D_DESC skinDesc{};
+	skinDesc.Width = 2;
+	skinDesc.Height = skinDesc.MipLevels = skinDesc.ArraySize = skinDesc.SampleDesc.Count = 1;
+	skinDesc.Format = DXGI_FORMAT_R8G8_UNORM;
+	skinDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	winrt::com_ptr<ID3D11Texture2D> skinTarget, skinReadback;
+	winrt::com_ptr<ID3D11RenderTargetView> skinRtv;
+	winrt::com_ptr<ID3D11ShaderResourceView> skinSrv;
+	assert(SUCCEEDED(device->CreateTexture2D(&skinDesc, nullptr, skinTarget.put())));
+	assert(SUCCEEDED(device->CreateRenderTargetView(skinTarget.get(), nullptr, skinRtv.put())));
+	assert(SUCCEEDED(device->CreateShaderResourceView(skinTarget.get(), nullptr, skinSrv.put())));
+	skinDesc.Usage = D3D11_USAGE_STAGING;
+	skinDesc.BindFlags = 0;
+	skinDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	assert(SUCCEEDED(device->CreateTexture2D(&skinDesc, nullptr, skinReadback.put())));
+	context->ClearRenderTargetView(skinRtv.get(), clearOwnership);
+	context->ClearDepthStencilView(ownershipDsv.get(), D3D11_CLEAR_DEPTH, 0, 0);
+	const auto drawSkin = [&](UINT a_technique, float a_depth, bool a_discard, unsigned a_profile, unsigned a_expected) {
+		values.mode = a_discard ? 3 : 0;
+		values.produced = a_technique;
+		values.depth = a_depth;
+		values.visibility = static_cast<float>(a_profile) / 255.0f;
+		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
+		auto* view = skinRtv.get();
+		context->OMSetDepthStencilState(equalDepth.get(), 0);
+		context->OMSetRenderTargets(1, &view, ownershipDsv.get());
+		context->PSSetShader(skinPs.get(), nullptr, 0);
+		context->Draw(3, 0);
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		context->CopyResource(skinReadback.get(), skinTarget.get());
+		D3D11_MAPPED_SUBRESOURCE mapping{};
+		assert(SUCCEEDED(context->Map(skinReadback.get(), 0, D3D11_MAP_READ, 0, &mapping)));
+		const auto* bytes = static_cast<const std::uint8_t*>(mapping.pData);
+		assert(bytes[0] == 173 && bytes[1] == a_expected);
+		context->Unmap(skinReadback.get(), 0);
+	};
+	drawSkin(1, 0.005f, false, 173, 0);  // First person.
+	drawSkin(1, 0.6f, false, 173, 255);
+	drawSkin(0, 0.4f, false, 0, 255);  // Occluded writer.
+	drawSkin(0, 0.8f, true, 0, 255);   // Alpha discard.
+	drawSkin(7, 0.6f, false, 173, 0);  // Equal-depth blended hair.
+	drawSkin(1, 0.7f, false, 173, 255);
+	drawSkin(0, 0.7f, false, 173, 0);  // Equal-depth non-skin replacement.
+	context->OMSetDepthStencilState(nullptr, 0);
+
 	// Run the shipped Face Coverage control on an oversized captured-style
 	// source and an independently sized active-region output.
 	const auto coveragePath = shaderPath.parent_path().parent_path() / "package/Shaders/FO4/FaceSDF/CoverageDebugCS.hlsl";

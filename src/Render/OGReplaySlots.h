@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -13,6 +14,42 @@ namespace cs::engine::og_replay
 	inline constexpr std::size_t kMaxSlots = 3;
 	inline constexpr std::size_t kHeaderBytes = 0x40;
 	inline constexpr std::size_t kMaxRecordBytes = 0x3c + 4 * kMaxSlots;
+
+	// The ticket advances on every Arm or Stop. A previous scope cannot
+	// consume the budget of a newly armed session.
+	class Sampling
+	{
+	public:
+		void Reset(unsigned a_budget) noexcept
+		{
+			auto state = _state.load();
+			while (!_state.compare_exchange_weak(state, ((state >> 32) + 1) << 32 | a_budget)) {}
+		}
+
+		std::uint64_t Ticket() const noexcept
+		{
+			const auto state = _state.load();
+			return static_cast<unsigned>(state) ? state >> 32 : 0;
+		}
+
+		bool Claim(std::uint64_t a_ticket) noexcept
+		{
+			auto state = _state.load();
+			while (a_ticket && state >> 32 == a_ticket && static_cast<unsigned>(state)) {
+				if (_state.compare_exchange_weak(state, state - 1))
+					return true;
+			}
+			return false;
+		}
+
+	private:
+		std::atomic<std::uint64_t> _state{};
+	};
+
+	inline constexpr bool IsTargetCandidate(unsigned a_count, bool a_indexed) noexcept
+	{
+		return a_indexed && a_count == 30120;
+	}
 
 	struct Slot
 	{

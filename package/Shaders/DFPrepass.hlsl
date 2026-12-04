@@ -1,3 +1,7 @@
+#if defined(F4SRF_SKIN_PRODUCER_ISOLATED)
+#	include "FO4/CharacterPrototype/SkinProducer.hlsli"
+#endif
+
 #if defined(BSDFPREPASS_PS_SOURCE)
 // SPDX-License-Identifier: GPL-3.0-or-later WITH FO4-CS-Modding-Exception
 // Exact AE 1.11.240 PrePass admitted pixel-stage permutations.
@@ -1728,7 +1732,10 @@ struct PS_OUTPUT
 #		else
 		const float sssProfile = PrepassFeatureLane.w != 0.0 ? 1.0 : 0.0;
 #		endif
-#		if BLEND
+#		if defined(F4SRF_SKIN_PRODUCER_ISOLATED)
+		output.sssProfile = CharacterSkinProfileOutput(sssProfile, BLEND ? output.albedo.w : 1.0, input.position.z,
+			FACE || SKIN_TINT, BLEND, HAIR || EYE || LANDSCAPE || INSTANCED);
+#		elif BLEND
 		output.sssProfile = float4(sssProfile, 0, 0, output.albedo.w);
 #		else
 		output.sssProfile = float4(sssProfile, 0, 0, 1);

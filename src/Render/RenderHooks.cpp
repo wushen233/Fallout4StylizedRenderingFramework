@@ -338,6 +338,10 @@ namespace cs::engine
 		};
 		thread_local CommandBufferReplayDrawState t_commandBufferReplayDrawState{};
 
+		og_replay::Sampling g_replaySlotSampling;
+		std::atomic<ULONGLONG> g_replaySlotDeadline{};
+		std::atomic<std::uint64_t> g_replaySlotScopeId{};
+
 		class OGReplaySlotDiagnostic
 		{
 			struct Prediction
@@ -354,7 +358,12 @@ namespace cs::engine
 			std::size_t _count = 0;
 			std::size_t _seen = 0;
 			bool _valid = false;
-			bool _enabled = false;
+			std::uint64_t _ticket{};
+			std::uint64_t _id{};
+			unsigned _depth{};
+			std::int64_t _buildUs{};
+			const char* _reason = "sentinel_missing";
+			bool _reported = false;
 
 			template <class T>
 			static bool Read(const void* a_address, T& a_value, std::size_t a_size = sizeof(T)) noexcept
@@ -381,55 +390,86 @@ namespace cs::engine
 
 		public:
 			static inline thread_local OGReplaySlotDiagnostic* current = nullptr;
+			static bool Available() noexcept { return Enabled(); }
 
 			explicit OGReplaySlotDiagnostic(char** a_list) noexcept
 			{
-				static std::atomic<unsigned> budget{ 256 };
-				if (!a_list || !Enabled())
+				if (!Enabled() || GetTickCount64() > g_replaySlotDeadline.load())
 					return;
-				auto remaining = budget.load(std::memory_order_relaxed);
-				while (remaining && !budget.compare_exchange_weak(remaining, remaining - 1, std::memory_order_relaxed)) {}
-				if (!remaining)
+				_ticket = g_replaySlotSampling.Ticket();
+				if (!_ticket)
 					return;
+				_id = ++g_replaySlotScopeId;
+				_depth = current ? current->_depth + 1 : 0;
+				if (!a_list) {
+					_reason = "invalid_list";
+					return;
+				}
 				_predictions.reset(new (std::nothrow) Prediction[kPredictionCapacity]);
-				if (!_predictions)
+				if (!_predictions) {
+					_reason = "allocation_failed";
 					return;
-				_enabled = true;
+				}
 				const auto start = std::chrono::steady_clock::now();
 				for (std::size_t i = 0; i < 128; ++i) {
 					char* record{};
 					auto* entry = a_list + i;
-					if (!Read(entry, record))
+					if (!Read(entry, record)) {
+						_reason = "list_read_failed";
 						break;
+					}
 					if (!record) {
 						_valid = true;
+						_reason = "none";
 						break;
 					}
 					std::array<std::byte, og_replay::kMaxRecordBytes> snapshot{};
-					if (!Read(record, snapshot, og_replay::kHeaderBytes))
+					if (!Read(record, snapshot, og_replay::kHeaderBytes)) {
+						_reason = "record_read_failed";
 						break;
+					}
 					const auto size = SnapshotSize(snapshot);
-					og_replay::Record parsed;
-					if (size > snapshot.size() || !Read(record, snapshot, size) ||
-						SnapshotSize(snapshot) != size || !og_replay::Parse(std::span(snapshot).first(size), parsed) ||
-						parsed.drawCount > kPredictionCapacity - _count)
+					if (size > snapshot.size()) {
+						_reason = "slot_limit";
 						break;
+					}
+					og_replay::Record parsed;
+					if (!Read(record, snapshot, size)) {
+						_reason = "slot_read_failed";
+						break;
+					}
+					if (SnapshotSize(snapshot) != size || !og_replay::Parse(std::span(snapshot).first(size), parsed)) {
+						_reason = "snapshot_changed";
+						break;
+					}
+					if (parsed.drawCount > kPredictionCapacity - _count) {
+						_reason = "prediction_limit";
+						break;
+					}
 					for (std::size_t j = 0; j < parsed.drawCount; ++j)
 						_predictions[_count++] = { entry, record, i, parsed.draws[j], snapshot };
 				}
-				const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(
+				_buildUs = std::chrono::duration_cast<std::chrono::microseconds>(
 					std::chrono::steady_clock::now() - start)
-				                        .count();
-				L->info("OG replay slots: predicted={} schedule_valid={} build_us={} production_authorized=false", _count, _valid, micros);
+				               .count();
 			}
 
 			void Observe(ID3D11DeviceContext* a_context, unsigned a_count, unsigned a_start, int a_base, bool a_indexed) noexcept
 			{
-				if (!_enabled)
+				if (!_ticket || GetTickCount64() > g_replaySlotDeadline.load() || _ticket != g_replaySlotSampling.Ticket())
 					return;
+				const bool target = og_replay::IsTargetCandidate(a_count, a_indexed);
+				const auto start = std::chrono::steady_clock::now();
 				const auto index = _seen++;
 				if (!_valid || index >= _count) {
+					if (_valid)
+						_reason = "unexpected_submission";
 					_valid = false;
+					if (target && g_replaySlotSampling.Claim(_ticket)) {
+						const auto* state = GetGraphicsState();
+						L->info("OG replay target rejected: scope={} thread={} depth={} frame={} ordinal={} reason={} build_us={} actual_record_witness=false production_authorized=false",
+							_id, GetCurrentThreadId(), _depth, state ? state->frameCount : 0, index, _reason, _buildUs);
+					}
 					return;
 				}
 				const auto& expected = _predictions[index];
@@ -440,7 +480,13 @@ namespace cs::engine
 				                    Read(currentRecord, currentBytes, size) && currentBytes == expected.snapshot;
 				const bool matched = expected.slot.Matches(a_indexed, a_count, a_start, a_base);
 				_valid = stable && matched;
-				if (index < 4 || !_valid) {
+				if (!stable || !matched)
+					_reason = stable ? "arguments_mismatch" : "snapshot_mismatch";
+				if (target && g_replaySlotSampling.Claim(_ticket)) {
+					_reported = true;
+					const auto observeUs = std::chrono::duration_cast<std::chrono::microseconds>(
+						std::chrono::steady_clock::now() - start)
+					                           .count();
 					const auto* state = GetGraphicsState();
 					winrt::com_ptr<ID3D11PixelShader> shader;
 					winrt::com_ptr<ID3D11DepthStencilView> depth;
@@ -450,8 +496,8 @@ namespace cs::engine
 					a_context->PSGetShader(shader.put(), nullptr, nullptr);
 					a_context->OMGetRenderTargets(0, nullptr, depth.put());
 					a_context->IAGetIndexBuffer(indices.put(), &format, &offset);
-					L->info("OG replay slot: frame={} ordinal={} list_index={} record={:p} slot={} predicted_count={} actual_count={} start={} base={} indexed={} args_match={} snapshot_match={} ps={:p} dsv={:p} ib={:p} ib_offset={} record_identity_verified=false production_authorized=false",
-						state ? state->frameCount : 0, index, expected.listIndex, static_cast<const void*>(expected.record),
+					L->info("OG replay target: scope={} thread={} depth={} reason={} build_us={} compare_us={} frame={} ordinal={} list_index={} record={:p} slot={} predicted_count={} actual_count={} start={} base={} indexed={} args_match={} snapshot_match={} ps={:p} dsv={:p} ib={:p} ib_offset={} actual_record_witness=false actual_slot_witness=false registry_generation_match=unknown allocation_lifetime_verified=false production_authorized=false",
+						_id, GetCurrentThreadId(), _depth, _reason, _buildUs, observeUs, state ? state->frameCount : 0, index, expected.listIndex, static_cast<const void*>(expected.record),
 						expected.slot.index, expected.slot.count, a_count, a_start, a_base, a_indexed, matched, stable,
 						static_cast<const void*>(shader.get()), static_cast<const void*>(depth.get()), static_cast<const void*>(indices.get()), offset);
 				}
@@ -459,9 +505,9 @@ namespace cs::engine
 
 			~OGReplaySlotDiagnostic()
 			{
-				if (_enabled)
-					L->info("OG replay slots end: predicted={} observed={} all_arguments_matched={} record_identity_verified=false production_authorized=false",
-						_count, _seen, _valid && _count == _seen);
+				if (_reported)
+					L->info("OG replay slots end: scope={} predicted={} observed={} all_arguments_matched={} record_identity_verified=false production_authorized=false",
+						_id, _count, _seen, _valid && _count == _seen);
 			}
 		};
 
@@ -1271,6 +1317,17 @@ namespace cs::engine
 				L->warn("Exact draw preflight failed; install_permitted=false");
 			}
 		}
+	}
+
+	bool HasOGReplaySlotDiagnostic() noexcept
+	{
+		return OGReplaySlotDiagnostic::Available();
+	}
+
+	void SetOGReplaySlotSampling(bool a_arm) noexcept
+	{
+		g_replaySlotDeadline.store(a_arm ? GetTickCount64() + 5000 : 0);
+		g_replaySlotSampling.Reset(a_arm ? 64 : 0);
 	}
 
 	bool EnsureDeferredDrawAnchorInstalled()

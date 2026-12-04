@@ -109,3 +109,22 @@ PrototypeOwnerOutput CharacterPrototypeOwnerPS()
 	output.depth = PrototypeProducerDepth;
 	return output;
 }
+
+#include "../package/Shaders/FO4/CharacterPrototype/SkinProducer.hlsli"
+
+struct SkinProducerTestOutput
+{
+	float4 profile: SV_Target0;
+	float depth: SV_Depth;
+};
+
+SkinProducerTestOutput SkinProducerTestPS()
+{
+	if (PrototypeMode == 3)
+		discard;
+	SkinProducerTestOutput output;
+	output.profile = CharacterSkinProfileOutput(PrototypeVisibility, 1.0, PrototypeProducerDepth,
+		(PrototypeProducedToken & 1) != 0, (PrototypeProducedToken & 2) != 0, (PrototypeProducedToken & 4) != 0);
+	output.depth = PrototypeProducerDepth;
+	return output;
+}

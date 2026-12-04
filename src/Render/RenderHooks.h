@@ -159,4 +159,6 @@ namespace cs::engine
 
 	// Install the post-dirty-state deferred draw anchor.
 	bool EnsureDeferredDrawAnchorInstalled();
+	bool HasOGReplaySlotDiagnostic() noexcept;
+	void SetOGReplaySlotSampling(bool a_arm) noexcept;
 }

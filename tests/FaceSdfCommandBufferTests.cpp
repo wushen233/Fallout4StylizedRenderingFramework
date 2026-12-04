@@ -190,6 +190,19 @@ namespace
 			if (!condition)
 				std::abort();
 		};
+		Sampling sampling;
+		check(!sampling.Ticket());
+		sampling.Reset(2);
+		const auto outer = sampling.Ticket();
+		check(!IsTargetCandidate(30120, false) && IsTargetCandidate(30120, true));
+		check(sampling.Claim(outer));
+		check(sampling.Ticket() == outer);
+		check(sampling.Claim(outer) && !sampling.Claim(outer));
+		sampling.Reset(1);
+		const auto rearmed = sampling.Ticket();
+		check(rearmed != outer && !sampling.Claim(outer));
+		sampling.Reset(0);
+		check(!sampling.Ticket() && !sampling.Claim(rearmed));
 		check(Parse(bytes, parsed) && parsed.drawCount == 0);
 		bytes[4] = std::byte{ 3 };
 		check(Parse(bytes, parsed) && parsed.drawCount == 0);

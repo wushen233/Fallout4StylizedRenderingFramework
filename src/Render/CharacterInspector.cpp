@@ -7,6 +7,7 @@
 #include "Render/Engine.h"
 #include "Render/EnmsMaterialDeclaration.h"
 #include "Render/PrepassTechnique.h"
+#include "Render/RenderHooks.h"
 #include "RenderDoc.h"
 #include "Utils/F4SEUserDirectory.h"
 
@@ -797,6 +798,13 @@ namespace cs::engine::character_inspector
 			g_requestQueued = false;
 		}
 
+		if (HasOGReplaySlotDiagnostic()) {
+			if (dmui::ui::Button("Arm / reset OG replay slot sampling (5 s)"))
+				SetOGReplaySlotSampling(true);
+			dmui::ui::SameLine();
+			if (dmui::ui::Button("Stop OG replay slot sampling"))
+				SetOGReplaySlotSampling(false);
+		}
 		if (dmui::ui::Button("Export character report")) {
 			const auto status = WriteReport(SnapshotReport());
 			std::scoped_lock lock(g_mutex);

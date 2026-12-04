@@ -28,13 +28,14 @@ model = """
 float3 V26SkinDiffuse(float3 nativeDirect, bool eligible, float3 normalVS, float3 toSunVS,
     float3 radiance, float nDotL, float nativeDiffuseWeight)
 {
-    if (!eligible || nDotL <= 0.001)
+    if (!eligible || !isfinite(nDotL) || !isfinite(nativeDiffuseWeight) ||
+        !all(isfinite(nativeDirect)) || !all(isfinite(radiance)) || nDotL <= 0.001)
         return nativeDirect;
 #if V26_MODE == 1
     return CharacterPrototypeSelectDirect(nativeDirect, 1u, eligible,
         normalVS, toSunVS, radiance, nativeDiffuseWeight / nDotL, 1.0);
 #else
-    const float geometryWeight = nativeDiffuseWeight / nDotL;
+    const float geometryWeight = max(0.0, nativeDiffuseWeight) / max(0.025, nDotL);
 #if V26_MODE == 2
     const float ramp = smoothstep(0.20, 0.60, nDotL);
     const float intensity = 1.0;
@@ -48,8 +49,11 @@ float3 V26SkinDiffuse(float3 nativeDirect, bool eligible, float3 normalVS, float
     const float3 shadowTint = float3(0.54, 0.30, 0.63);
     const float3 lightTint = float3(1.0, 0.81, 0.58);
 #endif
-    return radiance * (geometryWeight * intensity * lerp(floor, 1.0, ramp))
+    const float3 stylized = radiance * (geometryWeight * intensity * lerp(floor, 1.0, ramp))
         * lerp(shadowTint, lightTint, ramp);
+    if (!all(isfinite(stylized)))
+        return nativeDirect;
+    return lerp(nativeDirect, stylized, smoothstep(0.001, 0.05, nDotL));
 #endif
 }
 """
