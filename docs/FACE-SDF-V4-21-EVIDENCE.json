@@ -1,0 +1,158 @@
+{
+  "dev138": {
+    "eid": 17159,
+    "index_id": "ResourceId::3365",
+    "index_offset": 100508416,
+    "indices_sha256": "9bfd19b3173022dadc5b03be10b4c0cb22e328a9c806d0703ee4f94f1ddccec8"
+  },
+  "dev140": {
+    "eid": 16811,
+    "index_id": "ResourceId::3365",
+    "index_offset": 100515840,
+    "indices_sha256": "9bfd19b3173022dadc5b03be10b4c0cb22e328a9c806d0703ee4f94f1ddccec8"
+  },
+  "dev142": {
+    "eid": 18986,
+    "index_id": "ResourceId::3365",
+    "index_offset": 100498176,
+    "indices_sha256": "9bfd19b3173022dadc5b03be10b4c0cb22e328a9c806d0703ee4f94f1ddccec8"
+  },
+  "dev143": {
+    "eid": 18870,
+    "index_id": "ResourceId::2953",
+    "index_offset": 100517632,
+    "indices_sha256": "9bfd19b3173022dadc5b03be10b4c0cb22e328a9c806d0703ee4f94f1ddccec8",
+    "viewport": [
+      0.0,
+      0.0,
+      1920.0,
+      1080.0,
+      0.009999999776482582,
+      1.0
+    ],
+    "scissor": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "scissor_enabled": false,
+    "dsv": "ResourceId::551",
+    "allocation": [
+      1920,
+      1080
+    ],
+    "dsv_format": "D24S8_TYPELESS",
+    "skin_cb_declarations": [
+      "dcl_constantbuffer cb10[180] (PerSkin_CB10), dynamicIndexed",
+      "dcl_constantbuffer cb9[180] (PerSkin_CB9), dynamicIndexed"
+    ],
+    "post_vs": {
+      "num_indices": 30120,
+      "stride": 84
+    },
+    "clears": [
+      {
+        "eid": 27155,
+        "copyDestination": "ResourceId::25044",
+        "fields_u64": {
+          "Context": "7",
+          "pDepthStencilView": "25045",
+          "ClearFlags": "3",
+          "Depth": "4607182418800017408",
+          "Stencil": "0",
+          "DebugMessages": "0"
+        }
+      },
+      {
+        "eid": 27429,
+        "copyDestination": "ResourceId::551",
+        "fields_u64": {
+          "Context": "7",
+          "pDepthStencilView": "552",
+          "ClearFlags": "2",
+          "Depth": "4607182418800017408",
+          "Stencil": "0",
+          "DebugMessages": "0"
+        }
+      },
+      {
+        "eid": 27440,
+        "copyDestination": "ResourceId::776",
+        "fields_u64": {
+          "Context": "7",
+          "pDepthStencilView": "777",
+          "ClearFlags": "3",
+          "Depth": "4607182418800017408",
+          "Stencil": "0",
+          "DebugMessages": "0"
+        }
+      },
+      {
+        "eid": 33833,
+        "copyDestination": "ResourceId::776",
+        "fields_u64": {
+          "Context": "7",
+          "pDepthStencilView": "780",
+          "ClearFlags": "3",
+          "Depth": "4607182418800017408",
+          "Stencil": "0",
+          "DebugMessages": "0"
+        }
+      },
+      {
+        "eid": 46621,
+        "copyDestination": "ResourceId::25044",
+        "fields_u64": {
+          "Context": "7",
+          "pDepthStencilView": "25045",
+          "ClearFlags": "2",
+          "Depth": "4607182418800017408",
+          "Stencil": "128",
+          "DebugMessages": "0"
+        }
+      },
+      {
+        "eid": 46876,
+        "copyDestination": "ResourceId::776",
+        "fields_u64": {
+          "Context": "7",
+          "pDepthStencilView": "777",
+          "ClearFlags": "3",
+          "Depth": "4607182418800017408",
+          "Stencil": "0",
+          "DebugMessages": "0"
+        }
+      },
+      {
+        "eid": 51665,
+        "copyDestination": "ResourceId::551",
+        "fields_u64": {
+          "Context": "7",
+          "pDepthStencilView": "552",
+          "ClearFlags": "2",
+          "Depth": "4607182418800017408",
+          "Stencil": "0",
+          "DebugMessages": "0"
+        }
+      }
+    ],
+    "lighting": {
+      "eid": 46873,
+      "dsv": "ResourceId::551"
+    },
+    "ps_state_members": [
+      "acquire",
+      "append",
+      "classInstances",
+      "disown",
+      "next",
+      "own",
+      "reflection",
+      "resourceId",
+      "stage",
+      "this",
+      "thisown"
+    ]
+  }
+}

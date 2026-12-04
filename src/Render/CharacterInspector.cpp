@@ -454,7 +454,7 @@ namespace cs::engine::character_inspector
 		}
 	}
 
-	void ObserveSubmission(ID3D11DeviceContext* a_context, unsigned a_frame, unsigned a_ordinal) noexcept
+	void ObserveSubmission(ID3D11DeviceContext* a_context, unsigned a_frame, unsigned a_ordinal, unsigned a_elementCount, unsigned a_start, int a_baseVertex, bool a_indexed) noexcept
 	{
 		const bool faceProfile = std::exchange(t_faceReplay, false);
 		if (!g_captureWindow.load(std::memory_order_relaxed) || !g_active.load(std::memory_order_relaxed) || !a_context)
@@ -472,7 +472,8 @@ namespace cs::engine::character_inspector
 				g_firstReplayFrame = a_frame;
 			g_lastReplayFrame = a_frame;
 
-			if (!faceProfile) {
+			const bool shoeTopology = a_indexed && a_elementCount == 3 * kTargetTriangles;
+			if (!faceProfile && !shoeTopology) {
 				++g_replayFailures;
 				if (g_backgroundSubmissions >= kBackgroundSubmissionLimit)
 					return;
@@ -480,7 +481,7 @@ namespace cs::engine::character_inspector
 			} else {
 				if (faceProfile)
 					++g_faceReplayMatches;
-				if (g_captureWindow && g_markers < kMarkerLimit && render::annotation::D3D11MarkersActive()) {
+				if (faceProfile && g_captureWindow && g_markers < kMarkerLimit && render::annotation::D3D11MarkersActive()) {
 					++g_markers;
 					render::annotation::SetMarker(std::format("F4SRF replay session {} frame {} ordinal {} face {}", g_session, a_frame, a_ordinal, faceProfile));
 				}
@@ -513,7 +514,13 @@ namespace cs::engine::character_inspector
 				depthDesc.DepthEnable = TRUE;
 				depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
 			}
-			g_submissions.push_back({ { "frame", a_frame }, { "record_draw_ordinal", a_ordinal }, { "existing_face_profile_match", faceProfile },
+			if (shoeTopology && stride == 40 && indexFormat == DXGI_FORMAT_R16_UINT && ps && g_markers < kMarkerLimit && render::annotation::D3D11MarkersActive()) {
+				++g_markers;
+				render::annotation::SetMarker(std::format("F4SRF Shoes index-count candidate session {} frame {} ordinal {}",
+					g_session, a_frame, a_ordinal));
+			}
+			g_submissions.push_back({ { "frame", a_frame }, { "record_draw_ordinal", a_ordinal }, { "element_count", a_elementCount }, { "start_element", a_start }, { "base_vertex", a_baseVertex }, { "indexed", a_indexed },
+				{ "shoes_index_count_candidate", shoeTopology }, { "existing_face_profile_match", faceProfile },
 				{ "vs", Identity(vs.get()) }, { "ps", Identity(ps.get()) }, { "rtv0", Identity(rt.get()) },
 				{ "dsv", Identity(dsv.get()) }, { "depth_state", Identity(depth.get()) },
 				{ "depth_test", depthDesc.DepthEnable != FALSE }, { "depth_write_mask", depthDesc.DepthWriteMask },

@@ -772,6 +772,9 @@ int main(int a_argc, char** a_argv)
 	ownershipDepthDesc.DepthFunc = D3D11_COMPARISON_GREATER;
 	winrt::com_ptr<ID3D11DepthStencilState> ownershipDepth;
 	assert(SUCCEEDED(device->CreateDepthStencilState(&ownershipDepthDesc, ownershipDepth.put())));
+	ownershipDepthDesc.DepthFunc = D3D11_COMPARISON_GREATER_EQUAL;
+	winrt::com_ptr<ID3D11DepthStencilState> equalDepth;
+	assert(SUCCEEDED(device->CreateDepthStencilState(&ownershipDepthDesc, equalDepth.put())));
 
 	const auto sun = Adapt({ 1, 0, 0 },
 		{ { { 0, 0, -1 }, { 0, 1, 0 }, { 1, 0, 0 } } }, { 1, 0.5f, 0.25f }, 0.5f, 0.5f);
@@ -780,14 +783,14 @@ int main(int a_argc, char** a_argv)
 	const std::array<float, 4> rampPrototype{ 0.375f, 0.375f, 0.4375f, 0.5f };
 	const std::array<float, 4> unlitPrototype{ 0.125f, 0.25f, 0.375f, 0.5f };
 	PrototypeConstants values{ 2, 0, 0, 0, {}, {}, { 1, 1 }, { 2, 1 }, 0, 0, 0, 0 };
-	const auto produce = [&](float a_x, float a_depth, ShapeIdentity a_shape, enms::MaterialRole a_role = enms::MaterialRole::kClothCloth, bool a_discard = false) {
+	const auto produce = [&](float a_x, float a_depth, ShapeIdentity a_shape, enms::MaterialRole a_role = enms::MaterialRole::kClothCloth, bool a_discard = false, bool a_allowEqual = false) {
 		values.mode = a_discard ? 3u : 0u;
 		values.produced = Matches(selected, a_shape, fixture, fixture, true, true, false, a_role) ? 17u : 0u;
 		values.depth = a_depth;
 		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
 		const D3D11_VIEWPORT producerViewport{ a_x, 0, 1, 1, 0, 1 };
 		context->RSSetViewports(1, &producerViewport);
-		context->OMSetDepthStencilState(ownershipDepth.get(), 0);
+		context->OMSetDepthStencilState(a_allowEqual ? equalDepth.get() : ownershipDepth.get(), 0);
 		auto* outputView = ownershipRtv.get();
 		context->OMSetRenderTargets(1, &outputView, ownershipDsv.get());
 		context->PSSetShader(writerPs.get(), nullptr, 0);
@@ -825,6 +828,16 @@ int main(int a_argc, char** a_argv)
 	experiment(0, fixture, sun, nativePrototype);
 	experiment(1, fixture, sun, nativePrototype);
 	experiment(2, fixture, sun, rampPrototype);
+	// A distinct integer publication survives a native depth clear. The
+	// binding is valid only for the captured frame, view and allocation.
+	context->ClearDepthStencilView(ownershipDsv.get(), D3D11_CLEAR_DEPTH, 0, 0);
+	experiment(2, fixture, sun, rampPrototype);
+	auto redrawAfterClear = fixture;
+	++redrawAfterClear.generation;
+	experiment(2, redrawAfterClear, sun, nativePrototype);
+	// Rebuild native depth before the subsequent occlusion tests.
+	produce(0, 0.6f, selected);
+
 	experiment(2, fixture, sun, nativePrototype, 1);
 	experiment(2, fixture, sun, nativePrototype, 0, true);
 	experiment(2, fixture, sun, nativePrototype, 0, false, false);
@@ -872,6 +885,12 @@ int main(int a_argc, char** a_argv)
 	produce(0, 0.7f, { 1, 8, 9 }, enms::MaterialRole::kNone, true);
 	experiment(2, fixture, sun, rampPrototype);
 	produce(0, 0.7f, { 1, 8, 9 }, enms::MaterialRole::kNone);
+	experiment(2, fixture, sun, nativePrototype);
+	// An equal-depth non-target writer can win with the native comparison
+	// permitting equality. Its output, not matching depth, clears the token.
+	produce(0, 0.9f, selected);
+	experiment(2, fixture, sun, rampPrototype);
+	produce(0, 0.9f, { 1, 2, 4 }, enms::MaterialRole::kNone, false, true);
 	experiment(2, fixture, sun, nativePrototype);
 	produce(0, 0.8f, { 1, 2, 4 });  // Changed equipped material wins and clears the token.
 	experiment(2, fixture, sun, nativePrototype);

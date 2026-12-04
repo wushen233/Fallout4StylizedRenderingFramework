@@ -471,7 +471,13 @@ namespace cs::engine
 			t_colorInvalidationRequest = previousRequest;
 			if (t_commandBufferReplayDrawState.active) {
 				const auto* state = GetGraphicsState();
-				character_inspector::ObserveSubmission(a_context, state ? state->frameCount : 0, t_commandBufferReplayDrawState.ordinal);
+				const auto args = std::forward_as_tuple(a_args...);
+				constexpr bool indexed = std::is_same_v<decltype(Draw), decltype(&ID3D11DeviceContext::DrawIndexed)>;
+				int baseVertex = 0;
+				if constexpr (indexed)
+					baseVertex = std::get<2>(args);
+				character_inspector::ObserveSubmission(a_context, state ? state->frameCount : 0, t_commandBufferReplayDrawState.ordinal,
+					std::get<0>(args), std::get<1>(args), baseVertex, indexed);
 			}
 			(a_context->*Draw)(a_args...);
 			if (invalidation.context) {
