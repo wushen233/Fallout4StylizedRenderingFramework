@@ -35,8 +35,9 @@ Face SDF → Hair NPR → Skin/SSS → Cloth/Leather/Metal → 角色阴影/Outl
 
 | 阶段 | 交付目标 | 完成标准 |
 |---|---|---|
-| V4-09 / V4-10 基线 | Face SDF、独立阴影、设置保存、直接光 Tint、Composite Ambient | 完整 CI 与可追溯候选；OG 正常画面、设置重启、作用范围和回退验收。V4-09 仅 OG 实验通过；V4-10 未完成实机验收。 |
+| V4-09 / V4-10 基线 | Face SDF、独立阴影、设置保存、直接光 Tint、Composite Ambient | 完整 CI 与可追溯候选；OG 正常画面、设置重启、作用范围和回退验收。V4-09 仅 OG 实验通过；V4-10 R10 已通过 OG 实验验收（源码 5e6dd2fc，候选 dev.2200，CI 47283045606）。NG/AE 实机、性能与生产覆盖仍待认证。 |
 | Endfield 技术研究与路线验证 | 优先 EndfieldRace 的 Shader/DLL/资源合同与宿主适配；补充 Endfield 角色、环境、色彩参考；比较 Deferred/Forward/Hybrid | 区分实证与推断；用最小可运行切片验证候选路线及 Native 回退，不要求同期 Exilium 研究。 |
+| V4-12 Hybrid Prototype | 原生 Shape、单一直接光贡献、B/C 比较 | V4-11 静态研究已接受（f1c8e829）。优先验证 Native GBuffer 与专用角色光照，保留 Native 回退。 |
 | 共享角色着色核心（Endfield-first） | 可复用环境输入、材质响应、Ramp/LUT、Diffuse/Ambient/Specular、SDF/阴影及参数模型 | 原生 NIF 测试角色正常画面中验证 Endfield 目标与 Native；不以诊断画面作为交付。 |
 | Endfield 角色材质扩展 | Face/Hair/Skin/Cloth/Metal 优先，按依赖推进 Eye、Outline、透明等 | 在可定制角色/服装上通过终末地视觉及工程验收；具体顺序按视觉收益和依赖调整。 |
 | Endfield 环境风格化 | 建筑/道具、地形、植被、水、天气、天空、大气、光照/反射等 | 建立终末地场景视觉，验证角色和环境共同响应，不仅保留写实背景。 |
@@ -46,4 +47,4 @@ Face SDF → Hair NPR → Skin/SSS → Cloth/Leather/Metal → 角色阴影/Outl
 
 当前阶段不启动正式 Exilium 并行研究，不将其列为 Endfield 的完成门禁。Owner 确认终末地路线成熟后再确定 Exilium 阶段具体启动点；不要求所有未来可选高级特性均完成才允许重新评估。双风格是最终产品合同，不是每个中间交付的必备内容。
 
-每轮开发可以集中交付关联功能及必要测试，不因追求完整生产认证反复拆成仅有基础设施的迭代；实验路径必须明确限制、可关闭及原生回退。生产覆盖仍按第 5 节认证。优先完成正在执行的 V4-10 收尾，不为首次实验先重构所有角色/环境管线。OG 为当前实机验证环境；NG、AE 及上游后续支持版本保持产品目标，证据按版本分别记录。
+每轮开发可以集中交付关联功能及必要测试，不因追求完整生产认证反复拆成仅有基础设施的迭代；实验路径必须明确限制、可关闭及原生回退。生产覆盖仍按第 5 节认证。V4-10 已冻结，当前推进 V4-12 Hybrid Prototype，不为首次实验先重构所有角色/环境管线。OG 为当前实机验证环境；NG、AE 及上游后续支持版本保持产品目标，证据按版本分别记录。
