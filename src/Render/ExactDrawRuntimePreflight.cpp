@@ -63,7 +63,7 @@ namespace cs::engine::face_transport::exact_draw
 			       Contains(reinterpret_cast<std::uintptr_t>(info.BaseAddress), info.RegionSize, a_address, a_size);
 		}
 
-		void LogCommandBufferImage(const REX::FModuleSection& a_text, const REX::FModuleSection& a_pdata, std::uintptr_t a_base)
+		void LogCommandBufferImage(const REX::FModuleSection& a_text, const REX::FModuleSection& a_pdata, std::uintptr_t a_base, std::string_view a_phase)
 		{
 			const auto rva = RE::ID::BSGraphics::Renderer::ProcessCommandBuffer.offset();
 			constexpr std::array sites{ 0u, 0x919u, 0x96Fu };
@@ -73,8 +73,12 @@ namespace cs::engine::face_transport::exact_draw
 				if (!a_base || rva > UINTPTR_MAX - a_base || sites[i] > UINTPTR_MAX - a_base - rva)
 					return;
 				const auto address = a_base + rva + sites[i];
-				const bool readable = Contains(a_text.GetAddress(), a_text.GetSize(), address, bytes.size()) &&
-				                      IsExecutableImageWindow(a_base, address, bytes.size()) && Read(address, bytes);
+				const bool inText = Contains(a_text.GetAddress(), a_text.GetSize(), address, bytes.size());
+				const bool executableImage = inText && IsExecutableImageWindow(a_base, address, bytes.size());
+				const bool readable = executableImage && Read(address, bytes);
+				const char* readStatus = !inText ? "outside_text" : !executableImage ? "not_rx_image_window" :
+				                                                !readable            ? "read_failed" :
+				                                                                       "ok";
 
 				DWORD64 imageBase{};
 				RUNTIME_FUNCTION bounds{};
@@ -87,8 +91,8 @@ namespace cs::engine::face_transport::exact_draw
 					for (const auto byte : bytes)
 						byteString += std::format("{:02x} ", byte);
 				}
-				L->info("OG command buffer image: base={:#x} entry_rva={:#x} site={} site_rva={:#x} rx_window_read={} pdata={} begin={:#x} end={:#x} bytes={}",
-					a_base, rva, names[i], rva + sites[i], readable, hasBounds, bounds.BeginAddress, bounds.EndAddress,
+				L->info("OG command buffer image: phase={} runtime=1.10.163.0 base={:#x} address_id=673619 expected_rva=0x1d13a10 resolved_rva={:#x} site={} site_rva={:#x} read_status={} pdata={} begin={:#x} end={:#x} bytes={}",
+					a_phase, a_base, rva, names[i], rva + sites[i], readStatus, hasBounds, bounds.BeginAddress, bounds.EndAddress,
 					byteString);
 			}
 		}
@@ -107,6 +111,18 @@ namespace cs::engine::face_transport::exact_draw
 		}
 	}
 
+	void LogOGCommandBufferImage(std::string_view a_phase) noexcept
+	{
+		try {
+			const auto module = REX::FModule::GetExecutingModule();
+			const auto version = module.GetFileVersion();
+			if (version[0] == 1 && version[1] == 10 && version[2] == 163 && version[3] == 0)
+				LogCommandBufferImage(module.GetSection(".text"), module.GetSection(".pdata"), module.GetBaseAddress(), a_phase);
+		} catch (...) {
+			L->warn("OG command buffer image: phase={} read_status=exception", a_phase);
+		}
+	}
+
 	void LogRuntimePreflight()
 	{
 		g_anchorsVerified.store(false, std::memory_order_release);
@@ -121,8 +137,6 @@ namespace cs::engine::face_transport::exact_draw
 		const auto base = module.GetBaseAddress();
 		const auto text = module.GetSection(".text");
 		const auto pdata = module.GetSection(".pdata");
-		if (version[0] == 1 && version[1] == 10 && version[2] == 163 && version[3] == 0)
-			LogCommandBufferImage(text, pdata, base);
 		std::size_t passed{};
 		for (const auto& anchor : anchors) {
 			const auto offset = ResolvedRouteOffset(anchor.site);

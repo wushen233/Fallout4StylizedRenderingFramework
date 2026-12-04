@@ -2,6 +2,8 @@
 
 #include "Render/ExactDrawAnchorContract.h"
 
+#include <string_view>
+
 struct ID3D11Device;
 struct ID3D11DeviceContext;
 
@@ -10,6 +12,7 @@ namespace cs::engine::face_transport::exact_draw
 	// Call only after the existing six renderer-route detours have resolved
 	// their IDs successfully. Diagnostic only; never grants install permission.
 	void LogRuntimePreflight();
+	void LogOGCommandBufferImage(std::string_view a_phase) noexcept;
 }
 
 namespace cs::engine::face_transport::exact_draw

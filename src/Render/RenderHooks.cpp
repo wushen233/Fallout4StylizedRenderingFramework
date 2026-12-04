@@ -1071,7 +1071,11 @@ namespace cs::engine
 						.target = { 0x68 } },
 					.thunk = reinterpret_cast<std::uintptr_t>(&CommandBufferRecordDraw<&Context::Draw, UINT, UINT>) }
 			};
-			return EnsureInstalled(installed, "command-buffer record draws", [&] { return RedirectContextCalls(redirects); });
+			return EnsureInstalled(installed, "command-buffer record draws", [&] {
+				const auto result = RedirectContextCalls(redirects);
+				face_transport::exact_draw::LogOGCommandBufferImage(result ? "after_call_redirects" : "call_redirects_failed");
+				return result;
+			});
 		}
 
 		template <DrawRoute Route, auto Draw>
@@ -1083,8 +1087,13 @@ namespace cs::engine
 
 		bool EnsureCommandBufferRouteInstalled()
 		{
-			return InstallDrawRoute<DrawRoute::kCommandBuffer, &RE::BSGraphics::Renderer::ProcessCommandBuffer>(
+			if (DrawRouteScope_Hook<DrawRoute::kCommandBuffer, &RE::BSGraphics::Renderer::ProcessCommandBuffer>::installed)
+				return true;
+			face_transport::exact_draw::LogOGCommandBufferImage("before_entry_detour");
+			const bool installed = InstallDrawRoute<DrawRoute::kCommandBuffer, &RE::BSGraphics::Renderer::ProcessCommandBuffer>(
 				RE::ID::BSGraphics::Renderer::ProcessCommandBuffer, "ProcessCommandBuffer");
+			face_transport::exact_draw::LogOGCommandBufferImage(installed ? "after_entry_detour" : "entry_detour_failed");
+			return installed;
 		}
 
 		bool InstallDrawRoutes()
