@@ -38,6 +38,7 @@ namespace cs::features
 		{
 			CaptureTarget target = CaptureTarget::kEngineD3D11;
 			std::uint32_t frames = 1;
+			bool characterInspector = false;
 		};
 
 		struct CaptureCompletion

@@ -421,6 +421,8 @@ namespace cs::features
 			_commentsBuf[0] = 0;
 		}
 		const auto id = capture::NextRequestId();
+		if (a_request.characterInspector)
+			cs::engine::character_inspector::ArmCapture(id);
 		_active = ActiveCapture{ .id = id, .request = a_request, .binding = std::move(binding) };
 		_annotationForce.emplace();
 		return id;
@@ -441,6 +443,7 @@ namespace cs::features
 			L->info("Capture {} finished: {} files", a_completion.id, a_completion.captures.size());
 		else
 			L->warn("Capture {} failed: {}", a_completion.id, a_completion.error);
+		cs::engine::character_inspector::CompleteCapture(a_completion.id, a_completion.error, a_completion.captures.empty() ? std::string{} : a_completion.captures.front().path.string());
 		_observers.Notify(a_completion);
 	}
 

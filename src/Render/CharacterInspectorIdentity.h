@@ -14,4 +14,8 @@ namespace cs::engine::character_inspector
 	{
 		return a_observed.shape && a_observed.property && a_observed.material && a_observed.renderer && a_observed == a_snapshot;
 	}
+	[[nodiscard]] constexpr bool RetainBakeTrace(bool a_capture, bool a_trace, bool a_active, bool a_expired, unsigned a_drops) noexcept
+	{
+		return a_capture && a_trace && a_active && !a_expired && a_drops == 0;
+	}
 }

@@ -99,3 +99,13 @@ namespace
 	static_assert(!MatchesInventory({ 1, 2, 3, 4 }, { 1, 2, 9, 4 }));
 	static_assert(!MatchesInventory({ 1, 2, 3, 0 }, { 1, 2, 3, 0 }));
 }
+
+namespace
+{
+	using cs::engine::character_inspector::RetainBakeTrace;
+	static_assert(RetainBakeTrace(true, true, true, false, 0));
+	static_assert(!RetainBakeTrace(false, true, true, false, 0));
+	static_assert(!RetainBakeTrace(true, true, false, false, 0));
+	static_assert(!RetainBakeTrace(true, true, true, true, 0));
+	static_assert(!RetainBakeTrace(true, true, true, false, 1));
+}

@@ -56,7 +56,8 @@ namespace cs::engine::character_inspector
 		Clock::time_point g_start, g_stop;
 		const char* g_stopReason = "idle";
 		std::uint64_t g_session = 0, g_captureRequest = 0;
-		bool g_captureWindow = false, g_captureExport = false;
+		bool g_captureWindow = false;
+		Json g_captureResult;
 		thread_local bool t_faceReplay = false;
 		Json g_inventory = Json::array();
 
@@ -113,13 +114,16 @@ namespace cs::engine::character_inspector
 		unsigned g_backgroundSubmissions = 0, g_markers = 0;
 		Json g_shapes = Json::array();
 		Json g_submissions = Json::array();
-		struct RecordEvidence
+		std::unique_ptr<records::CommandBufferAssociationRegistry> g_registry;
+		std::vector<Json> g_recordCandidates;
+		std::uint64_t g_registrySession = 0;
+		bool g_retainBakeTrace = false;
+
+		InstanceIdentity ReadIdentity(const Json& a_row)
 		{
-			records::CommandRecordFingerprint fingerprint;
-			unsigned frame;
-			std::size_t row;
-		};
-		std::unordered_map<std::uintptr_t, std::optional<RecordEvidence>> g_recordEvidence;
+			return { a_row.at("shape_instance").get<std::uint64_t>(), a_row.at("property_instance").get<std::uint64_t>(),
+				a_row.at("material_instance").get<std::uint64_t>(), a_row.at("renderer_geometry").get<std::uint64_t>() };
+		}
 		std::string g_exportStatus;
 
 		std::uintptr_t Identity(const void* a_pointer) noexcept
@@ -166,8 +170,8 @@ namespace cs::engine::character_inspector
 					++g_unknown;
 				else
 					++g_nonPlayer;
-				if (const auto found = g_recordEvidence.find(Identity(a_record)); found != g_recordEvidence.end())
-					found->second.reset();
+				if (g_registry)
+					g_registry->Invalidate(static_cast<const std::byte*>(a_record));
 				return;
 			}
 
@@ -186,14 +190,20 @@ namespace cs::engine::character_inspector
 				       a_row["renderer_geometry"] == Identity(geometry->rendererData);
 			});
 			const auto rememberRecord = [&](std::size_t a_row) {
-				if (!a_record)
+				if (!a_record || !g_registry || g_recordCandidates.size() >= kShapeLimit) {
+					if (a_record && g_registry)
+						g_registry->Invalidate(static_cast<const std::byte*>(a_record));
 					return;
-				const auto fingerprint = records::DescribeCommandRecord(static_cast<const std::byte*>(a_record));
-				if (const auto found = g_recordEvidence.find(Identity(a_record)); found != g_recordEvidence.end()) {
-					// Any rebuild at the same address makes this sampling window ambiguous.
-					found->second.reset();
-				} else if (fingerprint && g_recordEvidence.size() < kShapeLimit) {
-					g_recordEvidence.emplace(Identity(a_record), RecordEvidence{ *fingerprint, frame, a_row });
+				}
+				const auto* record = static_cast<const std::byte*>(a_record);
+				if (const auto fingerprint = records::DescribeCommandRecord(record)) {
+					const auto id = static_cast<std::uint16_t>(g_recordCandidates.size());
+					// A unique candidate id makes an observed rebuild at the same address ambiguous.
+					if (g_registry->Publish(record, *fingerprint, g_registrySession, id, id + 1u)) {
+						auto candidate = g_shapes[a_row];
+						candidate["bake_frame"] = frame;
+						g_recordCandidates.push_back(std::move(candidate));
+					}
 				}
 			};
 			if (row != g_shapes.end()) {
@@ -270,10 +280,17 @@ namespace cs::engine::character_inspector
 						break;
 					if (i + 1 != a_ordinal)
 						continue;
-					const auto found = g_recordEvidence.find(Identity(record));
-					if (found != g_recordEvidence.end() && found->second && found->second->frame == a_frame &&
-						found->second->fingerprint == *fingerprint)
-						candidate = found->second->row;
+					if (g_registry && !g_lockDrops.load()) {
+						const auto association = g_registry->Resolve(record, *fingerprint, g_registrySession);
+						if (association && association->profileIndex < g_recordCandidates.size()) {
+							const auto& entry = g_recordCandidates[association->profileIndex];
+							const auto identity = ReadIdentity(entry);
+							if (entry["bake_frame"] == a_frame || std::ranges::any_of(g_inventory, [&](const Json& a_item) {
+									return MatchesInventory(identity, ReadIdentity(a_item));
+								}))
+								candidate = association->profileIndex;
+						}
+					}
 				}
 			}
 			if (candidate.is_null() && !faceProfile) {
@@ -319,7 +336,7 @@ namespace cs::engine::character_inspector
 				depthDesc.DepthEnable = TRUE;
 				depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
 			}
-			g_submissions.push_back({ { "frame", a_frame }, { "record_draw_ordinal", a_ordinal }, { "same_frame_record_candidate_row", candidate }, { "existing_face_profile_match", faceProfile },
+			g_submissions.push_back({ { "frame", a_frame }, { "record_draw_ordinal", a_ordinal }, { "record_candidate_index", candidate }, { "existing_face_profile_match", faceProfile },
 				{ "vs", Identity(vs.get()) }, { "ps", Identity(ps.get()) }, { "rtv0", Identity(rt.get()) },
 				{ "dsv", Identity(dsv.get()) }, { "depth_state", Identity(depth.get()) },
 				{ "depth_test", depthDesc.DepthEnable != FALSE }, { "depth_write_mask", depthDesc.DepthWriteMask },
@@ -365,6 +382,38 @@ namespace cs::engine::character_inspector
 		t_faceReplay = g_active.load(std::memory_order_relaxed) && a_matched;
 	}
 
+	void ArmCapture(std::uint64_t request)
+	{
+		std::scoped_lock lock(g_mutex);
+		g_shapes = Json::array();
+		g_submissions = Json::array();
+		if (!RetainBakeTrace(request != 0, g_retainBakeTrace, g_active.load(), Clock::now() >= g_deadline, g_lockDrops.load())) {
+			g_registry = std::make_unique<records::CommandBufferAssociationRegistry>();
+			g_recordCandidates.clear();
+			++g_registrySession;
+		}
+		g_retainBakeTrace = !request;
+		g_observations = 0;
+		g_player = g_nonPlayer = g_unknown = g_invalid = g_capacityDrops = 0;
+		g_replayAttempts = g_replayMatches = g_replayFailures = g_faceReplayMatches = 0;
+		g_lockDrops = 0;
+		g_inventory = Json::array();
+		++g_session;
+		const auto* state = GetGraphicsState();
+		g_startFrame = g_endFrame = state ? state->frameCount : 0;
+		g_start = Clock::now();
+		g_stopReason = request ? "waiting for capture boundary" : "sampling";
+		g_captureRequest = request;
+		g_captureWindow = false;
+		g_captureResult = nullptr;
+		g_stop = g_start;
+		if (const auto* tasks = F4SE::GetTaskInterface())
+			tasks->AddTask([session = g_session] { Inventory(session); });
+		g_backgroundSubmissions = g_markers = 0;
+		g_deadline = Clock::now() + std::chrono::seconds(10);
+		g_active.store(!request, std::memory_order_relaxed);
+	}
+
 	void BeginCaptureFrame(std::uint64_t a_request) noexcept
 	{
 		std::scoped_lock lock(g_mutex);
@@ -384,45 +433,102 @@ namespace cs::engine::character_inspector
 		if (a_request != g_captureRequest || !g_captureWindow)
 			return;
 		g_captureWindow = false;
-		g_captureExport = true;
 		Stop("capture frame ended");
+	}
+
+	namespace
+	{
+		Json SnapshotReport(std::uint64_t a_request = 0)
+		{
+			Json shapes, submissions, stats, inventory, capture, records;
+			unsigned observations = 0;
+			{
+				std::scoped_lock lock(g_mutex);
+				if (a_request && a_request != g_captureRequest)
+					return {};
+				if (g_active.load(std::memory_order_relaxed) && !g_captureWindow && Clock::now() >= g_deadline)
+					Stop("deadline");
+				shapes = g_shapes;
+				const auto identity = [](const Json& a_row) {
+					return InstanceIdentity{ a_row.at("shape_instance").get<std::uint64_t>(), a_row.at("property_instance").get<std::uint64_t>(),
+						a_row.at("material_instance").get<std::uint64_t>(), a_row.at("renderer_geometry").get<std::uint64_t>() };
+				};
+				{
+					for (auto& row : shapes) {
+						const auto observed = identity(row);
+						row["inventory_snapshot_tuple_match"] = std::ranges::any_of(g_inventory, [&](const Json& a_item) {
+							return MatchesInventory(observed, identity(a_item));
+						});
+					}
+				}
+				submissions = g_submissions;
+				observations = g_observations;
+				inventory = g_inventory;
+				capture = g_captureResult;
+				records = g_recordCandidates;
+				const auto end = g_active.load() ? Clock::now() : g_stop;
+				stats = { { "session", g_session }, { "capture_request", g_captureRequest }, { "elapsed_ms", g_session ? std::chrono::duration_cast<std::chrono::milliseconds>(end - g_start).count() : 0 },
+					{ "start_frame", g_startFrame }, { "end_frame", g_endFrame }, { "stop_reason", g_stopReason },
+					{ "total_callbacks", observations + g_lockDrops.load() }, { "player_matches", g_player }, { "non_player_matches", g_nonPlayer },
+					{ "unresolved_ownership", g_unknown }, { "invalid_property_material", g_invalid }, { "lock_contention_drops", g_lockDrops.load() },
+					{ "unique_rows", shapes.size() }, { "capacity_drops", g_capacityDrops }, { "replay_attempts", g_replayAttempts },
+					{ "record_candidate_matches", g_replayMatches }, { "existing_face_replay_profile_matches", g_faceReplayMatches }, { "replay_association_failures", g_replayFailures } };
+			}
+			return { { "schema", 3 }, { "sampling", stats }, { "capture", capture }, { "player_geometry_inventory", inventory },
+				{ "player_prepass", shapes }, { "command_replay_draws", submissions }, { "record_candidates", records } };
+		}
+
+		std::string WriteReport(const Json& a_report)
+		{
+			try {
+				const auto directory = util::F4SEUserDirectory();
+				if (directory.empty())
+					return "F4SE user directory unavailable";
+				const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
+				const auto filename = std::format("F4SRF-CharacterInspector-{}.json", stamp);
+				std::ofstream output(directory / filename);
+				output << a_report.dump(2, ' ', false, Json::error_handler_t::replace);
+				output.close();
+				return output ? "Saved " + filename + " in the F4SE user directory" : "Unable to write character report";
+			} catch (...) {
+				return "Unable to write character report";
+			}
+		}
+	}
+
+	void CompleteCapture(std::uint64_t a_request, std::string_view a_error, std::string_view a_file) noexcept
+	{
+		try {
+			{
+				std::scoped_lock lock(g_mutex);
+				if (!a_request || a_request != g_captureRequest)
+					return;
+				if (g_captureWindow || !a_error.empty())
+					Stop("capture failed or interrupted");
+				g_captureWindow = false;
+				g_captureResult = { { "file", a_file }, { "error", a_error } };
+			}
+			auto report = SnapshotReport(a_request);
+			if (report.is_null())
+				return;
+			if (const auto* tasks = F4SE::GetTaskInterface())
+				tasks->AddTask([report = std::move(report)] { (void)WriteReport(report); });
+		} catch (...) {
+			// Capture evidence must never interfere with the host presenter.
+		}
 	}
 
 	void DrawSettings()
 	{
 		if (!dmui::ui::CollapsingHeader("Runtime Character Inspector (session only)"))
 			return;
-		std::uint64_t request = 0;
 		if (dmui::ui::Button("Capture Character Frame")) {
-			auto queued = features::RenderDoc::GetSingleton()->RequestCapture({});
-			if (queued)
-				request = *queued;
-			else
+			auto queued = features::RenderDoc::GetSingleton()->RequestCapture({ .characterInspector = true });
+			if (!queued)
 				g_exportStatus = queued.error().message;
 		}
-		if (dmui::ui::Button("Sample player prepass") || request) {
-			std::scoped_lock lock(g_mutex);
-			g_shapes = Json::array();
-			g_submissions = Json::array();
-			g_recordEvidence.clear();
-			g_observations = 0;
-			g_player = g_nonPlayer = g_unknown = g_invalid = g_capacityDrops = 0;
-			g_replayAttempts = g_replayMatches = g_replayFailures = g_faceReplayMatches = 0;
-			g_lockDrops = 0;
-			g_inventory = Json::array();
-			++g_session;
-			const auto* state = GetGraphicsState();
-			g_startFrame = g_endFrame = state ? state->frameCount : 0;
-			g_start = Clock::now();
-			g_stopReason = request ? "waiting for capture boundary" : "sampling";
-			g_captureRequest = request;
-			g_captureWindow = g_captureExport = false;
-			if (const auto* tasks = F4SE::GetTaskInterface())
-				tasks->AddTask([session = g_session] { Inventory(session); });
-			g_backgroundSubmissions = g_markers = 0;
-			g_deadline = Clock::now() + std::chrono::seconds(10);
-			g_active.store(!request, std::memory_order_relaxed);
-		}
+		if (dmui::ui::Button("Sample player prepass"))
+			ArmCapture(0);
 		dmui::ui::SameLine();
 		if (dmui::ui::Button("Stop sampling")) {
 			std::scoped_lock lock(g_mutex);
@@ -430,61 +536,14 @@ namespace cs::engine::character_inspector
 				Stop("manual");
 		}
 
-		bool exportRequested = dmui::ui::Button("Export character report");
-		Json shapes, submissions, stats, inventory;
-		unsigned observations = 0;
+		if (dmui::ui::Button("Export character report"))
+			g_exportStatus = WriteReport(SnapshotReport());
+		Json shapes;
 		{
 			std::scoped_lock lock(g_mutex);
-			if (g_active.load(std::memory_order_relaxed) && !g_captureWindow && Clock::now() >= g_deadline)
-				Stop("deadline");
 			shapes = g_shapes;
-			const auto identity = [](const Json& a_row) {
-				return InstanceIdentity{ a_row.at("shape_instance").get<std::uint64_t>(), a_row.at("property_instance").get<std::uint64_t>(),
-					a_row.at("material_instance").get<std::uint64_t>(), a_row.at("renderer_geometry").get<std::uint64_t>() };
-			};
-			if (exportRequested || g_captureExport) {
-				for (auto& row : shapes) {
-					const auto observed = identity(row);
-					row["inventory_snapshot_tuple_match"] = std::ranges::any_of(g_inventory, [&](const Json& a_item) {
-						return MatchesInventory(observed, identity(a_item));
-					});
-				}
-			}
-			submissions = g_submissions;
-			observations = g_observations;
-			inventory = g_inventory;
-			exportRequested |= std::exchange(g_captureExport, false);
-			const auto end = g_active.load() ? Clock::now() : g_stop;
-			stats = { { "session", g_session }, { "capture_request", g_captureRequest }, { "elapsed_ms", g_session ? std::chrono::duration_cast<std::chrono::milliseconds>(end - g_start).count() : 0 },
-				{ "start_frame", g_startFrame }, { "end_frame", g_endFrame }, { "stop_reason", g_stopReason },
-				{ "total_callbacks", observations + g_lockDrops.load() }, { "player_matches", g_player }, { "non_player_matches", g_nonPlayer },
-				{ "unresolved_ownership", g_unknown }, { "invalid_property_material", g_invalid }, { "lock_contention_drops", g_lockDrops.load() },
-				{ "unique_rows", shapes.size() }, { "capacity_drops", g_capacityDrops }, { "replay_attempts", g_replayAttempts },
-				{ "same_frame_replay_matches", g_replayMatches }, { "existing_face_replay_profile_matches", g_faceReplayMatches }, { "replay_association_failures", g_replayFailures } };
-		}
-		dmui::ui::TextWrapped("%s | Observations: %u | Player rows: %zu | Replay draws: %zu | Inventory: %zu",
-			g_active.load(std::memory_order_relaxed) ? "Sampling" : "Stopped", observations, shapes.size(), submissions.size(), inventory.size());
-		if (exportRequested) {
-			try {
-				const auto directory = util::F4SEUserDirectory();
-				if (directory.empty()) {
-					g_exportStatus = "F4SE user directory unavailable";
-					return;
-				}
-				const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
-				const auto filename = std::format("F4SRF-CharacterInspector-{}.json", stamp);
-				const auto file = directory / filename;
-				const Json report{
-					{ "schema", 2 }, { "sampling", stats }, { "player_geometry_inventory", inventory }, { "player_prepass", shapes },
-					{ "command_replay_draws", submissions }
-				};
-				std::ofstream output(file);
-				output << report.dump(2, ' ', false, Json::error_handler_t::replace);
-				output.close();
-				g_exportStatus = output ? "Saved " + filename + " in the F4SE user directory" : "Unable to write character report";
-			} catch (...) {
-				g_exportStatus = "Unable to write character report";
-			}
+			dmui::ui::TextWrapped("%s | Callbacks: %u | Player rows: %zu | Replay draws: %zu | Inventory: %zu",
+				g_active.load() ? "Sampling" : "Stopped", g_observations, shapes.size(), g_submissions.size(), g_inventory.size());
 		}
 		if (!g_exportStatus.empty())
 			dmui::ui::TextWrapped("%s", g_exportStatus.c_str());

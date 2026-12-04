@@ -1,0 +1,13 @@
+# V4-16 Character Material Transport
+
+The dev.138 Engine D3D11 capture ending at 18:31:30 was opened in RenderDoc 1.47. It contains 5,261 actions and 5,008 draws. The JSON, marker and draw independently agree on session 1 and frame 13384. Scene reference is the locally exported albedo GBuffer from resource 978. This is a material view of the captured scene, without final lighting or post-processing.
+
+- Replay marker 17968 immediately precedes DrawIndexed 17969. The draw has 13,104 indices, matching the prior head triangle count. VB slot 0 offset 103410688 and stride 24, IB offset 103467008 and 16-bit index width all match the new report. JSON captured depth test/write enabled and stencil ref 129. The native draw binds DFPrepass VS 24037, PS 24424, GBuffer albedo 978, RT6 Face Payload 46141 and depth resource 911. At pixel (500,340), primitive 4290 passed in both color and Face Payload histories.
+- Immediate route 5 marker 24138 has the same Shape address as the Shinano_Eye Inspector row. DrawIndexed 24176 follows with 1,728 indices and passes the eye albedo probe at (482,322). This corroborates the alpha-tested eye path.
+- The outfit-region probe at (530,451) resolves to DFPrepass DrawIndexed 16317 with 8,544 indices. Texture or geometry evidence tying the draw to an exact inventory instance and a plain opaque material contract is missing. The head and eye evidence does not certify equipment transport.
+
+## Runtime changes
+
+Character capture arms under the RenderDoc request lock, before the presenter can begin the request. Sampling ends at the frame boundary. Automatic schema 3 JSON export is scheduled at capture completion, independently of the menu, with the capture filename and error. Capture duration and completion are separate observations. The attribution registry reuses the existing CommandBufferAssociationRegistry implementation with isolated diagnostic state. Starting manual sampling before an actor record is built can retain that observed bake across a subsequent Capture Character Frame request within the current trace window. Replay checks fingerprint, registry generation, ambiguity and the full inventory tuple for earlier frames. Older records never seen by that trace remain unknown. The frame transition and record-order mapping still prevent using these candidates as authorization. Existing Face SDF profile corroboration remains separate.
+
+No production integer ownership texture, role debug shader, or NPR receiver is enabled. Confirm an ordinary opaque exact instance and full visibility-writer coverage before allocating production transport. R10 remains frozen.
