@@ -1,0 +1,76 @@
+[
+  {
+    "capture": "Fallout4_OG_0.6.0.0_20261204_182641_capture.rdc",
+    "draw": 17159,
+    "consumer": 42179,
+    "ps": "ResourceId::25199",
+    "rt0": "ResourceId::978",
+    "depth": "ResourceId::911",
+    "face_payload": "ResourceId::46141",
+    "marked": 2606,
+    "outside": 0,
+    "marker_remaining_at_lighting": 2290,
+    "samples": [
+      {
+        "x": 480,
+        "y": 703,
+        "marked": true,
+        "remaining": true
+      },
+      {
+        "x": 500,
+        "y": 340,
+        "marked": false,
+        "remaining": false
+      },
+      {
+        "x": 600,
+        "y": 678,
+        "marked": false,
+        "remaining": false
+      }
+    ],
+    "native_depth_equal": true,
+    "native_mrt_restore_equal": true
+  },
+  {
+    "capture": "Fallout4_OG_0.6.0.0_20261204_185400_capture.rdc",
+    "draw": 16811,
+    "consumer": 45241,
+    "ps": "ResourceId::58857",
+    "rt0": "ResourceId::978",
+    "depth": "ResourceId::911",
+    "face_payload": "ResourceId::114556",
+    "marked": 2869,
+    "outside": 0,
+    "marker_remaining_at_lighting": 2642,
+    "samples": [
+      {
+        "x": 509,
+        "y": 666,
+        "marked": true,
+        "remaining": true
+      },
+      {
+        "x": 579,
+        "y": 676,
+        "marked": true,
+        "remaining": true
+      },
+      {
+        "x": 523,
+        "y": 345,
+        "marked": false,
+        "remaining": false
+      },
+      {
+        "x": 600,
+        "y": 678,
+        "marked": false,
+        "remaining": false
+      }
+    ],
+    "native_depth_equal": true,
+    "native_mrt_restore_equal": true
+  }
+]

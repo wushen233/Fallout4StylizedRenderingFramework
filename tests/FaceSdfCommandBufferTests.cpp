@@ -31,6 +31,30 @@ namespace
 
 int main()
 {
+	using namespace cs::engine::character_inspector;
+	struct TransferCase
+	{
+		bool capture, armed, active, expired;
+		unsigned drops, candidates;
+		TraceRetention result;
+	};
+	const std::array transfers{
+		TransferCase{ false, false, false, false, 0, 0, TraceRetention::kArmed },
+		TransferCase{ true, false, false, false, 0, 0, TraceRetention::kMissing },
+		TransferCase{ true, true, true, false, 0, 1, TraceRetention::kRetained },
+		TransferCase{ true, true, true, false, 0, 0, TraceRetention::kNoRecord },
+		TransferCase{ true, true, true, true, 0, 1, TraceRetention::kExpired },
+		TransferCase{ true, true, false, false, 0, 1, TraceRetention::kStopped },
+		TransferCase{ true, true, true, false, 1, 1, TraceRetention::kContended },
+	};
+	for (const auto& transfer : transfers) {
+		assert(TraceRetentionReason(transfer.capture, transfer.armed, transfer.active, transfer.expired,
+				   transfer.drops, transfer.candidates) == transfer.result);
+	}
+	for (unsigned delta = 0; delta < 122; ++delta)
+		assert(InventoryFresh(100, 100 + delta) == (delta <= 120));
+	assert(!InventoryFresh(0, 100) && !InventoryFresh(100, 99));
+
 	// +0x04 is a resource-slot count in the replay interpreter. It must not be
 	// mistaken for the number of Draw calls represented by this one record.
 	auto face = MakeRecord(4, 0x11);

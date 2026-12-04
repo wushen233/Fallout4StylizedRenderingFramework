@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace cs::engine::character_inspector
@@ -21,5 +22,57 @@ namespace cs::engine::character_inspector
 	[[nodiscard]] constexpr bool SingleRecordReplay(bool a_record, bool a_terminated, unsigned a_draws, bool a_overflow) noexcept
 	{
 		return a_record && a_terminated && a_draws == 1 && !a_overflow;
+	}
+
+	enum class TraceRetention
+	{
+		kArmed,
+		kRetained,
+		kMissing,
+		kContended,
+		kExpired,
+		kStopped,
+		kNoRecord
+	};
+
+	[[nodiscard]] constexpr TraceRetention TraceRetentionReason(bool a_capture, bool a_trace, bool a_active, bool a_expired, unsigned a_drops, std::size_t a_records)
+	{
+		if (!a_capture)
+			return TraceRetention::kArmed;
+		if (!a_trace)
+			return TraceRetention::kMissing;
+		if (a_drops)
+			return TraceRetention::kContended;
+		if (a_expired)
+			return TraceRetention::kExpired;
+		if (!a_active)
+			return TraceRetention::kStopped;
+		return a_records ? TraceRetention::kRetained : TraceRetention::kNoRecord;
+	}
+
+	[[nodiscard]] constexpr const char* TraceRetentionName(TraceRetention a_reason)
+	{
+		switch (a_reason) {
+		case TraceRetention::kArmed:
+			return "armed";
+		case TraceRetention::kRetained:
+			return "retained";
+		case TraceRetention::kMissing:
+			return "no prior trace";
+		case TraceRetention::kContended:
+			return "trace callback contention";
+		case TraceRetention::kExpired:
+			return "trace deadline";
+		case TraceRetention::kStopped:
+			return "trace stopped";
+		case TraceRetention::kNoRecord:
+			return "no target bake";
+		}
+		return "unknown";
+	}
+
+	[[nodiscard]] constexpr bool InventoryFresh(unsigned a_snapshot, unsigned a_frame)
+	{
+		return a_snapshot != 0 && a_frame >= a_snapshot && a_frame - a_snapshot <= 120;
 	}
 }

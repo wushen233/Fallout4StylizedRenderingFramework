@@ -64,6 +64,15 @@ namespace cs::engine::character_inspector
 		Json g_captureResult;
 		thread_local bool t_faceReplay = false;
 		Json g_inventory = Json::array();
+		Json g_previousTrace;
+		unsigned g_inventoryFrame = 0;
+		std::uint64_t g_inventoryGeneration = 0;
+		bool g_refreshPending = false;
+		unsigned g_inventoryRefreshes = 0;
+		unsigned g_rejectTopology = 0, g_rejectRecord = 0, g_rejectInventory = 0;
+		constexpr std::string_view kTargetName = "Shoes";
+		constexpr unsigned kTargetTriangles = 10040;
+		constexpr unsigned kTargetVertices = 5816;
 
 		void Stop(const char* a_reason)
 		{
@@ -112,6 +121,10 @@ namespace cs::engine::character_inspector
 				if (g_session == a_session) {
 					g_inventory = std::move(result);
 					g_inventoryReady = static_cast<bool>(root);
+					const auto* state = GetGraphicsState();
+					g_inventoryFrame = state ? state->frameCount : 0;
+					++g_inventoryGeneration;
+					g_refreshPending = false;
 				}
 			} catch (...) {
 				// Inventory is advisory and does not stop Draw sampling.
@@ -155,6 +168,13 @@ namespace cs::engine::character_inspector
 	void ObservePrepass(RE::BSRenderPass* a_pass, bool a_recorded, const void* a_record) noexcept
 	{
 		if (!g_active.load(std::memory_order_relaxed) || !a_pass || !a_pass->geometry)
+			return;
+		auto* target = a_pass->geometry;
+		const auto* name = target->name.c_str();
+		if (!name || kTargetName != name)
+			return;
+		const auto* tri = target->IsTriShape();
+		if (!tri || tri->numTriangles != kTargetTriangles || tri->numVertices != kTargetVertices)
 			return;
 		try {
 			std::unique_lock lock(g_mutex, std::try_to_lock);
@@ -208,6 +228,14 @@ namespace cs::engine::character_inspector
 					if (g_registry->Publish(record, *fingerprint, g_registrySession, id, id + 1u)) {
 						auto candidate = g_shapes[a_row];
 						candidate["bake_frame"] = frame;
+						candidate["record_generation"] = g_registrySession;
+						if (g_inventoryRefreshes < 4 && !g_refreshPending) {
+							if (const auto* tasks = F4SE::GetTaskInterface()) {
+								g_refreshPending = true;
+								++g_inventoryRefreshes;
+								tasks->AddTask([session = g_session] { Inventory(session); });
+							}
+						}
 						g_recordCandidates.push_back(std::move(candidate));
 					}
 				}
@@ -238,7 +266,6 @@ namespace cs::engine::character_inspector
 			                   (descriptor & pt::kEye)      ? "eye" :
 			                   (descriptor & pt::kSkinTint) ? "skin tint" :
 			                                                  "unclassified";
-			const char* name = geometry->name.c_str();
 			g_shapes.push_back({ { "actor_ownership", "player" }, { "actor_instance", Identity(reference) },
 				{ "actor_form_id", player->GetFormID() }, { "shape", name ? name : "" },
 				{ "shape_instance", Identity(geometry) }, { "property_instance", Identity(property) },
@@ -273,19 +300,28 @@ namespace cs::engine::character_inspector
 				++g_lockDrops;
 				return;
 			}
-			if (!SingleRecordReplay(a_records[0] != nullptr, a_records[0] && a_records[1] == nullptr, a_draws, a_overflow) ||
-				!g_registry || g_lockDrops.load() || g_validatedReplay.size() >= kSubmissionLimit)
+			if (!SingleRecordReplay(a_records[0] != nullptr, a_records[0] && a_records[1] == nullptr, a_draws, a_overflow)) {
+				++g_rejectTopology;
 				return;
+			}
+			if (!g_registry || g_lockDrops.load() || g_validatedReplay.size() >= kSubmissionLimit) {
+				++g_rejectRecord;
+				return;
+			}
 			const auto* record = reinterpret_cast<const std::byte*>(a_records[0]);
 			const auto fingerprint = records::DescribeCommandRecord(record);
 			const auto match = fingerprint ? g_registry->Resolve(record, *fingerprint, g_registrySession) : std::nullopt;
-			if (!match || match->profileIndex >= g_recordCandidates.size())
+			if (!match || match->profileIndex >= g_recordCandidates.size()) {
+				++g_rejectRecord;
 				return;
+			}
 			const auto identity = ReadIdentity(g_recordCandidates[match->profileIndex]);
 			if (!g_inventoryAtCapture || !std::ranges::any_of(g_inventory, [&](const Json& a_row) {
 					return MatchesInventory(identity, ReadIdentity(a_row));
-				}))
+				})) {
+				++g_rejectInventory;
 				return;
+			}
 			const auto* state = GetGraphicsState();
 			g_validatedReplay.push_back({ { "record_candidate_index", match->profileIndex }, { "record_generation", match->generation },
 				{ "frame", state ? state->frameCount : 0 }, { "draw_count", a_draws } });
@@ -402,9 +438,22 @@ namespace cs::engine::character_inspector
 		std::scoped_lock lock(g_mutex);
 		g_shapes = Json::array();
 		g_submissions = Json::array();
-		const bool retained = RetainBakeTrace(request != 0, g_retainBakeTrace, g_active.load(), Clock::now() >= g_deadline, g_lockDrops.load());
-		g_traceRetention = !request ? "armed" : retained ? "retained" :
-		                                                   "no clean live trace";
+		const auto reason = TraceRetentionReason(request != 0, g_retainBakeTrace, g_active.load(),
+			Clock::now() >= g_deadline, g_lockDrops.load(), g_recordCandidates.size());
+		const bool retained = reason == TraceRetention::kRetained;
+		g_traceRetention = TraceRetentionName(reason);
+		if (request && g_retainBakeTrace) {
+			const auto end = g_active.load() ? Clock::now() : g_stop;
+			g_previousTrace = { { "trace_session_id", g_session },
+				{ "trace_stop_reason", g_active.load() ? (Clock::now() >= g_deadline ? "deadline" : "capture transfer") : g_stopReason },
+				{ "trace_elapsed_ms", std::chrono::duration_cast<std::chrono::milliseconds>(end - g_start).count() },
+				{ "trace_callbacks", g_observations }, { "trace_lock_drops", g_lockDrops.load() },
+				{ "trace_target_matches", g_player }, { "trace_record_count", g_recordCandidates.size() },
+				{ "trace_retention_rejection_reason", g_traceRetention }, { "record_candidates", g_recordCandidates },
+				{ "target_inventory_generation", g_inventoryGeneration } };
+		} else if (!request) {
+			g_previousTrace = nullptr;
+		}
 		if (!retained) {
 			g_registry = std::make_unique<records::CommandBufferAssociationRegistry>();
 			g_recordCandidates.clear();
@@ -415,6 +464,9 @@ namespace cs::engine::character_inspector
 		g_player = g_nonPlayer = g_unknown = g_invalid = g_capacityDrops = 0;
 		g_replayAttempts = g_replayMatches = g_replayFailures = g_faceReplayMatches = 0;
 		g_lockDrops = 0;
+		g_rejectTopology = g_rejectRecord = g_rejectInventory = 0;
+		g_refreshPending = false;
+		g_inventoryRefreshes = 0;
 		if (!retained) {
 			g_inventory = Json::array();
 			g_inventoryReady = false;
@@ -443,7 +495,9 @@ namespace cs::engine::character_inspector
 		if (a_request == 0 || a_request != g_captureRequest)
 			return;
 		g_captureWindow = true;
-		g_inventoryAtCapture = g_inventoryReady;
+		const auto* inventoryState = GetGraphicsState();
+		g_inventoryAtCapture = inventoryState && g_inventoryReady &&
+		                       InventoryFresh(g_inventoryFrame, inventoryState->frameCount);
 		g_start = Clock::now();
 		g_stopReason = "capturing";
 		const auto* state = GetGraphicsState();
@@ -464,7 +518,7 @@ namespace cs::engine::character_inspector
 	{
 		Json SnapshotReport(std::uint64_t a_request = 0)
 		{
-			Json shapes, submissions, stats, inventory, capture, records, validated;
+			Json shapes, submissions, stats, inventory, capture, records, validated, trace;
 			unsigned observations = 0;
 			{
 				std::scoped_lock lock(g_mutex);
@@ -489,17 +543,18 @@ namespace cs::engine::character_inspector
 				observations = g_observations;
 				inventory = g_inventory;
 				capture = g_captureResult;
+				trace = g_previousTrace;
 				records = g_recordCandidates;
 				validated = g_validatedReplay;
 				const auto end = g_active.load() ? Clock::now() : g_stop;
-				stats = { { "session", g_session }, { "capture_request", g_captureRequest }, { "trace_retention", g_traceRetention }, { "inventory_ready_at_capture", g_inventoryAtCapture }, { "record_candidate_count", records.size() }, { "elapsed_ms", g_session ? std::chrono::duration_cast<std::chrono::milliseconds>(end - g_start).count() : 0 },
+				stats = { { "session", g_session }, { "capture_request", g_captureRequest }, { "trace_retention", g_traceRetention }, { "target_inventory_generation", g_inventoryGeneration }, { "capture_session_id", g_session }, { "inventory_ready_at_capture", g_inventoryAtCapture }, { "record_candidate_count", records.size() }, { "elapsed_ms", g_session ? std::chrono::duration_cast<std::chrono::milliseconds>(end - g_start).count() : 0 },
 					{ "start_frame", g_startFrame }, { "end_frame", g_endFrame }, { "stop_reason", g_stopReason },
 					{ "total_callbacks", observations + g_lockDrops.load() }, { "player_matches", g_player }, { "non_player_matches", g_nonPlayer },
 					{ "unresolved_ownership", g_unknown }, { "invalid_property_material", g_invalid }, { "lock_contention_drops", g_lockDrops.load() },
 					{ "unique_rows", shapes.size() }, { "capacity_drops", g_capacityDrops }, { "replay_attempts", g_replayAttempts },
-					{ "record_candidate_matches", g_replayMatches }, { "existing_face_replay_profile_matches", g_faceReplayMatches }, { "replay_association_failures", g_replayFailures } };
+					{ "record_candidate_matches", g_replayMatches }, { "existing_face_replay_profile_matches", g_faceReplayMatches }, { "replay_association_failures", g_replayFailures }, { "replay_topology_rejects", g_rejectTopology }, { "replay_record_rejects", g_rejectRecord }, { "replay_inventory_rejects", g_rejectInventory } };
 			}
-			return { { "schema", 3 }, { "sampling", stats }, { "capture", capture }, { "player_geometry_inventory", inventory },
+			return { { "schema", 4 }, { "trace", trace }, { "sampling", stats }, { "capture", capture }, { "player_geometry_inventory", inventory },
 				{ "player_prepass", shapes }, { "command_replay_draws", submissions }, { "record_candidates", records }, { "validated_single_record_replay", validated } };
 		}
 
@@ -552,6 +607,15 @@ namespace cs::engine::character_inspector
 	{
 		if (!dmui::ui::CollapsingHeader("Runtime Character Inspector (session only)"))
 			return;
+		if (dmui::ui::Button("Refresh target inventory")) {
+			std::scoped_lock lock(g_mutex);
+			if (!g_refreshPending) {
+				if (const auto* tasks = F4SE::GetTaskInterface()) {
+					g_refreshPending = true;
+					tasks->AddTask([session = g_session] { Inventory(session); });
+				}
+			}
+		}
 		if (dmui::ui::Button("Capture Character Frame")) {
 			auto queued = features::RenderDoc::GetSingleton()->RequestCapture({ .characterInspector = true });
 			if (!queued) {
@@ -582,8 +646,13 @@ namespace cs::engine::character_inspector
 			const bool expired = !g_captureWindow && g_active.load() && Clock::now() >= g_deadline;
 			if (expired)
 				Stop("trace expired");
+			const auto* state = GetGraphicsState();
+			const bool ready = state && g_inventoryReady && InventoryFresh(g_inventoryFrame, state->frameCount) && std::ranges::any_of(g_recordCandidates, [&](const Json& a_record) {
+				return std::ranges::any_of(g_inventory, [&](const Json& a_item) { return MatchesInventory(ReadIdentity(a_record), ReadIdentity(a_item)); });
+			});
 			dmui::ui::TextWrapped("Trace: %s | Records: %zu | Inventory: %s",
-				g_lockDrops.load() ? "incomplete (contention)" : g_retainBakeTrace && g_active.load() ? (g_inventoryReady && !g_recordCandidates.empty() ? "ready" : "waiting for player bake") :
+				g_lockDrops.load() ? "incomplete (contention)" : g_retainBakeTrace && g_active.load() ? (ready ? "capture ready" : g_recordCandidates.empty() ? "waiting for Shoes bake" :
+																																								"target bake observed, refresh inventory") :
 																										g_stopReason,
 				g_recordCandidates.size(), g_inventoryReady ? "ready" : "unavailable");
 			dmui::ui::TextWrapped("%s | Callbacks: %u | Player rows: %zu | Replay draws: %zu | Inventory: %zu",
