@@ -651,7 +651,8 @@ namespace cs::engine
 			g_lightingLifecycleHooked = pre && post;
 			const bool compositePre = RegisterPreDeferredComposite(&BeginCompositeFace, HookPriority::EnclosingPre);
 			const bool compositePost = RegisterPostDeferredComposite(&EndCompositeFace, HookPriority::EnclosingPost);
-			g_compositeHooks = compositePre && compositePost;
+			const bool secondCompositePre = RegisterPreSecondDeferredComposite(&EndCompositeFace, HookPriority::EnclosingPre);
+			g_compositeHooks = compositePre && compositePost && secondCompositePre;
 			if (!g_lightingLifecycleHooked)
 				L->warn("Face transport lighting lifetime unavailable; Consumer remains Native.");
 		}

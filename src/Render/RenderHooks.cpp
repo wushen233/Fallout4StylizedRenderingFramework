@@ -541,6 +541,10 @@ namespace cs::engine
 				RE::BSGraphics::TextureAddressMode a_mode,
 				bool a_useDepth)
 			{
+				if (t_compositeFlushBindings && t_drawRoute == DrawRoute::kNone) {
+					t_compositeFlushBindings->reset();
+					t_compositeFlushBindings = nullptr;
+				}
 				Dispatch(g_preSecondDeferredComposite, "Second deferred composite pre");
 				func(a_this, a_slot, a_logicalID, a_mode, a_useDepth);
 			}

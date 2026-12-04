@@ -26,8 +26,9 @@ Draw Route. R6 dispatches only the registered FaceSDF callback after a normal
 graphics flush in the first DeferredComposite invocation. It keeps the existing
 actual PS, snapshot, resource, raster and GPU matrix/pixel gates. A subsequent
 flush restores the previous bindings before revalidation. The callback does
-not mark a flush as a submitted draw. The first Composite post hook still
-retires the snapshot.
+not mark a flush as a submitted draw. The verified pre-second-Composite
+boundary retires the snapshot and restores binding overrides, with the
+Composite post hook also covering function exit.
 
 Tint uses the existing 0–1 sRGB settings and production b8 conversion. The
 editor exposes RGB 0–255, a live color sample and per-tint reset. The current
