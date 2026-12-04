@@ -1,6 +1,7 @@
 #include "Render/RenderHooks.h"
 
 #include "Log.h"
+#include "Render/CharacterInspector.h"
 #include "Render/Engine.h"
 #include "Render/EngineCallSite.h"
 #include "Render/ExactDrawRuntimePreflight.h"
@@ -29,6 +30,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include <winrt/base.h>
@@ -436,6 +438,10 @@ namespace cs::engine
 					scope.FinishNativeDraw();
 				} else {
 					DrawRouteScope scope(Route);
+					if constexpr (Route == DrawRoute::kTriShape) {
+						if (const auto* state = GetGraphicsState())
+							character_inspector::MarkImmediateCandidate(std::get<0>(std::forward_as_tuple(a_args...)), state->frameCount);
+					}
 					func(a_this, a_args...);
 					scope.FinishNativeDraw();
 				}
@@ -460,6 +466,10 @@ namespace cs::engine
 			if (g_deferredDrawAnchorInstalled)
 				DispatchInjectionsForBoundPixelShader(a_context, true, true);
 			t_colorInvalidationRequest = previousRequest;
+			if (t_commandBufferReplayDrawState.active) {
+				const auto* state = GetGraphicsState();
+				character_inspector::ObserveSubmission(a_context, state ? state->frameCount : 0, t_commandBufferReplayDrawState.ordinal);
+			}
 			(a_context->*Draw)(a_args...);
 			if (invalidation.context) {
 				const bool executed = face_transport::ExecuteColorInvalidation(invalidation, [&]() noexcept { (a_context->*Draw)(a_args...); });

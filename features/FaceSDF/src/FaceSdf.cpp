@@ -5,6 +5,7 @@
 #include "FaceSdfPayloadReadback.h"
 #include "Log.h"
 #include "Render/Annotation.h"
+#include "Render/CharacterInspector.h"
 #include "Render/Engine.h"
 #include "Render/FaceSdfShaderBindingContract.h"
 #include "Render/FaceTransportPublicationContract.h"
@@ -1373,6 +1374,7 @@ namespace cs::features
 
 	void FaceSDF::DrawSettings()
 	{
+		engine::character_inspector::DrawSettings();
 		const auto summary = GetFeatureSummary();
 		dmui::ui::TextWrapped("%s", summary.c_str());
 		using face_sdf::LightingMode;

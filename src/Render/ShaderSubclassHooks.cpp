@@ -1,6 +1,7 @@
 #include "Render/ShaderSubclassHooks.h"
 #include "RE/B/BSComputeShader.h"
 #include "RE/B/BSIStream.h"
+#include "Render/CharacterInspector.h"
 
 #include "Feature.h"
 #include "Log.h"
@@ -334,6 +335,7 @@ namespace cs::engine
 				RE::BSRenderPass* a_pass)
 			{
 				const util::ScopedValue passScope{ t_immediatePrepassPass, a_pass };
+				character_inspector::ObservePrepass(a_pass, false);
 				const auto observe = [&](bool a_begin) {
 					for (std::size_t i = 0; i < g_immediateDrawObserverCount; ++i) {
 						const auto& observer = g_immediateDrawObservers[i];
@@ -447,6 +449,8 @@ namespace cs::engine
 					CountLane(fits, request->descriptor, request->offset);
 				}
 				auto* record = func(a_self, a_param);
+				if (record)
+					character_inspector::ObservePrepass(const_cast<RE::BSRenderPass*>(pass), true, record);
 				for (std::size_t i = 0; i < g_commandBufferObserverCount; ++i) {
 					const auto& observer = g_commandBufferObservers[i];
 					if (observer.callback && observer.owner)
