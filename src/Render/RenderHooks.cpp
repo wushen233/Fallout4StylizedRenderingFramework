@@ -330,6 +330,7 @@ namespace cs::engine
 		struct CommandBufferReplayDrawState
 		{
 			bool active = false;
+			char** records = nullptr;
 			std::uint32_t ordinal = 0;
 			bool overflow = false;
 		};
@@ -356,7 +357,7 @@ namespace cs::engine
 		public:
 			explicit CommandBufferReplayScope(char** a_records) noexcept :
 				_records(a_records),
-				_previous(std::exchange(t_commandBufferReplayDrawState, CommandBufferReplayDrawState{ .active = true }))
+				_previous(std::exchange(t_commandBufferReplayDrawState, CommandBufferReplayDrawState{ .active = true, .records = a_records }))
 			{
 				DispatchCommandBufferReplayRecords(true, a_records);
 				Dispatch(g_preCommandBufferReplay, "Command buffer replay pre");
@@ -468,7 +469,7 @@ namespace cs::engine
 			t_colorInvalidationRequest = previousRequest;
 			if (t_commandBufferReplayDrawState.active) {
 				const auto* state = GetGraphicsState();
-				character_inspector::ObserveSubmission(a_context, state ? state->frameCount : 0, t_commandBufferReplayDrawState.ordinal);
+				character_inspector::ObserveSubmission(a_context, state ? state->frameCount : 0, t_commandBufferReplayDrawState.ordinal, t_commandBufferReplayDrawState.records);
 			}
 			(a_context->*Draw)(a_args...);
 			if (invalidation.context) {

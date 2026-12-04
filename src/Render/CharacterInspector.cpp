@@ -1,5 +1,6 @@
 #include "Render/CharacterInspector.h"
 
+#include "FaceSdfCommandBuffer.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/EnmsMaterialDeclaration.h"
@@ -32,16 +33,26 @@ namespace cs::engine::character_inspector
 	namespace
 	{
 		using Json = nlohmann::json;
+		namespace records = features::face_sdf;
 		using Clock = std::chrono::steady_clock;
 		constexpr unsigned kObservationLimit = 8192;
 		constexpr std::size_t kShapeLimit = 64;
 		constexpr std::size_t kSubmissionLimit = 32;
+		constexpr unsigned kBackgroundSubmissionLimit = 8;
 		std::mutex g_mutex;
 		std::atomic_bool g_active = false;
 		Clock::time_point g_deadline;
 		unsigned g_observations = 0;
+		unsigned g_backgroundSubmissions = 0;
 		Json g_shapes = Json::array();
 		Json g_submissions = Json::array();
+		struct RecordEvidence
+		{
+			records::CommandRecordFingerprint fingerprint;
+			unsigned frame;
+			std::size_t row;
+		};
+		std::unordered_map<std::uintptr_t, std::optional<RecordEvidence>> g_recordEvidence;
 		std::string g_exportStatus;
 
 		std::uintptr_t Identity(const void* a_pointer) noexcept
@@ -73,10 +84,13 @@ namespace cs::engine::character_inspector
 			auto* geometry = a_pass->geometry;
 			auto* property = netimmerse_cast<RE::BSLightingShaderProperty*>(a_pass->GetShaderProperty());
 			auto* material = property ? static_cast<RE::BSLightingShaderMaterialBase*>(property->material) : nullptr;
-			const auto* reference = RE::TESObjectREFR::FindReferenceFor3D(geometry);
+			auto* reference = property && material ? RE::TESObjectREFR::FindReferenceFor3D(geometry) : nullptr;
 			auto* player = RE::PlayerCharacter::GetSingleton();
-			if (!reference || reference != player || !property || !material)
+			if (!reference || reference != player || !property || !material) {
+				if (const auto found = g_recordEvidence.find(Identity(a_record)); found != g_recordEvidence.end())
+					found->second.reset();
 				return;
+			}
 
 			const auto descriptor = a_pass->passEnum;
 			const auto* graphics = GetGraphicsState();
@@ -88,7 +102,19 @@ namespace cs::engine::character_inspector
 				       a_row["descriptor"] == descriptor && a_row["command_recorded"] == a_recorded &&
 				       a_row["renderer_geometry"] == Identity(geometry->rendererData);
 			});
+			const auto rememberRecord = [&](std::size_t a_row) {
+				if (!a_record)
+					return;
+				const auto fingerprint = records::DescribeCommandRecord(static_cast<const std::byte*>(a_record));
+				if (const auto found = g_recordEvidence.find(Identity(a_record)); found != g_recordEvidence.end()) {
+					// Any rebuild at the same address makes this sampling window ambiguous.
+					found->second.reset();
+				} else if (fingerprint && g_recordEvidence.size() < kShapeLimit) {
+					g_recordEvidence.emplace(Identity(a_record), RecordEvidence{ *fingerprint, frame, a_row });
+				}
+			};
 			if (row != g_shapes.end()) {
+				rememberRecord(static_cast<std::size_t>(row - g_shapes.begin()));
 				(*row)["last_frame"] = frame;
 				(*row)["observations"] = (*row)["observations"].get<unsigned>() + 1;
 				return;
@@ -130,12 +156,13 @@ namespace cs::engine::character_inspector
 				{ "equipment", "UNKNOWN" }, { "armor_addon", "UNKNOWN" }, { "nif_path", "UNKNOWN" }, { "bgsm_path", "UNKNOWN" },
 				{ "depth_state", "UNKNOWN" }, { "gpu_pixel_ownership", "UNKNOWN" }, { "draw_count", nullptr },
 				{ "npr_admission", test || blend ? "denied: alpha technique" : "denied: native pixel ownership unverified" } });
+			rememberRecord(g_shapes.size() - 1);
 		} catch (...) {
 			g_active.store(false, std::memory_order_relaxed);
 		}
 	}
 
-	void ObserveSubmission(ID3D11DeviceContext* a_context, unsigned a_frame, unsigned a_ordinal) noexcept
+	void ObserveSubmission(ID3D11DeviceContext* a_context, unsigned a_frame, unsigned a_ordinal, char* const* a_records) noexcept
 	{
 		if (!g_active.load(std::memory_order_relaxed) || !a_context)
 			return;
@@ -143,6 +170,26 @@ namespace cs::engine::character_inspector
 			std::unique_lock lock(g_mutex, std::try_to_lock);
 			if (!lock || g_submissions.size() >= kSubmissionLimit || !ConsumeObservation())
 				return;
+			Json candidate = nullptr;
+			if (a_records && a_ordinal > 0 && a_ordinal <= kSubmissionLimit) {
+				for (unsigned i = 0; i < a_ordinal; ++i) {
+					const auto* record = reinterpret_cast<const std::byte*>(a_records[i]);
+					const auto fingerprint = records::DescribeCommandRecord(record);
+					if (!fingerprint)
+						break;
+					if (i + 1 != a_ordinal)
+						continue;
+					const auto found = g_recordEvidence.find(Identity(record));
+					if (found != g_recordEvidence.end() && found->second && found->second->frame == a_frame &&
+						found->second->fingerprint == *fingerprint)
+						candidate = found->second->row;
+				}
+			}
+			if (candidate.is_null()) {
+				if (g_backgroundSubmissions >= kBackgroundSubmissionLimit)
+					return;
+				++g_backgroundSubmissions;
+			}
 			winrt::com_ptr<ID3D11VertexShader> vs;
 			winrt::com_ptr<ID3D11PixelShader> ps;
 			winrt::com_ptr<ID3D11RenderTargetView> rt;
@@ -171,7 +218,7 @@ namespace cs::engine::character_inspector
 				depthDesc.DepthEnable = TRUE;
 				depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
 			}
-			g_submissions.push_back({ { "frame", a_frame }, { "record_draw_ordinal", a_ordinal }, { "actor_shape_link", "UNKNOWN" },
+			g_submissions.push_back({ { "frame", a_frame }, { "record_draw_ordinal", a_ordinal }, { "same_frame_record_candidate_row", candidate },
 				{ "vs", Identity(vs.get()) }, { "ps", Identity(ps.get()) }, { "rtv0", Identity(rt.get()) },
 				{ "dsv", Identity(dsv.get()) }, { "depth_state", Identity(depth.get()) },
 				{ "depth_test", depthDesc.DepthEnable != FALSE }, { "depth_write_mask", depthDesc.DepthWriteMask },
@@ -218,7 +265,9 @@ namespace cs::engine::character_inspector
 			std::scoped_lock lock(g_mutex);
 			g_shapes = Json::array();
 			g_submissions = Json::array();
+			g_recordEvidence.clear();
 			g_observations = 0;
+			g_backgroundSubmissions = 0;
 			g_deadline = Clock::now() + std::chrono::seconds(10);
 			g_active.store(true, std::memory_order_relaxed);
 		}
@@ -251,7 +300,7 @@ namespace cs::engine::character_inspector
 				const auto file = directory / filename;
 				const Json report{
 					{ "schema", 1 }, { "prepass_observations", observations }, { "player_prepass", shapes },
-					{ "command_replay_draws_unattributed", submissions }
+					{ "command_replay_draws", submissions }
 				};
 				std::ofstream output(file);
 				output << report.dump(2, ' ', false, Json::error_handler_t::replace);
