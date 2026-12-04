@@ -124,7 +124,8 @@ SkinProducerTestOutput SkinProducerTestPS()
 		discard;
 	SkinProducerTestOutput output;
 	output.profile = CharacterSkinProfileOutput(PrototypeVisibility, 1.0, PrototypeProducerDepth,
-		(PrototypeProducedToken & 1) != 0, (PrototypeProducedToken & 2) != 0, (PrototypeProducedToken & 4) != 0);
+		CharacterSkinTechnique((PrototypeProducedToken & 8) != 0, (PrototypeProducedToken & 1) != 0, (PrototypeProducedToken & 16) != 0),
+		(PrototypeProducedToken & 2) != 0, (PrototypeProducedToken & 4) != 0);
 	output.depth = PrototypeProducerDepth;
 	return output;
 }

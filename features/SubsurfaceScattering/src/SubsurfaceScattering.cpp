@@ -63,8 +63,13 @@ namespace cs::features
 		}
 		const auto version = REX::FModule::GetExecutingModule().GetFileVersion();
 		wchar_t experiment[2]{};
-		_skinExperiment = version[0] == 1 && version[1] == 10 && version[2] == 163 && version[3] == 0 &&
-		                  GetEnvironmentVariableW(L"F4SRF_OG_SKIN_COVERAGE", experiment, 2) == 1 && experiment[0] == L'1';
+		const bool optIn = GetEnvironmentVariableW(L"F4SRF_OG_SKIN_COVERAGE", experiment, 2) == 1 && experiment[0] == L'1';
+		const bool runtimeSupported = version[0] == 1 && version[1] == 10 && version[2] == 163 && version[3] == 0;
+		_skinExperiment = runtimeSupported && optIn;
+		L->info("Skin Coverage startup: runtime={} opt_in={} enabled={} requested_rt7={} producer_define_requested={} debug_views={} reason={}",
+			version.string(), optIn, _skinExperiment, _skinExperiment ? "RG8_UNORM" : "R8_UNORM",
+			_skinExperiment, GetDebugViews().size(), _skinExperiment ? "awaiting_prepass" : optIn ? "unsupported_runtime" :
+																									"opt_in_absent");
 		engine::PrepassExtraTarget profile{ .name = "SubsurfaceScattering/Profile",
 			.rtvSlot = render::kSssProfileTargetSlot.first,
 			.format = DXGI_FORMAT_R8_UNORM,
@@ -442,7 +447,12 @@ namespace cs::features
 			_skinPreviewDevice.copy_from(device);
 			_skinPreviewExtent = active;
 		}
-		_skinPreview->Convert(context, _skinPreviewShader.get(), a_source);
+		if (!_skinPreview->Convert(context, _skinPreviewShader.get(), a_source)) {
+			CS_LOG_EVERY_MS(L, 2000, spdlog::level::warn, "Skin Coverage rejected: compute_bindings frame={} generation={}", a_frame, a_generation);
+			return;
+		}
+		CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "Skin Coverage dispatched: frame={} generation={} active={}x{}",
+			a_frame, a_generation, active.width, active.height);
 		if (_skinCoverageSelected.load())
 			_skinPublication.store(std::make_shared<Coverage>(Coverage{ _skinPreview, a_frame, a_generation }));
 	}
@@ -492,6 +502,10 @@ namespace cs::features
 
 	void SubsurfaceScattering::DrawSettings()
 	{
+		if (!_skinExperiment)
+			dmui::ui::Text("%s", "Skin Coverage requires OG 1.10.163 and F4SRF_OG_SKIN_COVERAGE=1 at startup.");
+		else if (!CanRun())
+			dmui::ui::Text("%s", "Skin Coverage requires active Subsurface Scattering.");
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
 		// The mean free path member splits into a color and a distance field.

@@ -944,7 +944,10 @@ int main(int a_argc, char** a_argv)
 	drawSkin(0, 0.8f, true, 0, 255);   // Alpha discard.
 	drawSkin(7, 0.6f, false, 173, 0);  // Equal-depth blended hair.
 	drawSkin(1, 0.7f, false, 173, 255);
-	drawSkin(0, 0.7f, false, 173, 0);  // Equal-depth non-skin replacement.
+	drawSkin(0, 0.7f, false, 173, 0);     // Equal-depth non-skin replacement.
+	drawSkin(16, 0.7f, false, 173, 0);    // Eye-only remains excluded.
+	drawSkin(24, 0.7f, false, 173, 255);  // Native FACE + EYE flags.
+	drawSkin(26, 0.7f, false, 173, 0);    // Blended FACE + EYE remains excluded.
 	context->OMSetDepthStencilState(nullptr, 0);
 
 	// Run the shipped Face Coverage control on an oversized captured-style

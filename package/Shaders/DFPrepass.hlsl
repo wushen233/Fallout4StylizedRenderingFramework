@@ -1734,7 +1734,7 @@ struct PS_OUTPUT
 #		endif
 #		if defined(F4SRF_SKIN_PRODUCER_ISOLATED)
 		output.sssProfile = CharacterSkinProfileOutput(sssProfile, BLEND ? output.albedo.w : 1.0, input.position.z,
-			FACE || SKIN_TINT, BLEND, HAIR || EYE || LANDSCAPE || INSTANCED);
+			CharacterSkinTechnique(FACE, SKIN_TINT, EYE), BLEND, HAIR || LANDSCAPE || INSTANCED);
 #		elif BLEND
 		output.sssProfile = float4(sssProfile, 0, 0, output.albedo.w);
 #		else

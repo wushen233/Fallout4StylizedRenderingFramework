@@ -233,6 +233,10 @@ namespace cs::engine
 					a_entry.target.format = requestedFormat;
 				a_entry.rgbaFallback = false;
 				++a_entry.resourceGeneration;
+				if (a_entry.target.coveragePreview)
+					L->info("Skin Coverage RT7: requested=RG8_UNORM actual_format={} extent={}x{} generation={} reason={}",
+						static_cast<unsigned>(texture->desc.Format), texture->desc.Width, texture->desc.Height,
+						a_entry.resourceGeneration, useExperiment ? "none" : "base_format_fallback");
 				a_entry.published = false;
 				a_entry.consumerEligible = false;
 				return true;
@@ -578,6 +582,12 @@ namespace cs::engine
 				                     entry.bindingConfirmed && entry.texture && entry.device == GetDevice() &&
 				                     entry.resourceGeneration == entry.beginResourceGeneration &&
 				                     reinterpret_cast<std::uintptr_t>(context) == entry.prepassContextIdentity;
+				if (entry.producerActive)
+					CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "Skin Coverage publication: frame={} generation={} accepted={} define_and_binding_witness={} reason={}",
+						entry.frameSerial, entry.resourceGeneration, current, entry.bindingConfirmed,
+						current ? "none" : !entry.ready        ? "resource_unavailable" :
+									   !entry.bindingConfirmed ? "variant_or_output_unverified" :
+																 "stale_pass");
 				render::RunRenderCallback(entry.owner, "Prepass experimental coverage", [&] {
 					entry.target.coveragePreview(current ? entry.texture->srv.get() : nullptr, entry.frameSerial, entry.resourceGeneration);
 				});

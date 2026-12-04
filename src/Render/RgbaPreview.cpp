@@ -29,11 +29,11 @@ namespace cs::render
 		Invalidate();
 	}
 
-	void RgbaPreview::Convert(ID3D11DeviceContext* a_context, ID3D11ComputeShader* a_shader, ID3D11ShaderResourceView* a_source, ID3D11SamplerState* a_sampler)
+	bool RgbaPreview::Convert(ID3D11DeviceContext* a_context, ID3D11ComputeShader* a_shader, ID3D11ShaderResourceView* a_source, ID3D11SamplerState* a_sampler)
 	{
-		if (!a_context || !a_shader || !a_source || !_uav)
-			return;
 		Invalidate();
+		if (!a_context || !a_shader || !a_source || !_uav)
+			return false;
 		ID3D11UnorderedAccessView* uav = _uav.get();
 		ID3D11UnorderedAccessView* const noUav = nullptr;
 		ID3D11ShaderResourceView* const noSrv = nullptr;
@@ -47,7 +47,7 @@ namespace cs::render
 		if (boundSource.get() != a_source || boundOutput.get() != uav) {
 			a_context->CSSetShaderResources(0, 1, &noSrv);
 			a_context->CSSetUnorderedAccessViews(0, 1, &noUav, nullptr);
-			return;
+			return false;
 		}
 		if (a_sampler)
 			a_context->CSSetSamplers(0, 1, &a_sampler);
@@ -59,6 +59,7 @@ namespace cs::render
 			a_context->CSSetSamplers(0, 1, &noSampler);
 		a_context->CSSetShader(nullptr, nullptr, 0);
 		_populated.store(true, std::memory_order_release);
+		return true;
 	}
 
 	FeatureDebugTexture RgbaPreview::GetDebugTexture(std::string_view a_unavailableText) const noexcept

@@ -20,7 +20,7 @@ namespace cs::render
 		void Create(ID3D11Device* a_device, std::uint32_t a_width, std::uint32_t a_height, std::string_view a_name);
 
 		// Render thread. Marks the preview populated.
-		void Convert(ID3D11DeviceContext* a_context, ID3D11ComputeShader* a_shader, ID3D11ShaderResourceView* a_source, ID3D11SamplerState* a_sampler = nullptr);
+		bool Convert(ID3D11DeviceContext* a_context, ID3D11ComputeShader* a_shader, ID3D11ShaderResourceView* a_source, ID3D11SamplerState* a_sampler = nullptr);
 		void Invalidate() noexcept { _populated.store(false, std::memory_order_release); }
 
 		// Empty until populated, so the menu never shows stale or unwritten texels.
