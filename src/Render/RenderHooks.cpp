@@ -1,4 +1,6 @@
 #include "Render/RenderHooks.h"
+#include "Render/OGReplaySlots.h"
+#include <chrono>
 
 #include "Log.h"
 #include "Render/CharacterInspector.h"
@@ -336,6 +338,133 @@ namespace cs::engine
 		};
 		thread_local CommandBufferReplayDrawState t_commandBufferReplayDrawState{};
 
+		class OGReplaySlotDiagnostic
+		{
+			struct Prediction
+			{
+				char** listEntry;
+				char* record;
+				std::size_t listIndex;
+				og_replay::Slot slot;
+				std::array<std::byte, og_replay::kMaxRecordBytes> snapshot;
+			};
+
+			static constexpr std::size_t kPredictionCapacity = 192;
+			std::unique_ptr<Prediction[]> _predictions;
+			std::size_t _count = 0;
+			std::size_t _seen = 0;
+			bool _valid = false;
+			bool _enabled = false;
+
+			template <class T>
+			static bool Read(const void* a_address, T& a_value, std::size_t a_size = sizeof(T)) noexcept
+			{
+				SIZE_T read{};
+				return ReadProcessMemory(GetCurrentProcess(), a_address, &a_value, a_size, &read) && read == a_size;
+			}
+
+			static bool Enabled() noexcept
+			{
+				static const bool enabled = [] {
+					const auto version = REX::FModule::GetExecutingModule().GetFileVersion();
+					wchar_t value[2]{};
+					return version[0] == 1 && version[1] == 10 && version[2] == 163 && version[3] == 0 &&
+					       GetEnvironmentVariableW(L"F4SRF_OG_REPLAY_SLOTS", value, 2) == 1 && value[0] == L'1';
+				}();
+				return enabled;
+			}
+
+			static std::size_t SnapshotSize(const std::array<std::byte, og_replay::kMaxRecordBytes>& a_bytes) noexcept
+			{
+				return std::max(og_replay::kHeaderBytes, std::size_t{ 0x3c } + 4 * std::to_integer<std::size_t>(a_bytes[4]));
+			}
+
+		public:
+			static inline thread_local OGReplaySlotDiagnostic* current = nullptr;
+
+			explicit OGReplaySlotDiagnostic(char** a_list) noexcept
+			{
+				static std::atomic<unsigned> budget{ 256 };
+				if (!a_list || !Enabled())
+					return;
+				auto remaining = budget.load(std::memory_order_relaxed);
+				while (remaining && !budget.compare_exchange_weak(remaining, remaining - 1, std::memory_order_relaxed)) {}
+				if (!remaining)
+					return;
+				_predictions.reset(new (std::nothrow) Prediction[kPredictionCapacity]);
+				if (!_predictions)
+					return;
+				_enabled = true;
+				const auto start = std::chrono::steady_clock::now();
+				for (std::size_t i = 0; i < 128; ++i) {
+					char* record{};
+					auto* entry = a_list + i;
+					if (!Read(entry, record))
+						break;
+					if (!record) {
+						_valid = true;
+						break;
+					}
+					std::array<std::byte, og_replay::kMaxRecordBytes> snapshot{};
+					if (!Read(record, snapshot, og_replay::kHeaderBytes))
+						break;
+					const auto size = SnapshotSize(snapshot);
+					og_replay::Record parsed;
+					if (size > snapshot.size() || !Read(record, snapshot, size) ||
+						SnapshotSize(snapshot) != size || !og_replay::Parse(std::span(snapshot).first(size), parsed) ||
+						parsed.drawCount > kPredictionCapacity - _count)
+						break;
+					for (std::size_t j = 0; j < parsed.drawCount; ++j)
+						_predictions[_count++] = { entry, record, i, parsed.draws[j], snapshot };
+				}
+				const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(
+					std::chrono::steady_clock::now() - start)
+				                        .count();
+				L->info("OG replay slots: predicted={} schedule_valid={} build_us={} production_authorized=false", _count, _valid, micros);
+			}
+
+			void Observe(ID3D11DeviceContext* a_context, unsigned a_count, unsigned a_start, int a_base, bool a_indexed) noexcept
+			{
+				if (!_enabled)
+					return;
+				const auto index = _seen++;
+				if (!_valid || index >= _count) {
+					_valid = false;
+					return;
+				}
+				const auto& expected = _predictions[index];
+				char* currentRecord{};
+				std::array<std::byte, og_replay::kMaxRecordBytes> currentBytes{};
+				const auto size = SnapshotSize(expected.snapshot);
+				const bool stable = Read(expected.listEntry, currentRecord) && currentRecord == expected.record &&
+				                    Read(currentRecord, currentBytes, size) && currentBytes == expected.snapshot;
+				const bool matched = expected.slot.Matches(a_indexed, a_count, a_start, a_base);
+				_valid = stable && matched;
+				if (index < 4 || !_valid) {
+					const auto* state = GetGraphicsState();
+					winrt::com_ptr<ID3D11PixelShader> shader;
+					winrt::com_ptr<ID3D11DepthStencilView> depth;
+					winrt::com_ptr<ID3D11Buffer> indices;
+					DXGI_FORMAT format{};
+					UINT offset{};
+					a_context->PSGetShader(shader.put(), nullptr, nullptr);
+					a_context->OMGetRenderTargets(0, nullptr, depth.put());
+					a_context->IAGetIndexBuffer(indices.put(), &format, &offset);
+					L->info("OG replay slot: frame={} ordinal={} list_index={} record={:p} slot={} predicted_count={} actual_count={} start={} base={} indexed={} args_match={} snapshot_match={} ps={:p} dsv={:p} ib={:p} ib_offset={} record_identity_verified=false production_authorized=false",
+						state ? state->frameCount : 0, index, expected.listIndex, static_cast<const void*>(expected.record),
+						expected.slot.index, expected.slot.count, a_count, a_start, a_base, a_indexed, matched, stable,
+						static_cast<const void*>(shader.get()), static_cast<const void*>(depth.get()), static_cast<const void*>(indices.get()), offset);
+				}
+			}
+
+			~OGReplaySlotDiagnostic()
+			{
+				if (_enabled)
+					L->info("OG replay slots end: predicted={} observed={} all_arguments_matched={} record_identity_verified=false production_authorized=false",
+						_count, _seen, _valid && _count == _seen);
+			}
+		};
+
 		void DispatchCommandBufferReplayRecords(bool a_begin, char** a_records) noexcept
 		{
 			for (std::size_t i = 0; i < g_commandBufferReplayRecordsObserverCount; ++i) {
@@ -356,7 +485,8 @@ namespace cs::engine
 		{
 		public:
 			explicit CommandBufferReplayScope(char** a_records) noexcept :
-				_records(a_records),
+				_records(a_records), _slotDiagnostic(a_records),
+				_slotScope(OGReplaySlotDiagnostic::current, &_slotDiagnostic),
 				_previous(std::exchange(t_commandBufferReplayDrawState, CommandBufferReplayDrawState{ .active = true, .records = a_records }))
 			{
 				DispatchCommandBufferReplayRecords(true, a_records);
@@ -373,6 +503,8 @@ namespace cs::engine
 
 		private:
 			char** _records;
+			OGReplaySlotDiagnostic _slotDiagnostic;
+			util::ScopedValue<OGReplaySlotDiagnostic*> _slotScope;
 			CommandBufferReplayDrawState _previous;
 		};
 
@@ -476,6 +608,8 @@ namespace cs::engine
 				int baseVertex = 0;
 				if constexpr (indexed)
 					baseVertex = std::get<2>(args);
+				if (auto* slots = OGReplaySlotDiagnostic::current)
+					slots->Observe(a_context, std::get<0>(args), std::get<1>(args), baseVertex, indexed);
 				character_inspector::ObserveSubmission(a_context, state ? state->frameCount : 0, t_commandBufferReplayDrawState.ordinal,
 					std::get<0>(args), std::get<1>(args), baseVertex, indexed);
 			}

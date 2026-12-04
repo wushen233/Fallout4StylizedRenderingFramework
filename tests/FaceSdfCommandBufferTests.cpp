@@ -1,5 +1,7 @@
 #include "../src/Render/CharacterInspectorIdentity.h"
 #include "FaceSdfCommandBuffer.h"
+#include "Render/OGReplaySlots.h"
+#include <cstdlib>
 
 #ifdef NDEBUG
 #	undef NDEBUG
@@ -176,4 +178,31 @@ namespace
 	static_assert(!RetainBakeTrace(true, true, false, false, 0));
 	static_assert(!RetainBakeTrace(true, true, true, true, 0));
 	static_assert(!RetainBakeTrace(true, true, true, false, 1));
+}
+
+namespace
+{
+	const bool kSlotParserRegression = [] {
+		using namespace cs::engine::og_replay;
+		std::array<std::byte, kMaxRecordBytes> bytes{};
+		Record parsed;
+		const auto check = [](bool condition) {
+			if (!condition)
+				std::abort();
+		};
+		check(Parse(bytes, parsed) && parsed.drawCount == 0);
+		bytes[4] = std::byte{ 3 };
+		check(Parse(bytes, parsed) && parsed.drawCount == 0);
+		bytes[0x3c] = bytes[0x44] = std::byte{ 12 };
+		bytes[0x14] = bytes[0x1c] = std::byte{ 7 };
+		check(Parse(bytes, parsed) && parsed.drawCount == 2);
+		check(parsed.draws[0].index == 0 && parsed.draws[1].index == 2);
+		check(parsed.draws[0].Matches(true, 12, 7, 0) && parsed.draws[1].Matches(true, 12, 7, 0));
+		check(parsed.draws[1].Matches(false, 12, 0, 0));
+		check(!parsed.draws[1].Matches(true, 12, 0, 0) && !parsed.draws[1].Matches(true, 12, 7, 1));
+		check(!Parse(std::span(bytes).first(kMaxRecordBytes - 1), parsed));
+		bytes[4] = std::byte{ 255 };
+		check(!Parse(bytes, parsed));
+		return true;
+	}();
 }

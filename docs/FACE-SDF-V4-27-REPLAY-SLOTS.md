@@ -1,0 +1,21 @@
+# V4-27 Slot-aware Replay Identity
+
+The accepted dev.149 OG startup evidence supplies a 2,554-byte original ProcessCommandBuffer body. Raw engine bytes and full disassembly stay local. The outer loop advances the char** list by eight bytes and loads the current record into R15. Both indexed and non-indexed inner loops advance EBX from zero and compare against the byte at record offset 4. Zero element counts bypass the Draw call. Indexed arguments are read at 0x3c + 4*slot and 0x14 + 4*slot with base zero. Non-indexed uses the same count table, with start zero. The observed list traversal does not make list index equal draw ordinal.
+
+## Runtime diagnostic
+
+Launch with F4SRF_OG_REPLAY_SLOTS=1 in the child environment, on OG 1.10.163.0. The existing ProcessCommandBuffer scope predicts nonempty slots and the existing Draw relays compare actual arguments. Duplicate list pointers remain distinct list entries. Separate nested scopes restore the outer diagnostic. Zero slots and sparse slots do not consume a draw ordinal. A mismatch or overflow stops prediction for that scope. Each matched slot also checks that the corresponding list pointer and sampled bytes are unchanged at the relay. The software does not read live R15/EBX or label that pointer as the actual active record. Repeated identical draws are allowed but cannot uniquely prove identity. Comparing snapshots cannot detect replacement with identical contents or validate registry generation.
+
+The experimental limit is three slots, 128 list entries, 192 predicted draws per scope and 256 enabled scopes per process. Each copy is checked by ReadProcessMemory, with a second length check after the complete bounded snapshot. Readability is an address-range check and does not prove a native allocation boundary. No support for other executor layouts is inferred. A termination sentinel is required before comparisons. Native, frozen Face replay, Exact Draw and COM permissions are unchanged. Shader, DSV and index buffer pointers are transient diagnostic identities for sampled relay calls. Full view, OM/IA and registry-generation attribution remain future work. No raw record bytes are emitted by the diagnostic.
+
+The disabled path does not allocate or scan the native list, submit GPU work, or perform frame readback. Enabled mode logs actual elapsed schedule-build microseconds. Runtime cost remains unmeasured pending an OG run. No exact record claim is made, even if the whole expected argument sequence matches.
+
+## Material path and shader evidence
+
+The existing RT7 format is R8_UNORM and its red component carries the SSS profile. Extending it requires proof that every depth-winning writer overwrites the new marker, while known alpha discard, blend, decal, equal-depth and resource transitions preserve its semantics. A plain class-5 DFLight test still admits the documented blend alias; Face marker absence still cannot certify body skin. Thus the candidate has no new material ownership GPU bindings and no live NPR. The accepted isolated V4-26 replay is retained. The grazing-angle and resource-use event enumeration requested for extended visual validation were not completed in this candidate.
+
+The dev.149 log shows CreatePixelShaderHook Detours error 8 followed by the documented slot-15 vtable fallback in the existing hook wrapper. It also shows the captured run compiled 2818 variants with zero failures. Those facts establish successful fallback selection and shader compilation, but do not establish observation coverage for every device creation route. No Exact Draw gate uses the fallback as authorization.
+
+## Concentrated OG test
+
+Install the reviewed diagnostic candidate to an independent overlay and launch MO2/F4SE with F4SRF_OG_REPLAY_SLOTS=1. Load the existing third-person scene with SR/FG off and keep the same outfit. Capture the plugin log containing 'OG replay slots' and 'OG replay slot' lines, then exit. No separate executor startup dump is needed. This build does not show a material debug image. A later exact-association test must independently identify the active record and slot at the draw call, then verify record allocation generation and view/writer lifetime before enabling a producer.
