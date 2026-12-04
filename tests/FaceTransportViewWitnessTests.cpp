@@ -780,7 +780,8 @@ int main(int a_argc, char** a_argv)
 	const std::array<float, 4> rampPrototype{ 0.375f, 0.375f, 0.4375f, 0.5f };
 	const std::array<float, 4> unlitPrototype{ 0.125f, 0.25f, 0.375f, 0.5f };
 	PrototypeConstants values{ 2, 0, 0, 0, {}, {}, { 1, 1 }, { 2, 1 }, 0, 0, 0, 0 };
-	const auto produce = [&](float a_x, float a_depth, ShapeIdentity a_shape, enms::MaterialRole a_role = enms::MaterialRole::kClothCloth) {
+	const auto produce = [&](float a_x, float a_depth, ShapeIdentity a_shape, enms::MaterialRole a_role = enms::MaterialRole::kClothCloth, bool a_discard = false) {
+		values.mode = a_discard ? 3u : 0u;
 		values.produced = Matches(selected, a_shape, fixture, fixture, true, true, false, a_role) ? 17u : 0u;
 		values.depth = a_depth;
 		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
@@ -866,7 +867,11 @@ int main(int a_argc, char** a_argv)
 	values.allocation[0] = 3;
 	experiment(2, fixture, sun, nativePrototype);
 	values.allocation[0] = 2;
-	produce(0, 0.7f, selected, enms::MaterialRole::kNone);
+	// A clipped foreground fragment cannot invalidate the shoe; a closer native
+	// skin fragment must clear the token despite the shoe winning earlier.
+	produce(0, 0.7f, { 1, 8, 9 }, enms::MaterialRole::kNone, true);
+	experiment(2, fixture, sun, rampPrototype);
+	produce(0, 0.7f, { 1, 8, 9 }, enms::MaterialRole::kNone);
 	experiment(2, fixture, sun, nativePrototype);
 	produce(0, 0.8f, { 1, 2, 4 });  // Changed equipped material wins and clears the token.
 	experiment(2, fixture, sun, nativePrototype);

@@ -1,0 +1,38 @@
+{
+  "shoe": 17159,
+  "later_body_material": 17495,
+  "gbuffer_and_dsv_preserved": true,
+  "stride": 8,
+  "probes": [
+    {
+      "x": 482,
+      "y": 660,
+      "shoe_depth_overlay": true,
+      "later_depth_overlay": true,
+      "shoe_after_two_events": false
+    },
+    {
+      "x": 550,
+      "y": 680,
+      "shoe_depth_overlay": true,
+      "later_depth_overlay": true,
+      "shoe_after_two_events": false
+    },
+    {
+      "x": 480,
+      "y": 703,
+      "shoe_depth_overlay": true,
+      "later_depth_overlay": false,
+      "shoe_after_two_events": true
+    },
+    {
+      "x": 500,
+      "y": 340,
+      "shoe_depth_overlay": false,
+      "later_depth_overlay": false,
+      "shoe_after_two_events": false
+    }
+  ],
+  "later_bc7_first_mip_sha256": "76e3b5c7b09cb18f1c74de520444404aaf89d6289c093dbc2ba80373c666d0f3",
+  "later_bc7_first_mip_bytes": 4194304
+}

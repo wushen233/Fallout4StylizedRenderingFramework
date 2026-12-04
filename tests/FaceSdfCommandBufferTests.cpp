@@ -78,6 +78,23 @@ int main()
 		}
 	}
 	assert(!SingleRecordReplay(false, true, 1, false));
+	// Model a delayed target bake while background replay is outside the capture lane.
+	CaptureReplayBudget replayBudget{ 8 };
+	unsigned detailedSamples = 0;
+	for (unsigned callback = 0; callback < 1048576 + 8192; ++callback) {
+		if (replayBudget.Take(false))
+			++detailedSamples;
+	}
+	assert(detailedSamples == 0 && replayBudget.Used() == 0);
+	assert(TraceRetentionReason(true, true, true, false, 0, 0) == TraceRetention::kNoRecord);
+	for (unsigned callback = 0; callback < 32; ++callback)
+		if (replayBudget.Take(true))
+			++detailedSamples;
+	assert(detailedSamples == 8 && replayBudget.Used() == 8);
+	assert(TraceRetentionReason(true, true, true, false, 0, 1) == TraceRetention::kRetained);
+	replayBudget.Reset();
+	assert(replayBudget.Take(true));
+	assert(RecordWatchBit(reinterpret_cast<std::uintptr_t>(face.data())) != 0);
 	const auto association = registry.Resolve(face.data(), *faceFingerprint, 7);
 	assert(association && association->generation != 0 && association->profileIndex == 0);
 	assert(!registry.Resolve(face.data(), *otherFingerprint, 7));

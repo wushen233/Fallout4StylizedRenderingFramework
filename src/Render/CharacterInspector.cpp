@@ -51,13 +51,17 @@ namespace cs::engine::character_inspector
 		Clock::time_point g_deadline;
 		unsigned g_observations = 0;
 		unsigned g_player = 0, g_nonPlayer = 0, g_unknown = 0, g_invalid = 0, g_capacityDrops = 0;
+		unsigned g_targetNameMatches = 0, g_countMismatch = 0, g_immediateTargets = 0, g_bakedTargets = 0;
+		unsigned g_publishRejects = 0, g_fingerprintRejects = 0, g_addressInvalidations = 0;
 		unsigned g_replayAttempts = 0, g_replayMatches = 0, g_replayFailures = 0, g_faceReplayMatches = 0;
 		unsigned g_startFrame = 0, g_endFrame = 0;
 		std::atomic_uint g_lockDrops = 0;
 		Clock::time_point g_start, g_stop;
 		const char* g_stopReason = "idle";
 		std::uint64_t g_session = 0, g_captureRequest = 0;
-		bool g_captureWindow = false;
+		std::atomic_bool g_captureWindow = false;
+		std::atomic_uint64_t g_watchedRecords = 0;
+		CaptureReplayBudget g_captureReplayBudget{ 65536 };
 		bool g_inventoryReady = false, g_inventoryAtCapture = false;
 		const char* g_traceRetention = "not armed";
 		Json g_validatedReplay = Json::array();
@@ -171,17 +175,29 @@ namespace cs::engine::character_inspector
 			return;
 		auto* target = a_pass->geometry;
 		const auto* name = target->name.c_str();
-		if (!name || kTargetName != name)
+		const auto recordAddress = Identity(a_record);
+		const bool watched = a_record && (g_watchedRecords.load(std::memory_order_acquire) & RecordWatchBit(recordAddress));
+		if ((!name || kTargetName != name) && !watched)
 			return;
 		const auto* tri = target->IsTriShape();
-		if (!tri || tri->numTriangles != kTargetTriangles || tri->numVertices != kTargetVertices)
-			return;
+
 		try {
 			std::unique_lock lock(g_mutex, std::try_to_lock);
 			if (!lock) {
 				++g_lockDrops;
 				return;
 			}
+			if (!name || kTargetName != name) {
+				if (g_registry && watched) {
+					g_registry->Invalidate(static_cast<const std::byte*>(a_record));
+					++g_addressInvalidations;
+				}
+				return;
+			}
+			++g_targetNameMatches;
+			const bool countMatches = tri && tri->numTriangles == kTargetTriangles && tri->numVertices == kTargetVertices;
+			if (!countMatches)
+				++g_countMismatch;
 			if (!ConsumeObservation())
 				return;
 			auto* geometry = a_pass->geometry;
@@ -205,6 +221,10 @@ namespace cs::engine::character_inspector
 				Stop("player budget");
 				return;
 			}
+			if (a_recorded)
+				++g_bakedTargets;
+			else
+				++g_immediateTargets;
 			const auto descriptor = a_pass->passEnum;
 			const auto* graphics = GetGraphicsState();
 			const unsigned frame = graphics ? graphics->frameCount : 0;
@@ -226,6 +246,7 @@ namespace cs::engine::character_inspector
 					const auto id = static_cast<std::uint16_t>(g_recordCandidates.size());
 					// A unique candidate id makes an observed rebuild at the same address ambiguous.
 					if (g_registry->Publish(record, *fingerprint, g_registrySession, id, id + 1u)) {
+						g_watchedRecords.fetch_or(RecordWatchBit(recordAddress), std::memory_order_release);
 						auto candidate = g_shapes[a_row];
 						candidate["bake_frame"] = frame;
 						candidate["record_generation"] = g_registrySession;
@@ -237,7 +258,11 @@ namespace cs::engine::character_inspector
 							}
 						}
 						g_recordCandidates.push_back(std::move(candidate));
+					} else {
+						++g_publishRejects;
 					}
+				} else {
+					++g_fingerprintRejects;
 				}
 			};
 			if (row != g_shapes.end()) {
@@ -283,6 +308,8 @@ namespace cs::engine::character_inspector
 				{ "command_recorded", a_recorded }, { "first_record", Identity(a_record) }, { "observations", 1 },
 				{ "equipment", "UNKNOWN" }, { "armor_addon", "UNKNOWN" }, { "nif_path", "UNKNOWN" }, { "bgsm_path", "UNKNOWN" },
 				{ "depth_state", "UNKNOWN" }, { "gpu_pixel_ownership", "UNKNOWN" }, { "draw_count", nullptr },
+				{ "runtime_geometry_type", static_cast<unsigned>(geometry->type) }, { "runtime_vertices", tri ? tri->numVertices : 0 },
+				{ "runtime_triangles", tri ? tri->numTriangles : 0 }, { "runtime_counts_match_disk", countMatches },
 				{ "npr_admission", test || blend ? "denied: alpha technique" : "denied: native pixel ownership unverified" } });
 			rememberRecord(g_shapes.size() - 1);
 		} catch (...) {
@@ -292,7 +319,7 @@ namespace cs::engine::character_inspector
 
 	void ObserveReplayCompletion(char* const* a_records, unsigned a_draws, bool a_overflow) noexcept
 	{
-		if (!g_active.load(std::memory_order_relaxed) || !a_records)
+		if (!g_captureWindow.load(std::memory_order_relaxed) || !g_active.load(std::memory_order_relaxed) || !a_records)
 			return;
 		try {
 			std::unique_lock lock(g_mutex, std::try_to_lock);
@@ -334,7 +361,7 @@ namespace cs::engine::character_inspector
 	void ObserveSubmission(ID3D11DeviceContext* a_context, unsigned a_frame, unsigned a_ordinal) noexcept
 	{
 		const bool faceProfile = std::exchange(t_faceReplay, false);
-		if (!g_active.load(std::memory_order_relaxed) || !a_context)
+		if (!g_captureWindow.load(std::memory_order_relaxed) || !g_active.load(std::memory_order_relaxed) || !a_context)
 			return;
 		try {
 			std::unique_lock lock(g_mutex, std::try_to_lock);
@@ -342,7 +369,7 @@ namespace cs::engine::character_inspector
 				++g_lockDrops;
 				return;
 			}
-			if (!ConsumeObservation() || g_replayAttempts >= 65536 || g_submissions.size() >= kSubmissionLimit)
+			if (g_submissions.size() >= kSubmissionLimit || !g_captureReplayBudget.Take(g_captureWindow.load(std::memory_order_relaxed)))
 				return;
 			++g_replayAttempts;
 
@@ -430,7 +457,7 @@ namespace cs::engine::character_inspector
 
 	void NoteFaceReplay(bool a_matched) noexcept
 	{
-		t_faceReplay = g_active.load(std::memory_order_relaxed) && a_matched;
+		t_faceReplay = g_captureWindow.load(std::memory_order_relaxed) && g_active.load(std::memory_order_relaxed) && a_matched;
 	}
 
 	void ArmCapture(std::uint64_t request)
@@ -457,12 +484,16 @@ namespace cs::engine::character_inspector
 		if (!retained) {
 			g_registry = std::make_unique<records::CommandBufferAssociationRegistry>();
 			g_recordCandidates.clear();
+			g_watchedRecords.store(0, std::memory_order_release);
 			++g_registrySession;
 		}
 		g_retainBakeTrace = !request;
 		g_observations = 0;
 		g_player = g_nonPlayer = g_unknown = g_invalid = g_capacityDrops = 0;
 		g_replayAttempts = g_replayMatches = g_replayFailures = g_faceReplayMatches = 0;
+		g_targetNameMatches = g_countMismatch = g_immediateTargets = g_bakedTargets = 0;
+		g_publishRejects = g_fingerprintRejects = g_addressInvalidations = 0;
+		g_captureReplayBudget.Reset();
 		g_lockDrops = 0;
 		g_rejectTopology = g_rejectRecord = g_rejectInventory = 0;
 		g_refreshPending = false;
@@ -544,12 +575,23 @@ namespace cs::engine::character_inspector
 				inventory = g_inventory;
 				capture = g_captureResult;
 				trace = g_previousTrace;
+				if (!g_captureRequest && g_retainBakeTrace) {
+					const auto end = g_active.load() ? Clock::now() : g_stop;
+					trace = { { "trace_session_id", g_session }, { "trace_stop_reason", g_stopReason },
+						{ "trace_elapsed_ms", std::chrono::duration_cast<std::chrono::milliseconds>(end - g_start).count() },
+						{ "trace_callbacks", g_observations }, { "trace_lock_drops", g_lockDrops.load() },
+						{ "trace_target_matches", g_player }, { "trace_record_count", g_recordCandidates.size() } };
+				}
 				records = g_recordCandidates;
 				validated = g_validatedReplay;
 				const auto end = g_active.load() ? Clock::now() : g_stop;
 				stats = { { "session", g_session }, { "capture_request", g_captureRequest }, { "trace_retention", g_traceRetention }, { "target_inventory_generation", g_inventoryGeneration }, { "capture_session_id", g_session }, { "inventory_ready_at_capture", g_inventoryAtCapture }, { "record_candidate_count", records.size() }, { "elapsed_ms", g_session ? std::chrono::duration_cast<std::chrono::milliseconds>(end - g_start).count() : 0 },
 					{ "start_frame", g_startFrame }, { "end_frame", g_endFrame }, { "stop_reason", g_stopReason },
-					{ "total_callbacks", observations + g_lockDrops.load() }, { "player_matches", g_player }, { "non_player_matches", g_nonPlayer },
+					{ "total_callbacks", observations + g_replayAttempts + g_lockDrops.load() },
+					{ "target_observations", observations }, { "target_name_matches", g_targetNameMatches },
+					{ "target_count_mismatches", g_countMismatch }, { "target_immediate", g_immediateTargets }, { "target_bakes", g_bakedTargets },
+					{ "record_fingerprint_rejects", g_fingerprintRejects }, { "record_publish_rejects", g_publishRejects },
+					{ "watched_address_invalidations", g_addressInvalidations }, { "player_matches", g_player }, { "non_player_matches", g_nonPlayer },
 					{ "unresolved_ownership", g_unknown }, { "invalid_property_material", g_invalid }, { "lock_contention_drops", g_lockDrops.load() },
 					{ "unique_rows", shapes.size() }, { "capacity_drops", g_capacityDrops }, { "replay_attempts", g_replayAttempts },
 					{ "record_candidate_matches", g_replayMatches }, { "existing_face_replay_profile_matches", g_faceReplayMatches }, { "replay_association_failures", g_replayFailures }, { "replay_topology_rejects", g_rejectTopology }, { "replay_record_rejects", g_rejectRecord }, { "replay_inventory_rejects", g_rejectInventory } };
@@ -623,7 +665,7 @@ namespace cs::engine::character_inspector
 				g_exportStatus = queued.error().message;
 			}
 		}
-		if (dmui::ui::Button("Arm Character Trace"))
+		if (dmui::ui::Button("Arm Shoes Trace (before load or equipment change)"))
 			ArmCapture(0);
 		dmui::ui::SameLine();
 		if (dmui::ui::Button("Stop sampling")) {

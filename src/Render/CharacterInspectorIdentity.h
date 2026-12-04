@@ -75,4 +75,28 @@ namespace cs::engine::character_inspector
 	{
 		return a_snapshot != 0 && a_frame >= a_snapshot && a_frame - a_snapshot <= 120;
 	}
+	// Sampling budget for the capture lane only. Target trace never calls this lane.
+	class CaptureReplayBudget
+	{
+	public:
+		explicit constexpr CaptureReplayBudget(unsigned a_limit) : _limit(a_limit) {}
+		bool Take(bool a_capturing) noexcept
+		{
+			if (!a_capturing || _used == _limit)
+				return false;
+			++_used;
+			return true;
+		}
+		[[nodiscard]] unsigned Used() const noexcept { return _used; }
+		void Reset() noexcept { _used = 0; }
+
+	private:
+		unsigned _limit;
+		unsigned _used = 0;
+	};
+
+	[[nodiscard]] constexpr std::uint64_t RecordWatchBit(std::uintptr_t a_address)
+	{
+		return std::uint64_t{ 1 } << (((a_address >> 4) ^ (a_address >> 13)) & 63);
+	}
 }

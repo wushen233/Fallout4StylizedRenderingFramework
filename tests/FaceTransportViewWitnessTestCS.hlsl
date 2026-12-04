@@ -102,6 +102,8 @@ struct PrototypeOwnerOutput
 
 PrototypeOwnerOutput CharacterPrototypeOwnerPS()
 {
+	if (PrototypeMode == 3)
+		discard;
 	PrototypeOwnerOutput output;
 	output.owner = PrototypeProducedToken;
 	output.depth = PrototypeProducerDepth;
