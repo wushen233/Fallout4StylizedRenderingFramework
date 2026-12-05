@@ -65,6 +65,13 @@ namespace cs::engine
 		thread_local unsigned t_skinLightingDepth = 0;
 		bool g_skinLightingLifecycle = false;
 		std::atomic_uint g_skinDrawStatus{ 0 };
+		struct NativeSkinRoute
+		{
+			unsigned depth{};
+			bool eligible{}, flushed{}, observed{};
+			std::optional<skin_lighting::ScopedReceiverBindings> bindings;
+		};
+		thread_local NativeSkinRoute t_nativeSkin;
 		std::atomic<std::shared_ptr<const skin_lighting::ReceiverConstants>> g_skinLightingRequest;
 
 		struct Entry
@@ -1096,11 +1103,11 @@ namespace cs::engine
 	}
 
 	void StageSkinLightingDraw(ID3D11DeviceContext* a_context, std::optional<skin_lighting::ScopedReceiverBindings>& a_scope,
-		bool (*a_ownsLiveSlots)(ID3D11DeviceContext*) noexcept) noexcept
+		bool (*a_ownsLiveSlots)(ID3D11DeviceContext*) noexcept, bool a_record) noexcept
 	{
 		if (!g_skinLightingLifecycle)
 			return;
-		if (t_skinView.decalOpen && a_context == t_skinView.context) {
+		if ((a_ownsLiveSlots || a_record) && t_skinView.decalOpen && a_context == t_skinView.context) {
 			++t_skinView.decalSubmissions;
 			winrt::com_ptr<ID3D11DepthStencilState> state;
 			UINT reference = 0;
@@ -1130,7 +1137,7 @@ namespace cs::engine
 		if (current == g_entries.end() || !current->owner->IsEnabled())
 			return;
 		auto* shader = GetActualSkinReceiverShader(a_context);
-		if (!shader || !a_ownsLiveSlots(a_context))
+		if (!shader || (a_ownsLiveSlots && !a_ownsLiveSlots(a_context)))
 			return;
 		const auto& textureDesc = current->texture->desc;
 		const auto consumer = face_transport::ReadConsumerWitness(a_context, textureDesc.Width, textureDesc.Height, t_skinView.epoch);
@@ -1139,10 +1146,12 @@ namespace cs::engine
 		const bool directDepthMatch = producer.resources[3] && producer.resources[3].get() == consumer.resources[3].get();
 		const bool materialMatch = producer.producerMRT3 && producer.producerMRT3.get() == consumer.resources[2].get();
 		CS_LOG_EVERY_MS(L, 2000, spdlog::level::info,
-			"Skin BlendSplit draw: frame={} epoch={} generation={} descriptor=0x01200202 route=COM material_mrt3_match={} direct_depth_match={} raster_match={} two_accumulation_targets={} writer_certified=false",
-			t_skinView.frame, t_skinView.epoch, t_skinView.generation, materialMatch, directDepthMatch,
+			"Skin BlendSplit draw: frame={} epoch={} generation={} descriptor=0x01200202 boundary={} material_mrt3_match={} direct_depth_match={} raster_match={} two_accumulation_targets={} writer_certified=false",
+			t_skinView.frame, t_skinView.epoch, t_skinView.generation, a_record ? "native record Draw" : a_ownsLiveSlots ? "COM Draw" :
+																														   "TriShape flush",
+			materialMatch, directDepthMatch,
 			producer.mapping.Matches(consumer.mapping), static_cast<bool>(accumulation.views[0]) && static_cast<bool>(accumulation.views[1]));
-		g_skinDrawStatus.store(1, std::memory_order_release);
+		g_skinDrawStatus.fetch_or(a_ownsLiveSlots || a_record ? 1u : 5u, std::memory_order_release);
 		winrt::com_ptr<ID3D11Buffer> occupiedConstants;
 		winrt::com_ptr<ID3D11ShaderResourceView> occupiedMarkers;
 		a_context->PSGetConstantBuffers(render::kSkinDirectionalConstantsSlot, 1, occupiedConstants.put());
@@ -1172,13 +1181,70 @@ namespace cs::engine
 	void FinishSkinLightingDraw(bool a_bound) noexcept
 	{
 		if (a_bound)
-			g_skinDrawStatus.store(3, std::memory_order_release);
+			g_skinDrawStatus.fetch_or(2u, std::memory_order_release);
+	}
+
+	void BeginNativeSkinReceiverRoute(bool a_triShape) noexcept
+	{
+		if (!g_skinLightingLifecycle)
+			return;
+		auto& route = t_nativeSkin;
+		route.bindings.reset();
+		if (++route.depth == 1) {
+			route.eligible = a_triShape && t_skinView.phase == SkinPhase::kLighting;
+			route.flushed = false;
+			route.observed = false;
+		} else {
+			route.eligible = false;
+		}
+	}
+
+	void BeginNativeSkinReceiverFlush(bool a_graphics) noexcept
+	{
+		auto& route = t_nativeSkin;
+		if (!route.eligible)
+			return;
+		if (!a_graphics || std::exchange(route.flushed, true)) {
+			route.bindings.reset();
+			route.eligible = false;
+		}
+	}
+
+	void StageNativeSkinReceiverFlush(ID3D11DeviceContext* a_context) noexcept
+	{
+		auto& route = t_nativeSkin;
+		if (!route.eligible || !route.flushed || route.depth != 1 || !a_context)
+			return;
+		// TriShape return is not an actual Draw witness. Use the candidate
+		// scope for disabled binding/restore while collecting association.
+		StageSkinLightingDraw(a_context, route.bindings, nullptr);
+		route.observed = route.bindings.has_value();
+	}
+
+	void EndNativeSkinReceiverRoute(bool a_normalReturn) noexcept
+	{
+		auto& route = t_nativeSkin;
+		if (!route.depth)
+			return;
+		if (--route.depth == 0) {
+			if (route.eligible && route.observed && a_normalReturn) {
+				g_skinDrawStatus.fetch_or(8u, std::memory_order_release);
+				FinishSkinLightingDraw(route.bindings && route.bindings->Bound());
+			}
+			route.bindings.reset();
+			route.eligible = false;
+		}
+	}
+
+	bool NativeSkinReceiverScopePresent() noexcept
+	{
+		return t_nativeSkin.bindings.has_value();
 	}
 
 	SkinLightingDrawStatus GetSkinLightingDrawStatus() noexcept
 	{
 		const auto state = g_skinDrawStatus.load(std::memory_order_acquire);
-		return { (state & 1) != 0, (state & 2) != 0, 0 };
+		return { (state & 1) != 0, (state & 2) != 0, 0, (state & 4) != 0, (state & 8) != 0 };
 	}
 
 	SkinLightingVeto GetSkinLightingVeto() noexcept

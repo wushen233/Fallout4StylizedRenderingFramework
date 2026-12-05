@@ -57,13 +57,20 @@ namespace cs::engine
 	void SetSkinLightingRequest(const skin_lighting::ReceiverConstants&);
 	void BeginSkinDecalPhase() noexcept;
 	void EndSkinDecalPhase() noexcept;
-	void StageSkinLightingDraw(ID3D11DeviceContext*, std::optional<skin_lighting::ScopedReceiverBindings>&, bool (*)(ID3D11DeviceContext*) noexcept) noexcept;
+	void StageSkinLightingDraw(ID3D11DeviceContext*, std::optional<skin_lighting::ScopedReceiverBindings>&, bool (*)(ID3D11DeviceContext*) noexcept, bool a_record = false) noexcept;
 	void FinishSkinLightingDraw(bool) noexcept;
+	void BeginNativeSkinReceiverRoute(bool) noexcept;
+	void EndNativeSkinReceiverRoute(bool) noexcept;
+	void BeginNativeSkinReceiverFlush(bool) noexcept;
+	void StageNativeSkinReceiverFlush(ID3D11DeviceContext*) noexcept;
+	[[nodiscard]] bool NativeSkinReceiverScopePresent() noexcept;
 	struct SkinLightingDrawStatus
 	{
 		bool shaderObserved{};
 		bool scopeBound{};
 		unsigned effectiveMode{};
+		bool nativeFlushObserved{};
+		bool nativeRouteReturned{};
 	};
 	[[nodiscard]] SkinLightingDrawStatus GetSkinLightingDrawStatus() noexcept;
 

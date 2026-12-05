@@ -563,6 +563,7 @@ namespace cs::engine
 				_previousTerrain(std::exchange(t_immediateTerrainQueue, &_terrain))
 			{
 				BeginFaceSdfReceiverRoute(a_route == DrawRoute::kTriShape);
+				BeginNativeSkinReceiverRoute(a_route == DrawRoute::kTriShape);
 				if (_previousTerrain && _previousTerrain->Reject())
 					face_transport::ReportImmediateTerrainDraw(false);
 				if (const auto* state = GetGraphicsState())
@@ -570,8 +571,10 @@ namespace cs::engine
 			}
 			~DrawRouteScope()
 			{
-				if (!_receiverFinished)
+				if (!_receiverFinished) {
+					EndNativeSkinReceiverRoute(false);
 					EndFaceSdfReceiverRoute(false);
+				}
 				if (_writer.Attempted()) {
 					L->info("Face exact draw shadow: route={} state={} installed={} coverage_verified=false",
 						static_cast<unsigned>(ExactRoute(t_drawRoute)), static_cast<unsigned>(_writer.State()), face_transport::exact_draw::IsCOMDrawObservationInstalled());
@@ -584,6 +587,7 @@ namespace cs::engine
 
 			void FinishNativeDraw() noexcept
 			{
+				EndNativeSkinReceiverRoute(true);
 				EndFaceSdfReceiverRoute(true);
 				_receiverFinished = true;
 			}
@@ -659,7 +663,14 @@ namespace cs::engine
 				character_inspector::ObserveSubmission(a_context, state ? state->frameCount : 0, t_commandBufferReplayDrawState.ordinal,
 					std::get<0>(args), std::get<1>(args), baseVertex, indexed);
 			}
-			(a_context->*Draw)(a_args...);
+			{
+				std::optional<skin_lighting::ScopedReceiverBindings> skin;
+				if (t_commandBufferReplayDrawState.active && !invalidation.context)
+					StageSkinLightingDraw(a_context, skin, nullptr, true);
+				(a_context->*Draw)(a_args...);
+				if (skin)
+					FinishSkinLightingDraw(skin->Bound());
+			}
 			if (invalidation.context) {
 				const bool executed = face_transport::ExecuteColorInvalidation(invalidation, [&]() noexcept { (a_context->*Draw)(a_args...); });
 				ObserveParallaxFaceTransportTerrainEvent(executed ? face_transport::TerrainEvent::kExecuted : face_transport::TerrainEvent::kExecutionRejected);
@@ -682,6 +693,7 @@ namespace cs::engine
 				if (!captureExact)
 					face_transport::InvalidateImmediateTerrainDraw();
 				const ScopedEngineDrawFlush flush(a_outputStateOnly, a_compute, dispatches);
+				BeginNativeSkinReceiverFlush(!a_outputStateOnly && !a_compute);
 				FaceSdfReceiverFlush(!a_outputStateOnly && !a_compute);
 				func(a_outputStateOnly, a_compute);
 				if (compositeFlush && !a_outputStateOnly && !a_compute) {
@@ -697,6 +709,7 @@ namespace cs::engine
 					if (captureExact && terrain)
 						terrain->BeginFlush();
 					DispatchInjectionsForBoundPixelShader(context, observeWriter, false, captureExact);
+					StageNativeSkinReceiverFlush(context);
 					if (terrain)
 						terrain->EndFlush();
 				}

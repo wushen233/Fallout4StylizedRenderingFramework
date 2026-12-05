@@ -72,9 +72,7 @@ namespace cs::features
 		}
 		_skinReceiverRegistered = _skinReceiverOptIn;
 		if (_skinReceiverRegistered) {
-			if (engine::RegisterSkinLightingLifecycle())
-				engine::face_transport::exact_draw::RequestCOMDrawObservation();
-			else
+			if (!engine::RegisterSkinLightingLifecycle())
 				L->warn("Skin lighting lifecycle unavailable.");
 		}
 		L->info("Skin Coverage startup: runtime={} opt_in={} enabled={} requested_rt7={} producer_define_requested={} debug_views={} reason={}",
@@ -567,6 +565,10 @@ namespace cs::features
 			                                                                                  "writer coverage unverified";
 			dmui::ui::Text("Requested: %s | Receiver contribution: %s", modes[_requestedSkinLightingMode], _skinReceiverRegistered ? "registered" : "off");
 			const auto submitted = engine::GetSkinLightingDrawStatus();
+			dmui::ui::Text("Native TriShape flush: %s | Route returned: %s | COM: %s",
+				submitted.nativeFlushObserved ? "observed" : "unobserved",
+				submitted.nativeRouteReturned ? "observed" : "unobserved",
+				engine::face_transport::exact_draw::IsCOMDrawObservationInstalled() ? "installed" : "unavailable");
 			dmui::ui::Text("Skin publication: %s | Actual PS: %s | Scoped binding: %s | Effective: %s", reason,
 				submitted.shaderObserved ? "observed" : "unobserved", submitted.scopeBound ? "observed" : "unobserved",
 				modes[submitted.effectiveMode]);

@@ -68,7 +68,7 @@ namespace cs::engine::face_transport::exact_draw
 				}
 				{
 					std::optional<skin_lighting::ScopedReceiverBindings> skin;
-					if (!terrain && g_installed.load(std::memory_order_acquire))
+					if (!terrain && g_installed.load(std::memory_order_acquire) && !NativeSkinReceiverScopePresent())
 						StageSkinLightingDraw(a_context, skin, &OwnsLiveDrawSlots);
 					a_draw();
 					if (skin)
