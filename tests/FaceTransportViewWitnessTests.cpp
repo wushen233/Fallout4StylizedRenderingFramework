@@ -671,6 +671,17 @@ int main(int a_argc, char** a_argv)
 	blocked.values[0] = 1.0f;
 	ambientDraw(blocked, face.get(), vertexSnapshot.View(3), 1, native, 1, 1, 0, skin);
 	ambientDraw(blocked, face.get(), vertexSnapshot.View(3), 1, native);
+	const auto skinAmbientCode = compileDrawStage("SkinAmbientPrototypePS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> skinAmbientPs;
+	assert(SUCCEEDED(device->CreatePixelShader(skinAmbientCode->GetBufferPointer(), skinAmbientCode->GetBufferSize(), nullptr, skinAmbientPs.put())));
+	context->PSSetShader(skinAmbientPs.get(), nullptr, 0);
+	const std::array<float, 4> unchangedLighting{ 0.25f, 0.5f, 0.75f, 0.375f };
+	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.1875f, 0.3125f, 0.5625f, 0.375f }, 0.5f, 1, 0, skin);
+	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.125f, 0.25f, 0.375f, 0.375f }, 0, 1, 0, skin);
+	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 0.5f, 1, 0, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 0.5f, 1, 1, skin);
+	context->PSSetShader(ambientPs.get(), nullptr, 0);
+
 	// Model an upper-left 1x1 active region in a 4x4 allocation, with
 	// stale Face marker at x=1 just outside the active viewport.
 	td.Width = td.Height = 4;
@@ -1053,22 +1064,27 @@ int main(int a_argc, char** a_argv)
 	skinConstantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	winrt::com_ptr<ID3D11Buffer> skinConstants;
 	assert(SUCCEEDED(device->CreateBuffer(&skinConstantsDesc, nullptr, skinConstants.put())));
-	const auto drawReceiver = [&](UINT a_mode, bool a_certified, bool a_face, float a_nDotL, const std::array<float, 4>& a_expected, UINT a_abi = 0x534B4431, bool a_bindProfile = true, bool a_preview = false, bool a_class5 = true) {
+	const auto drawReceiver = [&](UINT a_mode, bool a_certified, bool a_face, float a_nDotL, const std::array<float, 4>& a_expected, UINT a_abi = 0x534B4431, bool a_bindProfile = true, bool a_preview = false, bool a_class5 = true, const ReceiverConstants* a_custom = nullptr, float a_shadow = 1.0f) {
 		values.mode = a_mode;
 		values.token = a_class5 ? 1 : 2;
 		values.face = a_face;
-		values.radiance = { 1, 1, 1, 0 };
+		values.radiance = { 1, 1, 1, a_shadow };
 		values.visibility = a_nDotL;
 		values.geometry = a_nDotL;
 		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
 		const bool hard = a_mode == 3;
-		const ReceiverConstants request{
+		ReceiverConstants request{
 			0, 0, a_mode, 0,
 			{ 2, 1, 2, 1 },
 			hard ? std::array{ 0.50f, 0.01f, 1.35f, 0.05f } : std::array{ 0.40f, 0.20f, 1.0f, 0.10f },
 			hard ? std::array{ 1.0f, 0.81f, 0.58f, 0.0f } : std::array{ 1.0f, 0.93f, 0.83f, 0.0f },
 			hard ? std::array{ 0.54f, 0.30f, 0.63f, 0.0f } : std::array{ 0.86f, 0.59f, 0.75f, 0.0f }
 		};
+		if (a_custom) {
+			request.ramp = a_custom->ramp;
+			request.lightTint = a_custom->lightTint;
+			request.shadowTint = a_custom->shadowTint;
+		}
 		const auto association = CertifyFinalAssociation(a_certified, true, true);
 		auto constants = a_preview ? AuthorizeMaterialPreview(request, a_certified, request.extents) :
 		                             AuthorizeReceiver(request, association, request.extents);
@@ -1084,7 +1100,7 @@ int main(int a_argc, char** a_argv)
 				assert(!nested.Bound());
 				assert(nested.Result() == BindingResult::kNestedBinding);
 			}
-			draw(a_expected, a_nDotL == 0.4f || a_nDotL == 0.23f);
+			draw(a_expected, a_custom || a_nDotL == 0.4f || a_nDotL == 0.23f);
 		}
 		winrt::com_ptr<ID3D11Buffer> restoredConstants;
 		winrt::com_ptr<ID3D11ShaderResourceView> restoredMarkers;
@@ -1113,6 +1129,24 @@ int main(int a_argc, char** a_argv)
 	drawReceiver(3, false, false, 1.0f, nativeSkin, kReceiverAbi, true, true);
 	drawReceiver(3, true, true, 1.0f, nativeSkin, kReceiverAbi, true, true);
 	context->ClearDepthStencilView(ownershipDsv.get(), D3D11_CLEAR_DEPTH, 0, 0);
+
+	ReceiverConstants custom{};
+	custom.ramp = { 0.5f, 0.1f, 2.0f, 0.25f };
+	custom.lightTint = { 1.0f, 0.5f, 0.25f, 0 };
+	custom.shadowTint = { 0.5f, 0.25f, 1.0f, 0 };
+	const auto sweep = [&](float a_ndl, std::array<float, 4> a_expected, float a_shadow = 1.0f) {
+		drawReceiver(3, true, false, a_ndl, a_expected, kReceiverAbi, true, true, true, &custom, a_shadow);
+	};
+	sweep(1.0f, { 2.0f, 1.0f, 0.5f, 0.5f });
+	sweep(0.2f, { 0.25f, 0.125f, 0.5f, 0.5f });
+	sweep(0.5f, { 0.9375f, 0.46875f, 0.78125f, 0.5f });
+	sweep(1.0f, { 0.0f, 0.0f, 0.0f, 0.5f }, 0.0f);
+	custom.ramp[0] = 0.7f;
+	sweep(0.5f, { 0.25f, 0.125f, 0.5f, 0.5f });
+	custom.ramp[1] = 0.4f;
+	sweep(0.9f, { 1.62768555f, 0.81384277f, 0.64831543f, 0.5f });
+	custom.ramp[2] = std::numeric_limits<float>::quiet_NaN();
+	sweep(1.0f, nativeSkin);
 
 	// Match the native D3D11.1 allocation, with an aligned nonzero range.
 	std::array<std::uint8_t, 65520> nativeBytes{};

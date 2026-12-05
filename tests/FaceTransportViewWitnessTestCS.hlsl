@@ -59,6 +59,17 @@ float4 AmbientTestPS(float4 position : SV_Position) : SV_Target0
 		0.375);
 }
 
+#include "../package/Shaders/FO4/CharacterPrototype/SkinAmbient.hlsli"
+
+float4 SkinAmbientPrototypePS(float4 position : SV_Position) : SV_Target0
+{
+	const float3 fittedAmbient = float3(0.25, 0.5, 0.75);
+	const float3 directAndBounce = float3(0.125, 0.25, 0.375);
+	const float3 addback = CharacterSkinAmbientAddback(fittedAmbient,
+		TestMaterial == 5.0 / 255.0, TestPixelOffset != 0.0, TestInverseWidth, float3(1.0, 0.5, 1.0));
+	return float4(directAndBounce + 0.5 * addback, 0.375);
+}
+
 // Isolated exercised receiver. Binding layout belongs to this fixture.
 #include "../package/Shaders/FO4/CharacterPrototype/Direct.hlsli"
 #include "../package/Shaders/FO4/CharacterPrototype/Ownership.hlsli"
@@ -137,6 +148,7 @@ float4 SkinDirectTestPS(float4 position : SV_Position) : SV_Target0
 {
 	const float3 native = float3(0.125, 0.25, 0.375);
 	return float4(CharacterSkinDirectionalDiffuse(native, position.xy, PrototypeFaceOwner != 0, PrototypeToken == 2 ? 1.0 : 5.0 / 255.0,
-					  PrototypeRadiance.rgb, PrototypeVisibility, PrototypeGeometryWeight),
+					  PrototypeRadiance.rgb, PrototypeVisibility, PrototypeGeometryWeight) *
+					  PrototypeRadiance.w,
 		0.5);
 }

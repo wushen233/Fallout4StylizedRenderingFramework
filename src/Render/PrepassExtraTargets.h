@@ -73,6 +73,12 @@ namespace cs::engine
 		unsigned effectiveMode{};
 		bool nativeFlushObserved{};
 		bool nativeRouteReturned{};
+		std::uint64_t requestRevision{}, epoch{}, generation{};
+		unsigned requestedMode{}, authorizedMode{};
+		bool retired{};
+		skin_lighting::SelectionPolicy policy{};
+		skin_lighting::BindingResult lastResult{};
+		skin_lighting::ReceiverConstants request{};
 	};
 	[[nodiscard]] SkinLightingDrawStatus GetSkinLightingDrawStatus() noexcept;
 

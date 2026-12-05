@@ -31,6 +31,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -74,8 +75,19 @@ namespace cs::engine
 		struct SkinLightingRequest : skin_lighting::ReceiverConstants
 		{
 			skin_lighting::SelectionPolicy policy{};
+			std::uint64_t revision{};
 		};
-		std::atomic_uint64_t g_previewSubmission{};
+		std::mutex g_previewStatusMutex;
+		std::uint64_t g_nextPreviewRevision{};
+		SkinLightingDrawStatus g_previewStatus;
+		std::atomic<std::shared_ptr<const SkinLightingRequest>> g_skinLightingRequest;
+
+		void RetirePreviewStatus() noexcept
+		{
+			const std::scoped_lock lock(g_previewStatusMutex);
+			g_previewStatus.retired = true;
+			g_previewStatus.effectiveMode = 0;
+		}
 		using skin_lighting::BindingResult;
 		std::array<std::atomic_uint32_t, static_cast<std::size_t>(BindingResult::kCount)> g_skinResults{};
 		std::atomic<BindingResult> g_skinLast{ BindingResult::kNotRequested };
@@ -92,6 +104,7 @@ namespace cs::engine
 		struct NativeSkinRoute
 		{
 			unsigned depth{};
+			std::uint64_t requestRevision{}, epoch{};
 			bool eligible{}, flushed{}, observed{};
 			std::optional<skin_lighting::ScopedReceiverBindings> bindings;
 			std::optional<render::annotation::ScopedEvent> annotation;
@@ -101,12 +114,12 @@ namespace cs::engine
 			const bool restore = a_route.bindings && a_route.bindings->WillRestore();
 			a_route.annotation.reset();
 			a_route.bindings.reset();
+			a_route.requestRevision = 0;
 			if (restore)
 				g_skinRestored.fetch_add(1, std::memory_order_relaxed);
 		}
 
 		thread_local NativeSkinRoute t_nativeSkin;
-		std::atomic<std::shared_ptr<const SkinLightingRequest>> g_skinLightingRequest;
 
 		struct Entry
 		{
@@ -353,6 +366,7 @@ namespace cs::engine
 			const auto* graphics = GetGraphicsState();
 			const auto frameSerial = graphics ? graphics->frameCount : 0;
 			if (g_skinLightingLifecycle) {
+				RetirePreviewStatus();
 				t_skinView = { .phase = SkinPhase::kWriting, .frame = frameSerial, .epoch = ++t_skinEpoch, .context = GetImmediateContext(), .device = GetDevice(), .nested = t_skinLightingDepth != 0 || t_skinView.phase == SkinPhase::kWriting };
 				g_skinDrawStatus.store(0, std::memory_order_release);
 			}
@@ -1096,6 +1110,7 @@ namespace cs::engine
 		const bool post = RegisterPostDeferredLightsImpl([] {
 			if (t_skinLightingDepth && --t_skinLightingDepth == 0) {
 				t_skinView.phase = SkinPhase::kRetired;
+				RetirePreviewStatus();
 				t_skinView.markers = nullptr;
 				t_skinView.producerB13 = nullptr;
 			}
@@ -1113,14 +1128,14 @@ namespace cs::engine
 		const auto tintValid = [&](const auto& a_tint) {
 			return std::ranges::all_of(a_tint, [&](float value) { return inRange(value, 0.0f, 1.0f); });
 		};
-		if (a_request.mode > 3 || !inRange(a_request.ramp[0], 0.0f, 1.0f) ||
-			!inRange(a_request.ramp[1], 0.001f, 1.0f) || !inRange(a_request.ramp[2], 0.0f, 4.0f) ||
-			!inRange(a_request.ramp[3], 0.0f, 1.0f) || !tintValid(a_request.lightTint) || !tintValid(a_request.shadowTint)) {
-			g_skinLightingRequest.store(nullptr, std::memory_order_release);
-			return;
-		}
-		g_previewSubmission.store(0, std::memory_order_release);
-		g_skinLightingRequest.store(std::make_shared<const SkinLightingRequest>(SkinLightingRequest{ a_request, a_policy }), std::memory_order_release);
+		const bool valid = a_request.mode <= 3 && inRange(a_request.ramp[0], 0.0f, 1.0f) &&
+		                   inRange(a_request.ramp[1], 0.001f, 1.0f) && inRange(a_request.ramp[2], 0.0f, 4.0f) &&
+		                   inRange(a_request.ramp[3], 0.0f, 1.0f) && tintValid(a_request.lightTint) && tintValid(a_request.shadowTint);
+		const std::scoped_lock lock(g_previewStatusMutex);
+		const auto revision = ++g_nextPreviewRevision;
+		const auto values = valid ? a_request : skin_lighting::ReceiverConstants{};
+		g_previewStatus = { .requestRevision = revision, .requestedMode = values.mode, .policy = a_policy, .lastResult = valid ? BindingResult::kNotRequested : BindingResult::kInvalidArguments, .request = values };
+		g_skinLightingRequest.store(std::make_shared<const SkinLightingRequest>(SkinLightingRequest{ values, a_policy, revision }), std::memory_order_release);
 	}
 
 	void BeginSkinDecalPhase() noexcept
@@ -1296,6 +1311,19 @@ namespace cs::engine
 		}
 		a_scope.emplace(a_context, shader, constants.get(), t_skinView.markers.get(), values);
 		NoteSkinResult(a_scope->Result());
+		if (!a_record && !a_ownsLiveSlots) {
+			const std::scoped_lock lock(g_previewStatusMutex);
+			if (g_previewStatus.requestRevision == request->revision) {
+				t_nativeSkin.requestRevision = request->revision;
+				t_nativeSkin.epoch = t_skinView.epoch;
+				g_previewStatus.epoch = t_skinView.epoch;
+				g_previewStatus.generation = t_skinView.generation;
+				g_previewStatus.retired = false;
+				g_previewStatus.scopeBound = a_scope->Bound();
+				g_previewStatus.authorizedMode = a_scope->PreviewMode();
+				g_previewStatus.lastResult = a_scope->Result();
+			}
+		}
 	}
 
 	void FinishSkinLightingDraw(bool a_bound) noexcept
@@ -1355,8 +1383,12 @@ namespace cs::engine
 				g_skinDrawStatus.fetch_or(8u, std::memory_order_release);
 				g_skinReturned.fetch_add(1, std::memory_order_relaxed);
 				FinishSkinLightingDraw(route.bindings && route.bindings->Bound());
-				if (route.bindings && route.bindings->PreviewMode())
-					g_previewSubmission.store((static_cast<std::uint64_t>(t_skinView.frame) << 32) | route.bindings->PreviewMode(), std::memory_order_release);
+				const std::scoped_lock lock(g_previewStatusMutex);
+				if (route.requestRevision && route.requestRevision == g_previewStatus.requestRevision &&
+					route.epoch == t_skinView.epoch && !g_previewStatus.retired) {
+					g_previewStatus.nativeRouteReturned = true;
+					g_previewStatus.effectiveMode = g_previewStatus.authorizedMode;
+				}
 			}
 			RestoreNativeSkinScope(route);
 			route.eligible = false;
@@ -1371,11 +1403,11 @@ namespace cs::engine
 	SkinLightingDrawStatus GetSkinLightingDrawStatus() noexcept
 	{
 		const auto state = g_skinDrawStatus.load(std::memory_order_acquire);
-		const auto preview = g_previewSubmission.load(std::memory_order_acquire);
-		const auto frame = GetFrameCount();
-		const auto submittedFrame = preview >> 32;
-		const auto mode = frame >= submittedFrame && frame - submittedFrame <= 1 ? static_cast<unsigned>(preview & 3) : 0;
-		return { (state & 1) != 0, (state & 2) != 0, mode, (state & 4) != 0, (state & 8) != 0 };
+		const std::scoped_lock lock(g_previewStatusMutex);
+		auto result = g_previewStatus;
+		result.shaderObserved = (state & 1) != 0;
+		result.nativeFlushObserved = (state & 4) != 0;
+		return result;
 	}
 
 	SkinLightingVeto GetSkinLightingVeto() noexcept
@@ -1989,7 +2021,6 @@ namespace cs::engine
 													skin_lighting::SelectionPolicy::kFinalMaterialClassPreview :
 													skin_lighting::SelectionPolicy::kStrictSkinMarker);
 			}
-			const auto request = g_skinLightingRequest.load(std::memory_order_acquire);
 			const auto status = GetSkinLightingDrawStatus();
 			static thread_local std::string response;
 			constexpr std::array names{ "NotRequested", "PublicationUnavailable", "GenerationMismatch", "ShaderMismatch", "ObserverUnavailable", "MaterialMismatch", "DepthMismatch", "RasterMismatch", "AccumulationMismatch", "BlendMismatch", "B13Occupied", "T69Occupied", "AllocationFailed", "InvalidArguments", "InvalidBuffer", "InvalidSrv", "DeviceMismatch", "InvalidTexture", "ClassInstance", "Context1Unavailable", "NestedBinding", "ConstantReadbackMismatch", "MarkerReadbackMismatch", "Opened", "RepeatedFlush", "NestedRoute" };
@@ -2003,11 +2034,16 @@ namespace cs::engine
 				{ "nativeRestored", g_skinRestored.load(std::memory_order_relaxed) },
 				{ "nativeReturned", g_skinReturned.load(std::memory_order_relaxed) },
 				{ "build", CS_BUILD_DESCRIBE }, { "commit", CS_BUILD_GIT_SHA },
-				{ "frame", GetFrameCount() }, { "requested", request ? request->mode : 0 },
+				{ "frame", GetFrameCount() }, { "requested", status.requestedMode },
 				{ "effective", status.effectiveMode }, { "shaderObserved", status.shaderObserved },
 				{ "bindingObserved", status.scopeBound }, { "nativeFlushObserved", status.nativeFlushObserved },
-				{ "policy", request && request->policy == skin_lighting::SelectionPolicy::kFinalMaterialClassPreview ? "material5" : "strict" },
-				{ "previewAuthorized", status.effectiveMode >= 2 }, { "writerVerified", false }, { "veto", static_cast<unsigned>(GetSkinLightingVeto()) }
+				{ "policy", status.policy == skin_lighting::SelectionPolicy::kFinalMaterialClassPreview ? "material5" : "strict" },
+				{ "requestRevision", status.requestRevision }, { "viewEpoch", status.epoch }, { "resourceGeneration", status.generation },
+				{ "viewRetired", status.retired }, { "authorizedMode", status.authorizedMode },
+				{ "evidence", status.nativeRouteReturned ? "nativeScopeReturned" : status.scopeBound ? "bindingOpened" :
+																									   "none" },
+				{ "scopeResult", names[static_cast<std::size_t>(status.lastResult)] },
+				{ "previewAuthorized", status.authorizedMode >= 2 }, { "writerVerified", false }, { "veto", static_cast<unsigned>(GetSkinLightingVeto()) }
 			}.dump();
 			return response.c_str();
 		} catch (...) {

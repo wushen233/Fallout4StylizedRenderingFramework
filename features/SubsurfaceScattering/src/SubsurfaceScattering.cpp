@@ -526,34 +526,37 @@ namespace cs::features
 		if (_skinExperiment) {
 			constexpr std::array modes{ "Native", "Neutral", "Soft NPR", "Hard NPR" };
 			dmui::ui::Text("%s", "Experimental Skin NPR");
-			const bool previousPreview = _materialClassPreview;
-			if (dmui::ui::Button(_materialClassPreview ? "Selection: Material Class 5 Preview" : "Selection: Strict Skin Marker"))
-				_materialClassPreview = !_materialClassPreview;
-			if (_materialClassPreview)
+			const auto state = engine::GetSkinLightingDrawStatus();
+			auto draft = state.request;
+			auto selection = state.policy;
+			bool preview = selection == engine::skin_lighting::SelectionPolicy::kFinalMaterialClassPreview;
+			const bool previousPreview = preview;
+			if (dmui::ui::Button(preview ? "Selection: Material Class 5 Preview" : "Selection: Strict Skin Marker"))
+				preview = !preview;
+			if (preview)
 				dmui::ui::Text("%s", "Material Class 5 Preview may affect non-skin surfaces sharing the same material class.");
-			auto before = _skinLightingDraft;
+			auto before = draft;
 			for (std::uint32_t i = 0; i < modes.size(); ++i) {
 				if (i != 0)
 					dmui::ui::SameLine();
 				if (dmui::ui::Button(modes[i])) {
-					_requestedSkinLightingMode = i;
-					_skinLightingDraft.mode = i;
+					draft.mode = i;
 					if (i == 2 || i == 3) {
 						const bool hard = i == 3;
-						_skinLightingDraft.ramp = hard ? std::array{ 0.50f, 0.01f, 1.35f, 0.05f } : std::array{ 0.40f, 0.20f, 1.0f, 0.10f };
-						_skinLightingDraft.lightTint = hard ? std::array{ 1.0f, 0.81f, 0.58f, 0.0f } : std::array{ 1.0f, 0.93f, 0.83f, 0.0f };
-						_skinLightingDraft.shadowTint = hard ? std::array{ 0.54f, 0.30f, 0.63f, 0.0f } : std::array{ 0.86f, 0.59f, 0.75f, 0.0f };
+						draft.ramp = hard ? std::array{ 0.50f, 0.01f, 1.35f, 0.05f } : std::array{ 0.40f, 0.20f, 1.0f, 0.10f };
+						draft.lightTint = hard ? std::array{ 1.0f, 0.81f, 0.58f, 0.0f } : std::array{ 1.0f, 0.93f, 0.83f, 0.0f };
+						draft.shadowTint = hard ? std::array{ 0.54f, 0.30f, 0.63f, 0.0f } : std::array{ 0.86f, 0.59f, 0.75f, 0.0f };
 					}
 				}
 			}
-			if (_requestedSkinLightingMode >= 2) {
-				constexpr std::array labels{ "Ramp Threshold", "Edge Softness (half-width)", "Direct Intensity", "Shadow Floor" };
+			if (draft.mode >= 2) {
+				constexpr std::array labels{ "Ramp Threshold", "Edge Softness (half-width)", "Direct Intensity", "Direct Ramp Floor" };
 				constexpr std::array defaults{ 0.40f, 0.20f, 1.0f, 0.10f };
 				for (std::size_t i = 0; i < labels.size(); ++i)
-					ui::EditSetting({ labels[i], { .label = labels[i] } }, _skinLightingDraft.ramp[i], defaults[i],
+					ui::EditSetting({ labels[i], { .label = labels[i] } }, draft.ramp[i], defaults[i],
 						settings::Range{ i == 1 ? 0.001f : 0.0f, i == 2 ? 4.0f : 1.0f });
 				for (const bool lit : { true, false }) {
-					auto& tint = lit ? _skinLightingDraft.lightTint : _skinLightingDraft.shadowTint;
+					auto& tint = lit ? draft.lightTint : draft.shadowTint;
 					settings::Float3 rgb{ tint[0], tint[1], tint[2] };
 					ui::EditSetting({ lit ? "skin-light-tint" : "skin-shadow-tint",
 										{ .label = lit ? "Light Tint (linear RGB)" : "Shadow Tint (linear RGB)" } },
@@ -561,16 +564,16 @@ namespace cs::features
 					std::ranges::copy(rgb, tint.begin());
 				}
 			}
-			if (previousPreview != _materialClassPreview || before.mode != _skinLightingDraft.mode || before.ramp != _skinLightingDraft.ramp ||
-				before.lightTint != _skinLightingDraft.lightTint || before.shadowTint != _skinLightingDraft.shadowTint)
-				engine::SetSkinLightingRequest(_skinLightingDraft, _materialClassPreview ?
-																	   engine::skin_lighting::SelectionPolicy::kFinalMaterialClassPreview :
-																	   engine::skin_lighting::SelectionPolicy::kStrictSkinMarker);
+			if (previousPreview != preview || before.mode != draft.mode || before.ramp != draft.ramp ||
+				before.lightTint != draft.lightTint || before.shadowTint != draft.shadowTint)
+				engine::SetSkinLightingRequest(draft, preview ?
+														  engine::skin_lighting::SelectionPolicy::kFinalMaterialClassPreview :
+														  engine::skin_lighting::SelectionPolicy::kStrictSkinMarker);
 			const auto veto = CanRun() ? engine::GetSkinLightingVeto() : engine::SkinLightingVeto::kProducerUnavailable;
 			const char* reason = veto == engine::SkinLightingVeto::kProducerUnavailable     ? "producer unavailable" :
 			                     veto == engine::SkinLightingVeto::kDecalBoundaryUnverified ? "decal boundary unverified" :
 			                                                                                  "writer coverage unverified";
-			dmui::ui::Text("Requested: %s | Receiver contribution: %s", modes[_requestedSkinLightingMode], _skinReceiverRegistered ? "registered" : "off");
+			dmui::ui::Text("Requested: %s | Receiver contribution: %s", modes[draft.mode], _skinReceiverRegistered ? "registered" : "off");
 			const auto submitted = engine::GetSkinLightingDrawStatus();
 			dmui::ui::Text("Native TriShape flush: %s | Route returned: %s | COM: %s",
 				submitted.nativeFlushObserved ? "observed" : "unobserved",
@@ -578,7 +581,8 @@ namespace cs::features
 				engine::face_transport::exact_draw::IsCOMDrawObservationInstalled() ? "installed" : "unavailable");
 			dmui::ui::Text("Skin publication: %s | Actual PS: %s | Scoped binding: %s | Effective: %s", reason,
 				submitted.shaderObserved ? "observed" : "unobserved", submitted.scopeBound ? "observed" : "unobserved",
-				modes[submitted.effectiveMode]);
+				modes[CanRun() ? submitted.effectiveMode : 0]);
+			dmui::ui::Text("Last authorized preview: %s | Native scope: %s", modes[submitted.authorizedMode], submitted.nativeRouteReturned ? "returned" : "unobserved");
 		}
 
 		settings::SettingsEdit edit{ *this };

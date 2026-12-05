@@ -100,13 +100,7 @@ namespace cs::features
 		bool _skinExperiment = false;
 		bool _skinReceiverOptIn = false;
 		bool _skinReceiverRegistered = false;
-		std::uint32_t _requestedSkinLightingMode = 0;
-		bool _materialClassPreview = false;
-		engine::skin_lighting::ReceiverConstants _skinLightingDraft{
-			.ramp = { 0.40f, 0.20f, 1.0f, 0.10f },
-			.lightTint = { 1.0f, 0.93f, 0.83f, 0.0f },
-			.shadowTint = { 0.86f, 0.59f, 0.75f, 0.0f }
-		};
+
 		std::atomic_bool _skinCoverageSelected{};
 		std::shared_ptr<render::RgbaPreview> _skinPreview;
 		render::Extent _skinPreviewExtent{};
