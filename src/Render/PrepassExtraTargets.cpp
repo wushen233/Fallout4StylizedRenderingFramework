@@ -118,10 +118,11 @@ namespace cs::engine
 		void RetirePreviewStatus() noexcept
 		{
 			const std::scoped_lock lock(g_previewStatusMutex);
-			if (!g_previewStatus.requestedMode)
+			if (!g_previewStatus.requestedMode && !g_previewStatus.hairRequested)
 				return;
 			g_previewStatus.retired = true;
 			g_previewStatus.effectiveMode = 0;
+			g_previewStatus.hairAuthorized = false;
 		}
 		using skin_lighting::BindingResult;
 		std::array<std::atomic_uint32_t, static_cast<std::size_t>(BindingResult::kCount)> g_skinResults{};
@@ -149,6 +150,12 @@ namespace cs::engine
 			const bool restore = a_route.bindings && a_route.bindings->WillRestore();
 			a_route.annotation.reset();
 			a_route.bindings.reset();
+			if (a_route.requestRevision) {
+				const std::scoped_lock lock(g_previewStatusMutex);
+				if (g_previewStatus.requestRevision == a_route.requestRevision &&
+					g_previewStatus.epoch == a_route.epoch)
+					g_previewStatus.hairAuthorized = false;
+			}
 			a_route.requestRevision = 0;
 			if (restore)
 				g_skinRestored.fetch_add(1, std::memory_order_relaxed);
@@ -1186,7 +1193,11 @@ namespace cs::engine
 		const std::scoped_lock lock(g_previewStatusMutex);
 		const auto previous = g_skinLightingRequest.load(std::memory_order_acquire);
 		auto request = previous ? *previous : SkinLightingRequest{};
+		if (previous && previous->hair == a_settings)
+			return;
 		request.hair = a_settings;
+		request.revision = ++g_nextPreviewRevision;
+		g_previewStatus = { .requestRevision = request.revision, .requestedMode = request.mode, .hairRequested = a_settings.enabled && a_settings.mode >= 2, .policy = request.policy, .request = request };
 		g_skinLightingRequest.store(std::make_shared<const SkinLightingRequest>(request), std::memory_order_release);
 	}
 
@@ -1204,8 +1215,9 @@ namespace cs::engine
 		const std::scoped_lock lock(g_previewStatusMutex);
 		const auto revision = ++g_nextPreviewRevision;
 		const auto values = valid ? a_request : skin_lighting::ReceiverConstants{};
-		g_previewStatus = { .requestRevision = revision, .requestedMode = values.mode, .policy = a_policy, .lastResult = valid ? BindingResult::kNotRequested : BindingResult::kInvalidArguments, .request = values };
-		g_skinLightingRequest.store(std::make_shared<const SkinLightingRequest>(SkinLightingRequest{ values, a_policy, revision, GetHairPreviewSettings() }), std::memory_order_release);
+		const auto hair = GetHairPreviewSettings();
+		g_previewStatus = { .requestRevision = revision, .requestedMode = values.mode, .hairRequested = hair.enabled && hair.mode >= 2, .policy = a_policy, .lastResult = valid ? BindingResult::kNotRequested : BindingResult::kInvalidArguments, .request = values };
+		g_skinLightingRequest.store(std::make_shared<const SkinLightingRequest>(SkinLightingRequest{ values, a_policy, revision, hair }), std::memory_order_release);
 	}
 
 	void BeginSkinDecalPhase() noexcept
@@ -1406,6 +1418,7 @@ namespace cs::engine
 				g_previewStatus.retired = false;
 				g_previewStatus.scopeBound = a_scope->Bound();
 				g_previewStatus.authorizedMode = a_scope->PreviewMode();
+				g_previewStatus.hairAuthorized = a_scope->HairPreviewAuthorized();
 				g_previewStatus.lastResult = a_scope->Result();
 			}
 		}
@@ -1455,7 +1468,9 @@ namespace cs::engine
 		StageSkinLightingDraw(a_context, route.bindings, nullptr);
 		route.observed = route.bindings.has_value();
 		if (route.bindings && route.bindings->Bound())
-			route.annotation.emplace(route.bindings->PreviewMode() ? "F4SRF Material Class 5 Preview (Valid=1)" : "F4SRF Skin receiver b13/t69 (Valid=0)", false);
+			route.annotation.emplace(route.bindings->HairPreviewAuthorized() ? (route.bindings->PreviewMode() ? "F4SRF Skin + Hair Material Preview" : "F4SRF Hair Material Class 1 Preview") : route.bindings->PreviewMode() ? "F4SRF Material Class 5 Preview (Valid=1)" :
+																																																								"F4SRF Skin receiver b13/t69 (Valid=0)",
+				false);
 	}
 
 	void EndNativeSkinReceiverRoute(bool a_normalReturn) noexcept
@@ -1472,6 +1487,8 @@ namespace cs::engine
 				if (route.requestRevision && route.requestRevision == g_previewStatus.requestRevision &&
 					route.epoch == t_skinView.epoch && !g_previewStatus.retired) {
 					g_previewStatus.nativeRouteReturned = true;
+					g_previewStatus.hairScopeReturned |= route.bindings && route.bindings->HairPreviewAuthorized();
+					g_previewStatus.hairAuthorized = false;
 					g_previewStatus.effectiveMode = g_previewStatus.authorizedMode;
 				}
 			}
@@ -2279,7 +2296,7 @@ namespace cs::engine
 			const auto ambient = GetSkinAmbientSettings();
 			const auto hair = GetHairPreviewSettings();
 			response = Json{
-				{ "hair", { { "enabled", hair.enabled }, { "mode", hair.mode }, { "threshold", hair.threshold }, { "softness", hair.softness }, { "tint", hair.tint } } },
+				{ "hair", { { "enabled", hair.enabled }, { "mode", hair.mode }, { "threshold", hair.threshold }, { "softness", hair.softness }, { "tint", hair.tint }, { "requested", status.hairRequested }, { "authorized", status.hairAuthorized }, { "scopeReturned", status.hairScopeReturned } } },
 				{ "ambient", { { "enabled", ambient.enabled }, { "intensity", ambient.intensity }, { "tint", ambient.tint },
 								 { "boundCount", ambient.boundCount }, { "status", ambient.status },
 								 { "revision", ambient.revision }, { "viewEpoch", ambient.viewEpoch },

@@ -286,6 +286,7 @@ namespace cs::engine::skin_lighting
 			}
 			_context->UpdateSubresource(a_constants, 0, nullptr, &a_values, 0, 0);
 			_previewMode = a_values.valid && a_values.abi == kMaterialPreviewAbi ? a_values.mode : 0;
+			_hairPreviewAuthorized = a_values.hairHeader[0] == kHairPreviewAbi;
 			_result = BindingResult::kOpened;
 		}
 
@@ -308,6 +309,7 @@ namespace cs::engine::skin_lighting
 
 		[[nodiscard]] BindingResult Result() const noexcept { return _result; }
 		[[nodiscard]] unsigned PreviewMode() const noexcept { return _previewMode; }
+		[[nodiscard]] bool HairPreviewAuthorized() const noexcept { return Bound() && _hairPreviewAuthorized; }
 		[[nodiscard]] bool WillRestore() const noexcept { return static_cast<bool>(_context); }
 
 	private:
@@ -316,6 +318,7 @@ namespace cs::engine::skin_lighting
 		winrt::com_ptr<ID3D11Buffer> _previousConstants;
 		winrt::com_ptr<ID3D11ShaderResourceView> _previousMarkers;
 		UINT _first{}, _count{}, _previewMode{};
+		bool _hairPreviewAuthorized{};
 		BindingResult _result = BindingResult::kInvalidArguments;
 	};
 }

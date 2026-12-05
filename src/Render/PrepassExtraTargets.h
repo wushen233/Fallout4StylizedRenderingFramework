@@ -86,6 +86,7 @@ namespace cs::engine
 		std::uint64_t requestRevision{}, epoch{}, generation{};
 		unsigned requestedMode{}, authorizedMode{};
 		bool retired{};
+		bool hairRequested{}, hairAuthorized{}, hairScopeReturned{};
 		skin_lighting::SelectionPolicy policy{};
 		skin_lighting::BindingResult lastResult{};
 		skin_lighting::ReceiverConstants request{};

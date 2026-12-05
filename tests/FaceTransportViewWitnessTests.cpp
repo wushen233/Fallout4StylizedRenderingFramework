@@ -1145,6 +1145,7 @@ int main(int a_argc, char** a_argv)
 			const ScopedReceiverBindings scope(context.get(), receiver.get(), skinConstants.get(),
 				a_bindProfile ? skinSrv.get() : nullptr, constants);
 			assert(scope.Bound() == a_bindProfile);
+			assert(scope.HairPreviewAuthorized() == (a_bindProfile && constants.hairHeader[0] == kHairPreviewAbi));
 			if (scope.Bound()) {
 				const ScopedReceiverBindings nested(context.get(), receiver.get(), skinConstants.get(), skinSrv.get(), constants);
 				assert(!nested.Bound());
