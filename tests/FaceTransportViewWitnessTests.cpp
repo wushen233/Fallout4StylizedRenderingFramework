@@ -1002,7 +1002,21 @@ int main(int a_argc, char** a_argv)
 	assert(SUCCEEDED(device->CreatePixelShader(receiverCode->GetBufferPointer(), receiverCode->GetBufferSize(), nullptr, receiver.put())));
 	drawSkin(1, 0.8f, false, 173, 255);
 	context->OMSetDepthStencilState(nullptr, 0);
-	const auto drawReceiver = [&](UINT a_mode, bool a_certified, bool a_face, float a_nDotL, const std::array<float, 4>& a_expected) {
+	struct alignas(16) SkinReceiverFixture
+	{
+		std::array<UINT, 4> state;
+		std::array<UINT, 4> extents;
+		std::array<float, 4> ramp;
+		std::array<float, 4> lightTint;
+		std::array<float, 4> shadowTint;
+	};
+	static_assert(sizeof(SkinReceiverFixture) == 80);
+	D3D11_BUFFER_DESC skinConstantsDesc{};
+	skinConstantsDesc.ByteWidth = sizeof(SkinReceiverFixture);
+	skinConstantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	winrt::com_ptr<ID3D11Buffer> skinConstants;
+	assert(SUCCEEDED(device->CreateBuffer(&skinConstantsDesc, nullptr, skinConstants.put())));
+	const auto drawReceiver = [&](UINT a_mode, bool a_certified, bool a_face, float a_nDotL, const std::array<float, 4>& a_expected, UINT a_abi = 0x534B4431, bool a_bindProfile = true) {
 		values.mode = a_mode;
 		values.token = a_certified;
 		values.face = a_face;
@@ -1010,17 +1024,32 @@ int main(int a_argc, char** a_argv)
 		values.visibility = a_nDotL;
 		values.geometry = a_nDotL;
 		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
-		auto* profile = skinSrv.get();
-		context->PSSetShaderResources(1, 1, &profile);
+		const bool hard = a_mode == 3;
+		const SkinReceiverFixture constants{
+			{ a_abi, a_certified, a_mode, 0 },
+			{ 2, 1, 2, 1 },
+			hard ? std::array{ 0.50f, 0.01f, 1.35f, 0.05f } : std::array{ 0.40f, 0.20f, 1.0f, 0.10f },
+			hard ? std::array{ 1.0f, 0.81f, 0.58f, 0.0f } : std::array{ 1.0f, 0.93f, 0.83f, 0.0f },
+			{ 0.86f, 0.59f, 0.75f, 0.0f }
+		};
+		context->UpdateSubresource(skinConstants.get(), 0, nullptr, &constants, 0, 0);
+		auto* constantsBinding = skinConstants.get();
+		auto* profile = a_bindProfile ? skinSrv.get() : nullptr;
+		context->PSSetConstantBuffers(13, 1, &constantsBinding);
+		context->PSSetShaderResources(69, 1, &profile);
 		context->PSSetShader(receiver.get(), nullptr, 0);
 		draw(a_expected);
 		profile = nullptr;
-		context->PSSetShaderResources(1, 1, &profile);
+		constantsBinding = nullptr;
+		context->PSSetShaderResources(69, 1, &profile);
+		context->PSSetConstantBuffers(13, 1, &constantsBinding);
 	};
 	const std::array<float, 4> nativeSkin{ 0.125f, 0.25f, 0.375f, 0.5f };
 	drawReceiver(0, true, false, 1.0f, nativeSkin);
 	drawReceiver(1, true, false, 1.0f, nativeSkin);
 	drawReceiver(2, false, false, 1.0f, nativeSkin);
+	drawReceiver(2, true, false, 1.0f, nativeSkin, 0);
+	drawReceiver(2, true, false, 1.0f, nativeSkin, 0x534B4431, false);
 	drawReceiver(2, true, true, 1.0f, nativeSkin);
 	drawReceiver(2, true, false, -0.1f, nativeSkin);
 	drawReceiver(2, true, false, 0.001f, nativeSkin);

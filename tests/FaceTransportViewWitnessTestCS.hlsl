@@ -131,13 +131,12 @@ SkinProducerTestOutput SkinProducerTestPS()
 }
 
 #include "../package/Shaders/FO4/CharacterPrototype/SkinDirect.hlsli"
-Texture2D<float2> SkinProfileFixture : register(t1);
+#include "../package/Shaders/FO4/CharacterPrototype/SkinDirectionalReceiver.hlsli"
 
 float4 SkinDirectTestPS(float4 position : SV_Position) : SV_Target0
 {
 	const float3 native = float3(0.125, 0.25, 0.375);
-	const float positiveMarker = SkinProfileFixture.Load(int3(int2(position.xy), 0)).g;
-	return float4(CharacterSkinSelectDirect(native, PrototypeMode, PrototypeToken != 0, PrototypeFaceOwner != 0,
-					  positiveMarker, PrototypeRadiance.rgb, PrototypeVisibility, PrototypeGeometryWeight, CharacterSkinDirectPreset(PrototypeMode)),
+	return float4(CharacterSkinDirectionalDiffuse(native, position.xy, PrototypeFaceOwner != 0, 5.0 / 255.0,
+					  PrototypeRadiance.rgb, PrototypeVisibility, PrototypeGeometryWeight),
 		0.5);
 }
