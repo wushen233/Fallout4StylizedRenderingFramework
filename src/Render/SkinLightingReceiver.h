@@ -49,6 +49,35 @@ namespace cs::engine::skin_lighting
 						   (a_writeMask & a_readMask) == a_writeMask)));
 	}
 
+	// Stencil metadata can change without replacing the underlying surface.
+	// The lighting phase still needs its own proof that selection is preserved.
+	enum class WriterDepthStencil : std::uint8_t
+	{
+		kUnobserved,
+		kDepthWritable,
+		kFrontStencilWritable,
+		kBackStencilWritable,
+		kPreserved,
+		kCount
+	};
+
+	[[nodiscard]] constexpr WriterDepthStencil ClassifyWriterDepthStencil(
+		const D3D11_DEPTH_STENCIL_DESC* a_state) noexcept
+	{
+		if (!a_state)
+			return WriterDepthStencil::kUnobserved;
+		const auto& state = *a_state;
+		if (state.DepthEnable && state.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO)
+			return WriterDepthStencil::kDepthWritable;
+		if (state.StencilEnable) {
+			if (!StencilFacePreservesIdentity(state.FrontFace, state.StencilReadMask, state.StencilWriteMask))
+				return WriterDepthStencil::kFrontStencilWritable;
+			if (!StencilFacePreservesIdentity(state.BackFace, state.StencilReadMask, state.StencilWriteMask))
+				return WriterDepthStencil::kBackStencilWritable;
+		}
+		return WriterDepthStencil::kPreserved;
+	}
+
 	struct LateWriterEvidence
 	{
 		SurfaceWriter family{};

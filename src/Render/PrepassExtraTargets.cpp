@@ -62,7 +62,8 @@ namespace cs::engine
 			winrt::com_ptr<ID3D11Buffer> producerB13;
 			face_transport::ViewWitness producer;
 			bool decalOpen{}, decalCompleted{}, nested{};
-			unsigned decalSubmissions{}, decalDepthStencilPreserving{};
+			unsigned decalSubmissions{}, decalReplayBypasses{};
+			std::array<unsigned, static_cast<std::size_t>(skin_lighting::WriterDepthStencil::kCount)> decalDepthStencil{};
 		};
 		thread_local SkinView t_skinView;
 		thread_local std::uint64_t t_skinEpoch = 0;
@@ -1121,14 +1122,22 @@ namespace cs::engine
 			t_skinView.decalOpen = true;
 	}
 
+	void ObserveSkinDecalReplayBypass(ID3D11DeviceContext* a_context) noexcept
+	{
+		if (g_skinLightingLifecycle && t_skinView.decalOpen && a_context == t_skinView.context)
+			++t_skinView.decalReplayBypasses;
+	}
+
 	void EndSkinDecalPhase() noexcept
 	{
 		if (g_skinLightingLifecycle && t_skinView.decalOpen) {
 			t_skinView.decalOpen = false;
 			t_skinView.decalCompleted = true;
 			CS_LOG_EVERY_MS(L, 2000, spdlog::level::info,
-				"Skin decal audit: frame={} epoch={} observed_draws={} preserving_depth_stencil={} full_phase_coverage=false",
-				t_skinView.frame, t_skinView.epoch, t_skinView.decalSubmissions, t_skinView.decalDepthStencilPreserving);
+				"Skin decal audit: frame={} epoch={} observed_draws={} replay_invalidation_bypasses={} state_unobserved={} depth_writable={} front_stencil_writable={} back_stencil_writable={} preserving_depth_stencil={} full_phase_coverage=false",
+				t_skinView.frame, t_skinView.epoch, t_skinView.decalSubmissions, t_skinView.decalReplayBypasses,
+				t_skinView.decalDepthStencil[0], t_skinView.decalDepthStencil[1], t_skinView.decalDepthStencil[2],
+				t_skinView.decalDepthStencil[3], t_skinView.decalDepthStencil[4]);
 		}
 	}
 
@@ -1142,15 +1151,11 @@ namespace cs::engine
 			winrt::com_ptr<ID3D11DepthStencilState> state;
 			UINT reference = 0;
 			a_context->OMGetDepthStencilState(state.put(), &reference);
-			if (state) {
-				D3D11_DEPTH_STENCIL_DESC desc{};
+			D3D11_DEPTH_STENCIL_DESC desc{};
+			if (state)
 				state->GetDesc(&desc);
-				const bool stencilPreserved = !desc.StencilEnable ||
-				                              (skin_lighting::StencilFacePreservesIdentity(desc.FrontFace, desc.StencilReadMask, desc.StencilWriteMask) &&
-												  skin_lighting::StencilFacePreservesIdentity(desc.BackFace, desc.StencilReadMask, desc.StencilWriteMask));
-				if ((!desc.DepthEnable || desc.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ZERO) && stencilPreserved)
-					++t_skinView.decalDepthStencilPreserving;
-			}
+			const auto result = skin_lighting::ClassifyWriterDepthStencil(state ? &desc : nullptr);
+			++t_skinView.decalDepthStencil[static_cast<std::size_t>(result)];
 		}
 		if (t_skinView.phase != SkinPhase::kLighting || t_skinView.nested || t_skinLightingDepth != 1 ||
 			t_skinView.context != a_context || t_skinView.device != GetDevice() ||

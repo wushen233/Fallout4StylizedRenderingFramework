@@ -672,6 +672,7 @@ namespace cs::engine
 					FinishSkinLightingDraw(skin->Bound());
 			}
 			if (invalidation.context) {
+				ObserveSkinDecalReplayBypass(a_context);
 				const bool executed = face_transport::ExecuteColorInvalidation(invalidation, [&]() noexcept { (a_context->*Draw)(a_args...); });
 				ObserveParallaxFaceTransportTerrainEvent(executed ? face_transport::TerrainEvent::kExecuted : face_transport::TerrainEvent::kExecutionRejected);
 				if (!executed)

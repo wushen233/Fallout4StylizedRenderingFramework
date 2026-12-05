@@ -1017,6 +1017,22 @@ int main(int a_argc, char** a_argv)
 	};
 	static_assert(StencilFacePreservesIdentity(equalReplace, 255, 255));
 	static_assert(!StencilFacePreservesIdentity(equalReplace, 15, 255));
+	[] {
+		D3D11_DEPTH_STENCIL_DESC state{};
+		assert(ClassifyWriterDepthStencil(nullptr) == WriterDepthStencil::kUnobserved);
+		state.DepthEnable = TRUE;
+		state.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+		assert(ClassifyWriterDepthStencil(&state) == WriterDepthStencil::kDepthWritable);
+		state.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+		state.StencilEnable = TRUE;
+		state.StencilReadMask = state.StencilWriteMask = 255;
+		state.FrontFace = state.BackFace = equalReplace;
+		assert(ClassifyWriterDepthStencil(&state) == WriterDepthStencil::kPreserved);
+		state.BackFace.StencilDepthFailOp = D3D11_STENCIL_OP_ZERO;
+		assert(ClassifyWriterDepthStencil(&state) == WriterDepthStencil::kBackStencilWritable);
+		state.StencilReadMask = 15;
+		assert(ClassifyWriterDepthStencil(&state) == WriterDepthStencil::kFrontStencilWritable);
+	}();
 
 	static_assert(!PreservesSkinIdentity({ SurfaceWriter::kAttributeModification, true, true, true, true }));
 	static_assert(!PreservesSkinIdentity({ SurfaceWriter::kAttributeModification, true, true, true, false, false, true }));
