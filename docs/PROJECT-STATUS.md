@@ -33,10 +33,24 @@
 - WARP covers the SAM2 Hair/Skin selection, Hair-only request, Face precedence,
   and the existing SAM1 Skin fixture. Actual Composite consumption and live
   screenshots require the V4-47 candidate.
-- Material Color Prepass remains disabled. The candidate insertion point is
-  `output.albedo.xyz` after the native non-blended Hair gradient/fade paths.
-  The active Hair Draw variant, actual Base RTV/SRV transfer and pixel-slot scope
-  still require verification. Directional b13 provides no Prepass slot evidence.
+- V4-47R1 Hair Material Color is wired into the OG textured, non-blended
+  DFPrepass variant after native RGB evaluation and fade. The FO4-only b7
+  extension preserves the first 208 bytes and uses the existing prepass upload
+  and VS/PS/CS bind. The upstream b6 feature layout stays intact.
+- The transform operates in the evaluated native Base RGB domain. DFLight
+  samples Base through t0 and DFComposite passes Base RGB into SSGI as linear
+  albedo. The preview adds no transfer conversion and preserves the native
+  alpha/write contract. Active Texture SRV and Base RTV/SRV view formats still
+  require one live capture. Brightness is 0–2, saturation and tint are 0–1.
+- FXC reflected the b7 extension at offsets 208–239 on the representative OG
+  Hair pixel shader. Blended OG and non-OG variants did not consume it.
+  Targeted WARP verifies neutral, brightness, desaturation, tint, alpha
+  preservation, and invalid-parameter fallback separately.
+- Hair specular reuse audit: the C++ b6 HairSpecularSettings segment at offset
+  704 exists, but no FO4 writer or HLSL consumer was found for those fields.
+  DFLight uses the native shifted-lobe constants. A Width experiment should
+  start from the native lobe exponents and retain both existing lobe inputs
+  and visibility, pending a verified resource and variant contract.
 - Material Shadow LUT remains a WARP model. A material-local application point
   and scoped production SRV/sampler ownership are still open.
 

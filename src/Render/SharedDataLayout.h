@@ -119,8 +119,14 @@ namespace cs::render
 		std::uint32_t VanillaPBREnableEyeSpecialHandling = 0;
 		std::uint32_t VanillaPBRSplitMode = 0, VanillaPBRLiveEnvironment = 0;
 		std::uint32_t pad2 = 0;
+		std::uint32_t HairColorAbi = 0;
+		float HairColorBrightness = 1.0f, HairColorSaturation = 1.0f;
+		std::uint32_t HairColorReserved = 0;
+		DirectX::XMFLOAT4 HairColorTint{ 1, 1, 1, 0 };
 	};
-	static_assert(sizeof(FO4SharedDataCB) == 208);
+	static_assert(sizeof(FO4SharedDataCB) == 240);
+	static_assert(offsetof(FO4SharedDataCB, HairColorAbi) == 208);
+	static_assert(offsetof(FO4SharedDataCB, HairColorTint) == 224);
 	static_assert(offsetof(FO4SharedDataCB, DebugOwner) == 0);
 	static_assert(offsetof(FO4SharedDataCB, DebugMode) == 4);
 	static_assert(offsetof(FO4SharedDataCB, EnabledSSR) == 8);

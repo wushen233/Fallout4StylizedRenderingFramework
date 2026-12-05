@@ -21,6 +21,17 @@ namespace cs::engine
 
 namespace cs::render
 {
+	struct HairMaterialColorSettings
+	{
+		bool enabled{};
+		float brightness{ 1 }, saturation{ 1 };
+		std::array<float, 3> tint{ 1, 1, 1 };
+		bool operator==(const HairMaterialColorSettings&) const = default;
+	};
+	[[nodiscard]] HairMaterialColorSettings GetHairMaterialColorSettings() noexcept;
+	bool SetHairMaterialColorSettings(const HairMaterialColorSettings&);
+	[[nodiscard]] bool IsHairMaterialColorSupported() noexcept;
+
 	struct DirectionalLightSnapshot
 	{
 		std::array<float, 3> directionWS{};

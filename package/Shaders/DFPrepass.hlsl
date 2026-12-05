@@ -139,6 +139,10 @@
 #	endif
 
 #	include "FO4/FO4ShaderData.hlsli"
+#	if defined(OG) && defined(FO4CS_SUBSTRATE) && TEXTURE && HAIR && !BLEND && !FACE && !EYE && !SKIN_TINT && !LANDSCAPE && !INSTANCED && !PIPBOY_SCREEN && !MENU_SCREEN && !DEPTH_ONLY
+#		define F4SRF_HAIR_MATERIAL_COLOR
+#		include "FO4/CharacterPrototype/CharacterColor.hlsli"
+#	endif
 #	if defined(FACE_SDF)
 #		include "FO4/FaceSDF/Prepass.hlsli"
 #	endif
@@ -1647,6 +1651,12 @@ struct PS_OUTPUT
 		}
 #		endif
 		output.albedo.xyz *= (WetnessControl_Spec.w == -1.0) ? 1.0 : (1.0 - fadeScale);
+#	endif
+
+#	ifdef F4SRF_HAIR_MATERIAL_COLOR
+		if (FO4SharedData::HairColorAbi == 0x484D4331)
+			output.albedo.xyz = CharacterHairMaterialColor(output.albedo.xyz, FO4SharedData::HairColorBrightness,
+				FO4SharedData::HairColorSaturation, FO4SharedData::HairColorTint.rgb);
 #	endif
 
 #	if !BLEND

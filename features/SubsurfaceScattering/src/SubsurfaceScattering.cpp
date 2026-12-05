@@ -637,6 +637,20 @@ namespace cs::features
 			dmui::ui::Text("Character Ambient CPU binding: %s", ambient.status);
 		}
 
+		if (render::IsHairMaterialColorSupported()) {
+			dmui::ui::Text("%s", "Experimental Hair Material Color (non-blended Prepass)");
+			const auto before = render::GetHairMaterialColorSettings();
+			auto material = before;
+			ui::EditSetting({ "hair-material-color", { .label = "Hair Material Color Preview" } }, material.enabled, false);
+			ui::EditSetting({ "hair-material-brightness", { .label = "Base Color Brightness" } }, material.brightness, 1.0f, settings::Range{ 0.0f, 2.0f });
+			ui::EditSetting({ "hair-material-saturation", { .label = "Base Color Saturation" } }, material.saturation, 1.0f, settings::Range{ 0.0f, 1.0f });
+			ui::EditSetting({ "hair-material-tint", { .label = "Material Tint (linear RGB)" } }, material.tint, settings::Float3{ 1, 1, 1 });
+			if (dmui::ui::Button("Reset Hair Material Color"))
+				material = {};
+			if (material != before)
+				render::SetHairMaterialColorSettings(material);
+		}
+
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
 		// The mean free path member splits into a color and a distance field.

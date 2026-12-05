@@ -706,6 +706,12 @@ int main(int a_argc, char** a_argv)
 	const float luma = baseColor[0] * 0.2126f + baseColor[1] * 0.7152f + baseColor[2] * 0.0722f;
 	ambientDraw(adjusted, nullptr, nullptr, 4, std::array{ luma, luma, luma, 0.375f }, 1, 1, 0, 0, true);
 
+	ambientDraw(adjusted, nullptr, nullptr, 6, baseColor, 1, 1, 0, 1);
+	ambientDraw(adjusted, nullptr, nullptr, 6, std::array{ 0.5f, 1.0f, 0.42808228f, 0.375f }, 2, 1, 0, 1);
+	ambientDraw(adjusted, nullptr, nullptr, 6, std::array{ luma, luma, luma, 0.375f }, 1, 0, 0, 1, true);
+	ambientDraw(adjusted, nullptr, nullptr, 6, std::array{ 0.125f, 0.5f, 0.21404114f, 0.375f }, 1, 1, 0, 0.5f);
+	ambientDraw(adjusted, nullptr, nullptr, 6, baseColor, 3, 1, 0, 1);
+
 	D3D11_TEXTURE2D_DESC lutDesc{ 1024, 32, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, { 1, 0 },
 		D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
 	std::vector<UINT> lutPixels(1024 * 32);

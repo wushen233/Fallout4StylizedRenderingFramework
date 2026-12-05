@@ -2243,6 +2243,18 @@ namespace cs::engine
 			}
 			if (!g_skinLightingLifecycle)
 				return R"({"error":"Skin test API is disabled"})";
+			if (params.contains("hairMaterial")) {
+				const auto& input = params["hairMaterial"];
+				if (params.size() != 1 || !input.is_object())
+					return R"({"error":"Expected standalone hairMaterial object"})";
+				auto material = render::GetHairMaterialColorSettings();
+				material.enabled = input.value("enabled", material.enabled);
+				material.brightness = input.value("brightness", material.brightness);
+				material.saturation = input.value("saturation", material.saturation);
+				material.tint = input.value("tint", material.tint);
+				if (!render::SetHairMaterialColorSettings(material))
+					return R"({"error":"Unsupported runtime or invalid material color settings"})";
+			}
 			if (params.contains("hair")) {
 				const auto& input = params["hair"];
 				if (params.size() != 1 || !input.is_object())
@@ -2277,9 +2289,9 @@ namespace cs::engine
 				SetSkinAmbientSettings(ambient["enabled"].get<bool>(), intensity, tint, hairAmbient);
 			}
 			for (const auto& [key, value] : params.items())
-				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint" && key != "policy" && key != "ambient" && key != "hairAmbient" && key != "hair")
+				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint" && key != "policy" && key != "ambient" && key != "hairAmbient" && key != "hair" && key != "hairMaterial")
 					return R"({"error":"Unknown parameter"})";
-			if (!params.empty() && !params.contains("ambient") && !params.contains("hairAmbient") && !params.contains("hair")) {
+			if (!params.empty() && !params.contains("ambient") && !params.contains("hairAmbient") && !params.contains("hair") && !params.contains("hairMaterial")) {
 				if (!params.contains("mode") || !params["mode"].is_number_integer())
 					return R"({"error":"Expected integer mode 0-3"})";
 				const auto mode = params["mode"].get<std::int64_t>();
@@ -2328,7 +2340,10 @@ namespace cs::engine
 				counts[names[i]] = g_skinResults[i].load(std::memory_order_relaxed);
 			const auto ambient = GetSkinAmbientSettings();
 			const auto hair = GetHairPreviewSettings();
+			const auto material = render::GetHairMaterialColorSettings();
 			response = Json{
+				{ "hairMaterial", { { "enabled", material.enabled }, { "brightness", material.brightness },
+									  { "saturation", material.saturation }, { "tint", material.tint } } },
 				{ "hair", { { "enabled", hair.enabled }, { "mode", hair.mode }, { "threshold", hair.threshold }, { "softness", hair.softness }, { "tint", hair.tint }, { "legacy", hair.legacy }, { "chromatic", hair.chromatic }, { "scalar", hair.scalar }, { "specular", hair.specular }, { "influence", hair.influence }, { "diffuseStrength", hair.diffuseStrength }, { "specularStrength", hair.specularStrength }, { "lightTint", hair.lightTint }, { "specularTint", hair.specularTint }, { "requested", status.hairRequested }, { "authorized", status.hairAuthorized }, { "scopeReturned", status.hairScopeReturned } } },
 				{ "ambient", { { "enabled", ambient.enabled }, { "intensity", ambient.intensity }, { "tint", ambient.tint },
 								 { "boundCount", ambient.boundCount }, { "status", ambient.status },

@@ -10,6 +10,16 @@ float3 CharacterMaterialColor(float3 nativeColor, float brightness, float satura
 	return lerp(dot(scaled, float3(0.2126, 0.7152, 0.0722)), scaled, saturation);
 }
 
+float3 CharacterHairMaterialColor(float3 nativeColor, float brightness, float saturation, float3 tint)
+{
+	if ((brightness == 1.0 && saturation == 1.0 && all(tint == 1.0)) ||
+		!(brightness >= 0.0 && brightness <= 2.0 && saturation >= 0.0 && saturation <= 1.0) ||
+		!all(isfinite(nativeColor)) || any(nativeColor < 0.0) || !all(tint >= 0.0 && tint <= 1.0))
+		return nativeColor;
+	const float3 color = CharacterMaterialColor(nativeColor, brightness, saturation) * tint;
+	return all(isfinite(color)) ? color : nativeColor;
+}
+
 float3 CharacterLightingColor(float3 nativeLobe, float3 darkTint, float3 lightTint,
 	float chromaticWeight, float scalarResponse)
 {
