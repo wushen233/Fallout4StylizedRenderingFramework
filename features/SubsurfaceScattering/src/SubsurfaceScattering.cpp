@@ -642,7 +642,7 @@ namespace cs::features
 				engine::SetSkinAmbientSettings(hairAmbientEnabled, hairAmbientIntensity, hairAmbientTint, true);
 			auto lut = ambient.lutEnabled;
 			auto lutStrength = ambient.lutStrength;
-			ui::EditSetting({ "hair-ambient-lut", { .label = "Original Cool Hair Ambient LUT" } }, lut, false);
+			ui::EditSetting({ "hair-ambient-lut", { .label = "Hair Ambient Color LUT (Original Cool)" } }, lut, false);
 			ui::EditSetting({ "hair-ambient-lut-strength", { .label = "Hair Ambient LUT Strength" } }, lutStrength, 1.0f, settings::Range{ 0.0f, 1.0f });
 			if (lut != ambient.lutEnabled || lutStrength != ambient.lutStrength)
 				engine::SetHairAmbientLutSettings(lut, lutStrength);
@@ -662,6 +662,9 @@ namespace cs::features
 			if (material != before)
 				render::SetHairMaterialColorSettings(material);
 		}
+
+		if (render::IsHairMaterialColorSupported() && dmui::ui::Button("Reset All Hair NPR"))
+			engine::ResetAllHairNprSettings();
 
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);

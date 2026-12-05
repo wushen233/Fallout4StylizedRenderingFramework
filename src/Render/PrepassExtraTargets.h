@@ -177,6 +177,7 @@ namespace cs::engine
 		float hairIntensity{ 1.0f };
 		std::array<float, 3> hairTint{ 1.0f, 1.0f, 1.0f };
 	};
+	void ResetAllHairNprSettings();
 	void SetHairAmbientLutSettings(bool a_enabled, float a_strength);
 	void SetSkinAmbientSettings(bool, float, std::array<float, 3>, bool a_hair = false);
 	[[nodiscard]] SkinAmbientSettings GetSkinAmbientSettings() noexcept;

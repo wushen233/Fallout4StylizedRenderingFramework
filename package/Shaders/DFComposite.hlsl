@@ -1802,19 +1802,19 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 		typeTexture.Load(int3(int2(position.xy), 0)).w, hairLutStrength);
 #		endif
 	color = ScreenSpaceGI::ComposeDiffuse(
-				position.xy,
-				FO4Forward::SceneViewPosition(position.xy),
-				float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
-				ssgiAlbedo,
-				color,
-				secondaryTexture.Sample(secondarySampler, uv).w,
-				ambientResponse
+		position.xy,
+		FO4Forward::SceneViewPosition(position.xy),
+		float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
+		ssgiAlbedo,
+		color,
+		secondaryTexture.Sample(secondarySampler, uv).w,
+		ambientResponse
 #		ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
-				,
-				characterAmbient, hairLutStrength
+		,
+		characterAmbient, hairLutStrength
 #		endif
-					) +
-	        ssgiSpecular;
+	);
+	color += ssgiSpecular;
 #	endif
 
 #	if COMPOSITE_MODULATION

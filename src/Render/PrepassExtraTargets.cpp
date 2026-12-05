@@ -2005,6 +2005,20 @@ namespace cs::engine
 		}
 	}
 
+	void ResetAllHairNprSettings()
+	{
+		SetHairPreviewSettings({});
+		render::SetHairMaterialColorSettings({});
+		const std::scoped_lock lock(g_skinAmbientStatusMutex);
+		auto state = g_skinAmbientStatus;
+		state.hairEnabled = false;
+		state.hairIntensity = 1.0f;
+		state.hairTint = { 1.0f, 1.0f, 1.0f };
+		state.lutEnabled = false;
+		state.lutStrength = 1.0f;
+		PublishCharacterAmbientSettings(state);
+	}
+
 	void SetHairAmbientLutSettings(bool a_enabled, float a_strength)
 	{
 		if (!(a_strength >= 0 && a_strength <= 1))
@@ -2303,6 +2317,11 @@ namespace cs::engine
 			}
 			if (!g_skinLightingLifecycle)
 				return R"({"error":"Skin test API is disabled"})";
+			if (params.contains("resetAllHair")) {
+				if (params.size() != 1 || !params["resetAllHair"].is_boolean() || params["resetAllHair"] != true)
+					return R"({"error":"Expected standalone resetAllHair=true"})";
+				ResetAllHairNprSettings();
+			}
 			if (params.contains("hairAmbientLut")) {
 				const auto& input = params["hairAmbientLut"];
 				if (params.size() != 1 || !input.is_object() || !input.contains("enabled") || !input["enabled"].is_boolean())
@@ -2362,9 +2381,9 @@ namespace cs::engine
 				SetSkinAmbientSettings(ambient["enabled"].get<bool>(), intensity, tint, hairAmbient);
 			}
 			for (const auto& [key, value] : params.items())
-				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint" && key != "policy" && key != "ambient" && key != "hairAmbient" && key != "hair" && key != "hairMaterial" && key != "hairAmbientLut")
+				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint" && key != "policy" && key != "ambient" && key != "hairAmbient" && key != "hair" && key != "hairMaterial" && key != "hairAmbientLut" && key != "resetAllHair")
 					return R"({"error":"Unknown parameter"})";
-			if (!params.empty() && !params.contains("ambient") && !params.contains("hairAmbient") && !params.contains("hair") && !params.contains("hairMaterial") && !params.contains("hairAmbientLut")) {
+			if (!params.empty() && !params.contains("ambient") && !params.contains("hairAmbient") && !params.contains("hair") && !params.contains("hairMaterial") && !params.contains("hairAmbientLut") && !params.contains("resetAllHair")) {
 				if (!params.contains("mode") || !params["mode"].is_number_integer())
 					return R"({"error":"Expected integer mode 0-3"})";
 				const auto mode = params["mode"].get<std::int64_t>();

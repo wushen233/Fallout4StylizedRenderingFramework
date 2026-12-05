@@ -137,6 +137,33 @@ production readiness remain open.
   1.0, cool LUT strength 0.35 and Specular Width 1.45. Neither preset has
   received live acceptance.
 
+## V4-48R2 consolidated acceptance
+
+- Reset All Hair NPR restores Hair Material Color, Direct/Ramp/Specular,
+  Hair Ambient and the Ambient Color LUT. Skin and Face settings keep their
+  existing requests. UI and Harness share the same reset operation.
+- The Ambient Color LUT is driven by Base RGB, with no directional-shadow
+  visibility input. Directional Shadow LUT remains outside this pathway.
+- The second ambient evaluation calls the Skylighting probe accessor again,
+  but that accessor caches SH per shader invocation, position and normal.
+  Its ambient scale still runs MultiBounceAO with the transformed Albedo.
+  IBL terms and probe-derived directional factors are candidates for reuse
+  after numerical equivalence and live GPU timing. No optimization was
+  enabled in this candidate.
+
+## V4-49 Eye foundation audit
+
+- Native DFPrepass has Eye and combined Eye paths for albedo, geometry/index,
+  and reflection/normal data. Vanilla PBR tags a guarded opaque Eye
+  permutation as 254 and offers Eye-specific roughness and F0. The tag is
+  evidence of that permutation, with material identity and iris/sclera
+  separation still open.
+- Prior EndfieldRace research identified Eye 69 PreGBuffer and Eye 30 Forward
+  MatCap sampling. Use it to design an original response. First test the
+  Vanilla PBR Eye controls, native highlights and depth as a baseline.
+  A MatCap experiment needs verified iris coverage, coordinate orientation,
+  and ownership of its additive term before runtime integration.
+
 ## Historical V4-44 disposition
 
 - Skin Ambient reuses the upstream Composite ambient reconstruction/addback,
