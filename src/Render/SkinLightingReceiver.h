@@ -1,0 +1,145 @@
+#pragma once
+
+#include "Render/SubstrateSlots.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <d3d11_1.h>
+#include <utility>
+#include <winrt/base.h>
+
+namespace cs::engine::skin_lighting
+{
+	inline constexpr std::uint32_t kReceiverAbi = 0x534B4431;
+
+	struct alignas(16) ReceiverConstants
+	{
+		std::uint32_t abi{}, valid{}, mode{}, reserved{};
+		std::array<std::uint32_t, 4> extents{};
+		std::array<float, 4> ramp{}, lightTint{}, shadowTint{};
+	};
+
+	static_assert(sizeof(ReceiverConstants) == 80 && alignof(ReceiverConstants) == 16);
+	static_assert(offsetof(ReceiverConstants, extents) == 16);
+	static_assert(offsetof(ReceiverConstants, ramp) == 32);
+	static_assert(offsetof(ReceiverConstants, lightTint) == 48);
+	static_assert(offsetof(ReceiverConstants, shadowTint) == 64);
+
+	enum class SurfaceWriter : std::uint8_t
+	{
+		kUnknown,
+		kGeometryReplacement,
+		kAttributeModification,
+		kIdentityPreservingCopy
+	};
+
+	// EQUAL admits only samples already matching the writable bits of the
+	// reference. A passing REPLACE is therefore equivalent to KEEP on them.
+	[[nodiscard]] constexpr bool StencilFacePreservesIdentity(const D3D11_DEPTH_STENCILOP_DESC& a_face,
+		UINT8 a_readMask, UINT8 a_writeMask) noexcept
+	{
+		return a_writeMask == 0 ||
+		       (a_face.StencilFailOp == D3D11_STENCIL_OP_KEEP &&
+				   a_face.StencilDepthFailOp == D3D11_STENCIL_OP_KEEP &&
+				   (a_face.StencilPassOp == D3D11_STENCIL_OP_KEEP ||
+					   (a_face.StencilPassOp == D3D11_STENCIL_OP_REPLACE &&
+						   a_face.StencilFunc == D3D11_COMPARISON_EQUAL &&
+						   (a_writeMask & a_readMask) == a_writeMask)));
+	}
+
+	struct LateWriterEvidence
+	{
+		SurfaceWriter family{};
+		bool actualShaderMatches{};
+		bool sameViewAndSurface{};
+		bool outputsAccountedFor{};
+		bool depthWritable{};
+		bool stencilCanChange{};
+		bool materialClassWritable{};
+		bool markerWritable{};
+	};
+
+	[[nodiscard]] constexpr bool PreservesSkinIdentity(const LateWriterEvidence& a_writer) noexcept
+	{
+		return (a_writer.family == SurfaceWriter::kAttributeModification || a_writer.family == SurfaceWriter::kIdentityPreservingCopy) &&
+		       a_writer.actualShaderMatches && a_writer.sameViewAndSurface && a_writer.outputsAccountedFor &&
+		       !a_writer.depthWritable && !a_writer.stencilCanChange && !a_writer.materialClassWritable && !a_writer.markerWritable;
+	}
+
+	// Use around an independently witnessed immediate native submission.
+	// The caller retains the publication and owns an exclusive constants buffer.
+	class ScopedReceiverBindings
+	{
+	public:
+		ScopedReceiverBindings(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedShader,
+			ID3D11Buffer* a_constants, ID3D11ShaderResourceView* a_markers, const ReceiverConstants& a_values) noexcept
+		{
+			if (!a_context || !a_expectedShader || !a_constants || !a_markers ||
+				a_context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
+				return;
+			D3D11_BUFFER_DESC buffer{};
+			D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+			a_constants->GetDesc(&buffer);
+			a_markers->GetDesc(&view);
+			if (buffer.ByteWidth != sizeof(ReceiverConstants) || buffer.Usage != D3D11_USAGE_DEFAULT ||
+				buffer.BindFlags != D3D11_BIND_CONSTANT_BUFFER || view.Format != DXGI_FORMAT_R8G8_UNORM ||
+				view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || view.Texture2D.MostDetailedMip != 0 ||
+				view.Texture2D.MipLevels != 1)
+				return;
+			winrt::com_ptr<ID3D11PixelShader> actualShader;
+			UINT classCount = 0;
+			a_context->PSGetShader(actualShader.put(), nullptr, &classCount);
+			if (actualShader.get() != a_expectedShader || classCount != 0)
+				return;
+
+			winrt::com_ptr<ID3D11DeviceContext1> context;
+			if (FAILED(a_context->QueryInterface(IID_PPV_ARGS(context.put()))))
+				return;
+			context->PSGetConstantBuffers1(render::kSkinDirectionalConstantsSlot, 1, _previousConstants.put(), &_first, &_count);
+			context->PSGetShaderResources(render::kSkinFinalMarkersSlot, 1, _previousMarkers.put());
+			if (_previousConstants.get() == a_constants)
+				return;
+
+			_context = std::move(context);
+			_constants.copy_from(a_constants);
+			const ReceiverConstants disabled{};
+			_context->UpdateSubresource(a_constants, 0, nullptr, &disabled, 0, 0);
+			_context->PSSetConstantBuffers(render::kSkinDirectionalConstantsSlot, 1, &a_constants);
+			_context->PSSetShaderResources(render::kSkinFinalMarkersSlot, 1, &a_markers);
+			winrt::com_ptr<ID3D11Buffer> actualConstants;
+			winrt::com_ptr<ID3D11ShaderResourceView> actualMarkers;
+			_context->PSGetConstantBuffers(render::kSkinDirectionalConstantsSlot, 1, actualConstants.put());
+			_context->PSGetShaderResources(render::kSkinFinalMarkersSlot, 1, actualMarkers.put());
+			if (actualConstants.get() != a_constants || actualMarkers.get() != a_markers)
+				return;
+			_context->UpdateSubresource(a_constants, 0, nullptr, &a_values, 0, 0);
+			_bound = true;
+		}
+
+		ScopedReceiverBindings(const ScopedReceiverBindings&) = delete;
+		ScopedReceiverBindings& operator=(const ScopedReceiverBindings&) = delete;
+
+		~ScopedReceiverBindings()
+		{
+			if (!_context)
+				return;
+			const ReceiverConstants disabled{};
+			_context->UpdateSubresource(_constants.get(), 0, nullptr, &disabled, 0, 0);
+			auto* constants = _previousConstants.get();
+			auto* markers = _previousMarkers.get();
+			_context->PSSetConstantBuffers1(render::kSkinDirectionalConstantsSlot, 1, &constants, &_first, &_count);
+			_context->PSSetShaderResources(render::kSkinFinalMarkersSlot, 1, &markers);
+		}
+
+		[[nodiscard]] bool Bound() const noexcept { return _bound; }
+
+	private:
+		winrt::com_ptr<ID3D11DeviceContext1> _context;
+		winrt::com_ptr<ID3D11Buffer> _constants;
+		winrt::com_ptr<ID3D11Buffer> _previousConstants;
+		winrt::com_ptr<ID3D11ShaderResourceView> _previousMarkers;
+		UINT _first{}, _count{};
+		bool _bound{};
+	};
+}

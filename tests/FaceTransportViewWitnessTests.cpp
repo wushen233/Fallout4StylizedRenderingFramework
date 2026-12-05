@@ -1,5 +1,6 @@
 #include "Render/CharacterPrototypeContract.h"
 #include "Render/FaceTransportViewWitness.h"
+#include "Render/SkinLightingReceiver.h"
 
 #ifdef NDEBUG
 #	undef NDEBUG
@@ -569,7 +570,7 @@ int main(int a_argc, char** a_argv)
 	context->PSSetConstantBuffers(12, 1, &bound);
 	const std::array<float, 4> native{ 0.25f, 0.5f, 0.75f, 0.375f };
 	const std::array<float, 4> bypassed{ 1, 1, 1, 0.375f };
-	const auto draw = [&](const auto& a_expected) {
+	const auto draw = [&](const auto& a_expected, bool a_approximate = false) {
 		auto* rtv = targetView.get();
 		const float sentinel[4]{ -1, -1, -1, -1 };
 		context->ClearRenderTargetView(rtv, sentinel);
@@ -579,7 +580,9 @@ int main(int a_argc, char** a_argv)
 		context->CopyResource(pixels.get(), target.get());
 		D3D11_MAPPED_SUBRESOURCE mapped{};
 		assert(SUCCEEDED(context->Map(pixels.get(), 0, D3D11_MAP_READ, 0, &mapped)));
-		assert(std::equal(a_expected.begin(), a_expected.end(), static_cast<const float*>(mapped.pData)));
+		assert(std::equal(a_expected.begin(), a_expected.end(), static_cast<const float*>(mapped.pData), [a_approximate](float a, float b) {
+			return a_approximate ? std::abs(a - b) < 1e-6f : a == b;
+		}));
 		context->Unmap(pixels.get(), 0);
 	};
 	context->UpdateSubresource(cb.get(), 0, nullptr, original.data(), 0, 0);
@@ -1002,17 +1005,21 @@ int main(int a_argc, char** a_argv)
 	assert(SUCCEEDED(device->CreatePixelShader(receiverCode->GetBufferPointer(), receiverCode->GetBufferSize(), nullptr, receiver.put())));
 	drawSkin(1, 0.8f, false, 173, 255);
 	context->OMSetDepthStencilState(nullptr, 0);
-	struct alignas(16) SkinReceiverFixture
-	{
-		std::array<UINT, 4> state;
-		std::array<UINT, 4> extents;
-		std::array<float, 4> ramp;
-		std::array<float, 4> lightTint;
-		std::array<float, 4> shadowTint;
+	using namespace cs::engine::skin_lighting;
+	constexpr LateWriterEvidence decal{ SurfaceWriter::kAttributeModification, true, true, true };
+	static_assert(PreservesSkinIdentity(decal));
+	constexpr D3D11_DEPTH_STENCILOP_DESC equalReplace{
+		D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_REPLACE, D3D11_COMPARISON_EQUAL
 	};
-	static_assert(sizeof(SkinReceiverFixture) == 80);
+	static_assert(StencilFacePreservesIdentity(equalReplace, 255, 255));
+	static_assert(!StencilFacePreservesIdentity(equalReplace, 15, 255));
+
+	static_assert(!PreservesSkinIdentity({ SurfaceWriter::kAttributeModification, true, true, true, true }));
+	static_assert(!PreservesSkinIdentity({ SurfaceWriter::kAttributeModification, true, true, true, false, false, true }));
+	static_assert(!PreservesSkinIdentity({ SurfaceWriter::kUnknown, true, true, true }));
+	static_assert(!PreservesSkinIdentity({ SurfaceWriter::kAttributeModification, true, false, true }));
 	D3D11_BUFFER_DESC skinConstantsDesc{};
-	skinConstantsDesc.ByteWidth = sizeof(SkinReceiverFixture);
+	skinConstantsDesc.ByteWidth = sizeof(ReceiverConstants);
 	skinConstantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	winrt::com_ptr<ID3D11Buffer> skinConstants;
 	assert(SUCCEEDED(device->CreateBuffer(&skinConstantsDesc, nullptr, skinConstants.put())));
@@ -1025,24 +1032,29 @@ int main(int a_argc, char** a_argv)
 		values.geometry = a_nDotL;
 		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
 		const bool hard = a_mode == 3;
-		const SkinReceiverFixture constants{
-			{ a_abi, a_certified, a_mode, 0 },
+		const ReceiverConstants constants{
+			a_abi, a_certified, a_mode, 0,
 			{ 2, 1, 2, 1 },
 			hard ? std::array{ 0.50f, 0.01f, 1.35f, 0.05f } : std::array{ 0.40f, 0.20f, 1.0f, 0.10f },
 			hard ? std::array{ 1.0f, 0.81f, 0.58f, 0.0f } : std::array{ 1.0f, 0.93f, 0.83f, 0.0f },
-			{ 0.86f, 0.59f, 0.75f, 0.0f }
+			hard ? std::array{ 0.54f, 0.30f, 0.63f, 0.0f } : std::array{ 0.86f, 0.59f, 0.75f, 0.0f }
 		};
-		context->UpdateSubresource(skinConstants.get(), 0, nullptr, &constants, 0, 0);
-		auto* constantsBinding = skinConstants.get();
-		auto* profile = a_bindProfile ? skinSrv.get() : nullptr;
-		context->PSSetConstantBuffers(13, 1, &constantsBinding);
-		context->PSSetShaderResources(69, 1, &profile);
 		context->PSSetShader(receiver.get(), nullptr, 0);
-		draw(a_expected);
-		profile = nullptr;
-		constantsBinding = nullptr;
-		context->PSSetShaderResources(69, 1, &profile);
-		context->PSSetConstantBuffers(13, 1, &constantsBinding);
+		{
+			const ScopedReceiverBindings scope(context.get(), receiver.get(), skinConstants.get(),
+				a_bindProfile ? skinSrv.get() : nullptr, constants);
+			assert(scope.Bound() == a_bindProfile);
+			if (scope.Bound()) {
+				const ScopedReceiverBindings nested(context.get(), receiver.get(), skinConstants.get(), skinSrv.get(), constants);
+				assert(!nested.Bound());
+			}
+			draw(a_expected, a_nDotL == 0.4f || a_nDotL == 0.23f);
+		}
+		winrt::com_ptr<ID3D11Buffer> restoredConstants;
+		winrt::com_ptr<ID3D11ShaderResourceView> restoredMarkers;
+		context->PSGetConstantBuffers(13, 1, restoredConstants.put());
+		context->PSGetShaderResources(69, 1, restoredMarkers.put());
+		assert(!restoredConstants && !restoredMarkers);
 	};
 	const std::array<float, 4> nativeSkin{ 0.125f, 0.25f, 0.375f, 0.5f };
 	drawReceiver(0, true, false, 1.0f, nativeSkin);
@@ -1055,6 +1067,8 @@ int main(int a_argc, char** a_argv)
 	drawReceiver(2, true, false, 0.001f, nativeSkin);
 	drawReceiver(2, true, false, 1.0f, { 1.0f, 0.93f, 0.83f, 0.5f });
 	drawReceiver(3, true, false, 1.0f, { 1.35f, 1.35f * 0.81f, 1.35f * 0.58f, 0.5f });
+	drawReceiver(2, true, false, 0.4f, { 0.5115f, 0.418f, 0.4345f, 0.5f });
+	drawReceiver(3, true, false, 0.23f, { 0.03645f, 0.02025f, 0.042525f, 0.5f });
 	drawSkin(0, 0.9f, false, 173, 0);
 	context->OMSetDepthStencilState(nullptr, 0);
 	drawReceiver(3, true, false, 1.0f, nativeSkin);

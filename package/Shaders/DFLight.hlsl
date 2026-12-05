@@ -31,9 +31,14 @@
 #	define FO4_FACE_SDF_WEIGHT(VALUE, WEIGHT)
 #	define FO4_FACE_SDF_DEBUG(OUTPUT)
 #endif
-#if defined(F4SRF_SKIN_DIRECTIONAL_RECEIVER) && defined(OG) && defined(DIRECTIONAL) && defined(BSDFLIGHT_PS_DIRSPLITS2) && defined(FACE_SDF) && !defined(SHADOW_ONLY)
+#if defined(F4SRF_SKIN_DIRECTIONAL_RECEIVER) && defined(OG) && defined(DIRECTIONAL) && defined(BSDFLIGHT_PS_DIRSPLITS2) && !defined(SHADOW_ONLY)
 #	include "FO4/CharacterPrototype/SkinDirect.hlsli"
 #	include "FO4/CharacterPrototype/SkinDirectionalReceiver.hlsli"
+#	if defined(FACE_SDF)
+#		define FO4_SKIN_FACE_OWNS_DIRECT faceSdfPixel.applied
+#	else
+#		define FO4_SKIN_FACE_OWNS_DIRECT false
+#	endif
 #	define FO4_SKIN_DIRECTIONAL_DIFFUSE(NATIVE, PIXEL, FACE, MATERIAL, COLOR, NDL, BRDF) CharacterSkinDirectionalDiffuse(NATIVE, PIXEL, FACE, MATERIAL, COLOR, NDL, BRDF)
 #else
 #	define FO4_SKIN_DIRECTIONAL_DIFFUSE(NATIVE, PIXEL, FACE, MATERIAL, COLOR, NDL, BRDF) NATIVE
@@ -3490,7 +3495,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			}
 
 #	ifdef IGNOREROUGHNESS
-			float3 finalDiffuse = FO4_SKIN_DIRECTIONAL_DIFFUSE(FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0), input.position.xy, faceSdfPixel.applied, g_tGbufferMaterial.Load(int3(int2(input.position.xy), 0)).w, LightColor_row0.xyz, NdotL_pos, brdfShadowMix);
+			float3 finalDiffuse = FO4_SKIN_DIRECTIONAL_DIFFUSE(FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0), input.position.xy, FO4_SKIN_FACE_OWNS_DIRECT, g_tGbufferMaterial.Load(int3(int2(input.position.xy), 0)).w, LightColor_row0.xyz, NdotL_pos, brdfShadowMix);
 #	else
 #		ifdef FO4_DS2_REUSE_AMBIENT_VIEW_LOG
 	float ambientFres = exp2(ambientFresLog * 0.01);
@@ -3510,11 +3515,11 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #		endif
 
 #		ifdef FO4_DS2_REASSOC_ORDER
-	float3 finalDiffuse = FO4_SKIN_DIRECTIONAL_DIFFUSE(FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0), input.position.xy, faceSdfPixel.applied, g_tGbufferMaterial.Load(int3(int2(input.position.xy), 0)).w, LightColor_row0.xyz, NdotL_pos, brdfShadowMix);
+	float3 finalDiffuse = FO4_SKIN_DIRECTIONAL_DIFFUSE(FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0), input.position.xy, FO4_SKIN_FACE_OWNS_DIRECT, g_tGbufferMaterial.Load(int3(int2(input.position.xy), 0)).w, LightColor_row0.xyz, NdotL_pos, brdfShadowMix);
 	finalDiffuse += LightColor_row0.xyz * ambientTerm;
 #		else
 	float3 finalDiffuse = LightColor_row0.xyz * ambientTerm;
-	finalDiffuse += FO4_SKIN_DIRECTIONAL_DIFFUSE(FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0), input.position.xy, faceSdfPixel.applied, g_tGbufferMaterial.Load(int3(int2(input.position.xy), 0)).w, LightColor_row0.xyz, NdotL_pos, brdfShadowMix);
+	finalDiffuse += FO4_SKIN_DIRECTIONAL_DIFFUSE(FO4_FACE_SDF_DIRECT_DIFFUSE(LightColor_row0.xyz, brdfShadowMix, input.position.xyz, depth, LightVector.xyz, isMaterial1, NdotL_raw >= 0.0), input.position.xy, FO4_SKIN_FACE_OWNS_DIRECT, g_tGbufferMaterial.Load(int3(int2(input.position.xy), 0)).w, LightColor_row0.xyz, NdotL_pos, brdfShadowMix);
 #		endif
 #	endif
 
