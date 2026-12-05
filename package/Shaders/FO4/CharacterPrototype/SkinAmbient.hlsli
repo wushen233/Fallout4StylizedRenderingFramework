@@ -14,10 +14,12 @@ float3 CharacterSkinAmbientAddback(float3 fittedAmbient, bool classPreview, bool
 
 #ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
 Buffer<uint4> SkinCompositeAmbientData : register(t70);
+Texture2D<float4> HairAmbientLut : register(t71);
 
-float4 CharacterSkinCompositeSettings(float2 pixel, float2 inverseExtent, float material)
+float4 CharacterSkinCompositeSettings(float2 pixel, float2 inverseExtent, float material, out float lutStrength)
 {
 	const float4 disabled = float4(1.0, 1.0, 1.0, -1.0);
+	lutStrength = 0.0;
 	uint count;
 	SkinCompositeAmbientData.GetDimensions(count);
 	const bool skin = material == 5.0 / 255.0;
@@ -26,15 +28,24 @@ float4 CharacterSkinCompositeSettings(float2 pixel, float2 inverseExtent, float 
 		return disabled;
 	const uint4 header = SkinCompositeAmbientData.Load(0);
 	const uint4 extent = SkinCompositeAmbientData.Load(1);
-	const bool authorized = count == 3 ? skin && header.x == 0x53414D31 && header.y == 1 && all(header.zw == 0) :
-	                                     header.x == 0x53414D32 && header.w == 0 && (skin ? header.y == 1 : header.z == 1);
-	if (!authorized ||
+	const bool legacy = count == 3 && header.x == 0x53414D31 && skin && header.y == 1 && all(header.zw == 0);
+	const bool current = count == 4 && header.x == 0x53414D32 && header.y <= 1 && header.z <= 1;
+	if ((!legacy && !current) ||
 		any(extent.zw == 0) || any(extent.zw > extent.xy) ||
 		any(!isfinite(pixel)) || any(pixel < 0.0) || any(pixel >= float2(extent.zw)) ||
 		any(!isfinite(inverseExtent)) ||
 		any(abs(inverseExtent * float2(extent.xy) - 1.0) * float2(extent.xy) > 0.125))
 		return disabled;
-	return asfloat(SkinCompositeAmbientData.Load(skin ? 2 : 3));
+	const float weight = asfloat(header.w);
+	if (current && hair && weight > 0.0 && weight <= 1.0)
+		lutStrength = weight;
+	return (skin ? header.y : header.z) == 1 ? asfloat(SkinCompositeAmbientData.Load(skin ? 2 : 3)) : disabled;
+}
+
+float4 CharacterSkinCompositeSettings(float2 pixel, float2 inverseExtent, float material)
+{
+	float unusedLut;
+	return CharacterSkinCompositeSettings(pixel, inverseExtent, material, unusedLut);
 }
 #endif
 

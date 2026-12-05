@@ -1189,6 +1189,7 @@ namespace cs::engine
 		};
 		if (a_settings.mode > 3 || !valid(a_settings.threshold, 0.0f) || !valid(a_settings.softness, 0.001f) ||
 			!valid(a_settings.influence, 0.0f) ||
+			!valid(a_settings.scalarThreshold, 0.0f) || !valid(a_settings.scalarSoftness, 0.001f) ||
 			!(a_settings.diffuseStrength >= 0 && a_settings.diffuseStrength <= 4) ||
 			!(a_settings.specularStrength >= 0 && a_settings.specularStrength <= 4) ||
 			!(a_settings.specularWidth >= 0.5f && a_settings.specularWidth <= 2.0f) ||
@@ -1402,7 +1403,8 @@ namespace cs::engine
 			if (hairRequested) {
 				values.extents = extents;
 				values.hairHeader = { skin_lighting::kHairPreviewAbi, 0, 0, 0 };
-				values.hairSettings = { request->hair.threshold, request->hair.softness, 0, 0 };
+				values.hairSettings = { request->hair.threshold, request->hair.softness, request->hair.scalarThreshold,
+					request->hair.separateScalar ? request->hair.scalarSoftness : 0.0f };
 				const auto& hair = request->hair;
 				values.hairColorHeader = { 0x48434C31, hair.chromatic, hair.scalar, hair.specular };
 				values.hairLightTint = { hair.lightTint[0], hair.lightTint[1], hair.lightTint[2], 0 };
@@ -1959,6 +1961,61 @@ namespace cs::engine
 			RecordAmbientStage(AmbientStage::kRequested, 0);
 	}
 
+	namespace
+	{
+		void PublishCharacterAmbientSettings(SkinAmbientSettings state)
+		{
+			state.authorized = state.retired = false;
+			state.viewEpoch = 0;
+			const bool enabled = state.enabled || state.hairEnabled || (state.lutEnabled && state.lutStrength > 0);
+			state.revision = ++g_nextSkinAmbientRevision;
+			state.status = enabled ? "awaiting_view" : "disabled";
+			g_skinAmbientRequest.store(enabled ? std::make_shared<const SkinAmbientSettings>(state) : nullptr,
+				std::memory_order_release);
+			g_skinAmbientStatus = state;
+		}
+
+		winrt::com_ptr<ID3D11ShaderResourceView> CreateHairAmbientLut(ID3D11Device* a_device)
+		{
+			// Original R5 cool transform, generated in RGBA8 sRGB at the authored 32^3 nodes.
+			std::array<std::uint32_t, 1024 * 32> texels{};
+			const auto decode = [](float x) { return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f); };
+			const auto encode = [](float x) {
+				x = std::clamp(x, 0.0f, 1.0f);
+				return static_cast<std::uint32_t>(std::lround(255.0f * (x <= 0.0031308f ? 12.92f * x : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f)));
+			};
+			for (unsigned b = 0; b < 32; ++b)
+				for (unsigned g = 0; g < 32; ++g)
+					for (unsigned r = 0; r < 32; ++r) {
+						const float red = decode(r / 31.0f), green = decode(g / 31.0f), blue = decode(b / 31.0f);
+						const float weight = std::pow(1.0f - std::max({ red, green, blue }), 1.4f);
+						texels[g * 1024 + b * 32 + r] = 0xff000000u |
+						                                encode(red * (1.0f - 0.24f * weight)) |
+						                                (encode(green * (1.0f - 0.13f * weight)) << 8) |
+						                                (encode(blue * (1.0f + 0.05f * weight)) << 16);
+					}
+			const D3D11_TEXTURE2D_DESC descriptor{ 1024, 32, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+				{ 1, 0 }, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+			const D3D11_SUBRESOURCE_DATA initial{ texels.data(), 1024 * sizeof(std::uint32_t), 0 };
+			winrt::com_ptr<ID3D11Texture2D> texture;
+			winrt::com_ptr<ID3D11ShaderResourceView> view;
+			if (SUCCEEDED(a_device->CreateTexture2D(&descriptor, &initial, texture.put())))
+				a_device->CreateShaderResourceView(texture.get(), nullptr, view.put());
+			return view;
+		}
+	}
+
+	void SetHairAmbientLutSettings(bool a_enabled, float a_strength)
+	{
+		if (!(a_strength >= 0 && a_strength <= 1))
+			return;
+		const std::scoped_lock lock(g_skinAmbientStatusMutex);
+		auto state = g_skinAmbientStatus;
+		state.lutEnabled = a_enabled;
+		state.lutStrength = a_strength;
+		PublishCharacterAmbientSettings(state);
+	}
+
 	void SetSkinAmbientSettings(bool a_enabled, float a_intensity, std::array<float, 3> a_tint, bool a_hair)
 	{
 		const std::scoped_lock lock(g_skinAmbientStatusMutex);
@@ -1972,14 +2029,7 @@ namespace cs::engine
 			state.intensity = a_intensity;
 			state.tint = a_tint;
 		}
-		state.authorized = state.retired = false;
-		state.viewEpoch = 0;
-		const bool enabled = state.enabled || state.hairEnabled;
-		state.revision = ++g_nextSkinAmbientRevision;
-		state.status = enabled ? "awaiting_view" : "disabled";
-		g_skinAmbientRequest.store(enabled ? std::make_shared<const SkinAmbientSettings>(state) : nullptr,
-			std::memory_order_release);
-		g_skinAmbientStatus = state;
+		PublishCharacterAmbientSettings(state);
 	}
 
 	SkinAmbientSettings GetSkinAmbientSettings() noexcept
@@ -2050,13 +2100,14 @@ namespace cs::engine
 		};
 		static_assert(sizeof(Constants) == 64);
 		thread_local winrt::com_ptr<ID3D11Buffer> buffer;
-		thread_local winrt::com_ptr<ID3D11ShaderResourceView> srv;
+		thread_local winrt::com_ptr<ID3D11ShaderResourceView> srv, hairLut;
 		winrt::com_ptr<ID3D11Device> owner;
 		if (buffer)
 			buffer->GetDevice(owner.put());
 		if (owner.get() != view.device || !srv) {
 			buffer = nullptr;
 			srv = nullptr;
+			hairLut = nullptr;
 			D3D11_BUFFER_DESC desc{};
 			desc.ByteWidth = sizeof(Constants);
 			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -2068,7 +2119,7 @@ namespace cs::engine
 				FAILED(view.device->CreateShaderResourceView(buffer.get(), &resource, srv.put())))
 				return reject("allocation_rejected");
 		}
-		const Constants data{ { 0x53414D32, request->enabled, request->hairEnabled, 0 },
+		Constants data{ { 0x53414D32, request->enabled, request->hairEnabled, 0 },
 			{ view.width, view.height, static_cast<UINT>(raster.viewport.Width), static_cast<UINT>(raster.viewport.Height) },
 			{ request->tint[0], request->tint[1], request->tint[2], request->intensity },
 			{ request->hairTint[0], request->hairTint[1], request->hairTint[2], request->hairIntensity } };
@@ -2077,12 +2128,20 @@ namespace cs::engine
 			if (g_skinAmbientStatus.revision != request->revision)
 				return;
 			if (BindScopedSkinAmbientSlot(a_context, srv.get())) {
+				if (request->lutEnabled && request->lutStrength > 0) {
+					if (!hairLut)
+						hairLut = CreateHairAmbientLut(view.device);
+					if (hairLut && BindScopedHairAmbientLut(a_context, hairLut.get())) {
+						data.header[3] = std::bit_cast<UINT>(request->lutStrength);
+						++g_skinAmbientStatus.lutBoundCount;
+					}
+				}
 				a_context->UpdateSubresource(buffer.get(), 0, nullptr, &data, 0, 0);
 				g_skinAmbientBound.fetch_add(1, std::memory_order_relaxed);
 				g_skinAmbientStatus.viewEpoch = view.epoch;
 				g_skinAmbientStatus.authorized = true;
 				g_skinAmbientStatus.retired = false;
-				g_skinAmbientStatus.status = "bound";
+				g_skinAmbientStatus.status = request->lutEnabled && request->lutStrength > 0 && !data.header[3] ? "bound_without_lut" : "bound";
 				return;
 			}
 		}
@@ -2244,6 +2303,15 @@ namespace cs::engine
 			}
 			if (!g_skinLightingLifecycle)
 				return R"({"error":"Skin test API is disabled"})";
+			if (params.contains("hairAmbientLut")) {
+				const auto& input = params["hairAmbientLut"];
+				if (params.size() != 1 || !input.is_object() || !input.contains("enabled") || !input["enabled"].is_boolean())
+					return R"({"error":"Expected standalone hairAmbientLut object with boolean enabled"})";
+				const auto strength = input.value("strength", 1.0f);
+				if (!(strength >= 0 && strength <= 1))
+					return R"({"error":"Invalid Hair Ambient LUT strength"})";
+				SetHairAmbientLutSettings(input["enabled"].get<bool>(), strength);
+			}
 			if (params.contains("hairMaterial")) {
 				const auto& input = params["hairMaterial"];
 				if (params.size() != 1 || !input.is_object())
@@ -2269,6 +2337,9 @@ namespace cs::engine
 				hair.legacy = input.value("legacy", hair.legacy);
 				hair.chromatic = input.value("chromatic", hair.chromatic);
 				hair.scalar = input.value("scalar", hair.scalar);
+				hair.separateScalar = input.value("separateScalar", hair.separateScalar);
+				hair.scalarThreshold = input.value("scalarThreshold", hair.scalarThreshold);
+				hair.scalarSoftness = input.value("scalarSoftness", hair.scalarSoftness);
 				hair.specular = input.value("specular", hair.specular);
 				hair.influence = input.value("influence", hair.influence);
 				hair.diffuseStrength = input.value("diffuseStrength", hair.diffuseStrength);
@@ -2291,9 +2362,9 @@ namespace cs::engine
 				SetSkinAmbientSettings(ambient["enabled"].get<bool>(), intensity, tint, hairAmbient);
 			}
 			for (const auto& [key, value] : params.items())
-				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint" && key != "policy" && key != "ambient" && key != "hairAmbient" && key != "hair" && key != "hairMaterial")
+				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint" && key != "policy" && key != "ambient" && key != "hairAmbient" && key != "hair" && key != "hairMaterial" && key != "hairAmbientLut")
 					return R"({"error":"Unknown parameter"})";
-			if (!params.empty() && !params.contains("ambient") && !params.contains("hairAmbient") && !params.contains("hair") && !params.contains("hairMaterial")) {
+			if (!params.empty() && !params.contains("ambient") && !params.contains("hairAmbient") && !params.contains("hair") && !params.contains("hairMaterial") && !params.contains("hairAmbientLut")) {
 				if (!params.contains("mode") || !params["mode"].is_number_integer())
 					return R"({"error":"Expected integer mode 0-3"})";
 				const auto mode = params["mode"].get<std::int64_t>();
@@ -2346,11 +2417,12 @@ namespace cs::engine
 			response = Json{
 				{ "hairMaterial", { { "enabled", material.enabled }, { "brightness", material.brightness },
 									  { "saturation", material.saturation }, { "tint", material.tint } } },
-				{ "hair", { { "enabled", hair.enabled }, { "mode", hair.mode }, { "threshold", hair.threshold }, { "softness", hair.softness }, { "tint", hair.tint }, { "legacy", hair.legacy }, { "chromatic", hair.chromatic }, { "scalar", hair.scalar }, { "specular", hair.specular }, { "influence", hair.influence }, { "diffuseStrength", hair.diffuseStrength }, { "specularStrength", hair.specularStrength }, { "specularWidth", hair.specularWidth }, { "lightTint", hair.lightTint }, { "specularTint", hair.specularTint }, { "requested", status.hairRequested }, { "authorized", status.hairAuthorized }, { "scopeReturned", status.hairScopeReturned } } },
+				{ "hair", { { "enabled", hair.enabled }, { "mode", hair.mode }, { "threshold", hair.threshold }, { "softness", hair.softness }, { "tint", hair.tint }, { "legacy", hair.legacy }, { "chromatic", hair.chromatic }, { "scalar", hair.scalar }, { "separateScalar", hair.separateScalar }, { "scalarThreshold", hair.scalarThreshold }, { "scalarSoftness", hair.scalarSoftness }, { "specular", hair.specular }, { "influence", hair.influence }, { "diffuseStrength", hair.diffuseStrength }, { "specularStrength", hair.specularStrength }, { "specularWidth", hair.specularWidth }, { "lightTint", hair.lightTint }, { "specularTint", hair.specularTint }, { "requested", status.hairRequested }, { "authorized", status.hairAuthorized }, { "scopeReturned", status.hairScopeReturned } } },
 				{ "ambient", { { "enabled", ambient.enabled }, { "intensity", ambient.intensity }, { "tint", ambient.tint },
 								 { "boundCount", ambient.boundCount }, { "status", ambient.status },
 								 { "revision", ambient.revision }, { "viewEpoch", ambient.viewEpoch },
 								 { "authorized", ambient.authorized }, { "retired", ambient.retired } } },
+				{ "hairAmbientLut", { { "enabled", ambient.lutEnabled }, { "strength", ambient.lutStrength }, { "boundCount", ambient.lutBoundCount } } },
 				{ "hairAmbient", { { "enabled", ambient.hairEnabled }, { "intensity", ambient.hairIntensity }, { "tint", ambient.hairTint },
 									 { "boundCount", ambient.boundCount }, { "status", ambient.status }, { "revision", ambient.revision }, { "viewEpoch", ambient.viewEpoch } } },
 				{ "bindingLastResult", names[static_cast<std::size_t>(g_skinLast.load(std::memory_order_acquire))] },

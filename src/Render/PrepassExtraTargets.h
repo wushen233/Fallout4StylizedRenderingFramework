@@ -60,7 +60,8 @@ namespace cs::engine
 		unsigned mode{};
 		float threshold{ 0.5f }, softness{ 0.15f };
 		std::array<float, 3> tint{ 0.55f, 0.72f, 1.0f };
-		bool legacy{ true }, chromatic{}, scalar{}, specular{};
+		bool legacy{ true }, chromatic{}, scalar{}, specular{}, separateScalar{};
+		float scalarThreshold{ 0.5f }, scalarSoftness{ 0.15f };
 		float influence{ 1 }, diffuseStrength{ 1 }, specularStrength{ 1 }, specularWidth{ 1 };
 		std::array<float, 3> lightTint{ 1, 1, 1 }, specularTint{ 1, 1, 1 };
 		bool operator==(const HairPreviewSettings&) const = default;
@@ -170,9 +171,13 @@ namespace cs::engine
 		std::uint64_t revision{}, viewEpoch{};
 		bool authorized{}, retired{};
 		bool hairEnabled{};
+		bool lutEnabled{};
+		float lutStrength{ 1 };
+		std::uint64_t lutBoundCount{};
 		float hairIntensity{ 1.0f };
 		std::array<float, 3> hairTint{ 1.0f, 1.0f, 1.0f };
 	};
+	void SetHairAmbientLutSettings(bool a_enabled, float a_strength);
 	void SetSkinAmbientSettings(bool, float, std::array<float, 3>, bool a_hair = false);
 	[[nodiscard]] SkinAmbientSettings GetSkinAmbientSettings() noexcept;
 	void BindSkinCompositeAmbient(ID3D11DeviceContext*) noexcept;

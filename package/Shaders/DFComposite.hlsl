@@ -1796,6 +1796,11 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #		if defined(FACE_SDF_COMPOSITE_AMBIENT) && COMPOSITE_MATERIAL_5
 	ambientResponse = FaceSdfCompositeAmbient(position.xy, VPOSOffset[0].xy, material, WorldToView, ViewToClip, WorldToClip);
 #		endif
+#		ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
+	float hairLutStrength;
+	const float4 characterAmbient = CharacterSkinCompositeSettings(position.xy, VPOSOffset[0].xy,
+		typeTexture.Load(int3(int2(position.xy), 0)).w, hairLutStrength);
+#		endif
 	color = ScreenSpaceGI::ComposeDiffuse(
 				position.xy,
 				FO4Forward::SceneViewPosition(position.xy),
@@ -1806,7 +1811,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 				ambientResponse
 #		ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
 				,
-				CharacterSkinCompositeSettings(position.xy, VPOSOffset[0].xy, typeTexture.Load(int3(int2(position.xy), 0)).w)
+				characterAmbient, hairLutStrength
 #		endif
 					) +
 	        ssgiSpecular;

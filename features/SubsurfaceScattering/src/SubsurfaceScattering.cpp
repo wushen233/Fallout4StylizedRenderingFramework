@@ -612,7 +612,12 @@ namespace cs::features
 			ui::EditSetting({ "hair-specularStrength", { .label = "Hair Specular Strength" } }, hair.specularStrength, 1.0f, settings::Range{ 0.0f, 4.0f });
 			ui::EditSetting({ "hair-lightTint", { .label = "Hair Light Tint (linear RGB)" } }, hair.lightTint, settings::Float3{ 1, 1, 1 });
 			ui::EditSetting({ "hair-specularTint", { .label = "Hair Specular Tint (linear RGB)" } }, hair.specularTint, settings::Float3{ 1, 1, 1 });
-			ui::EditSetting({ "hair-specularWidth", { .label = "Hair Specular Width" } }, hair.specularWidth, 1.0f, settings::Range{ 0.5f, 2.0f });
+			ui::EditSetting({ "hair-specularWidth", { .label = "Hair Specular Width (independent of tint)" } }, hair.specularWidth, 1.0f, settings::Range{ 0.5f, 2.0f });
+			ui::EditSetting({ "hair-separate-scalar", { .label = "Separate Scalar Ramp (V2)" } }, hair.separateScalar, false);
+			if (hair.separateScalar) {
+				ui::EditSetting({ "hair-scalar-threshold", { .label = "Scalar Threshold" } }, hair.scalarThreshold, 0.5f, settings::Range{ 0.0f, 1.0f });
+				ui::EditSetting({ "hair-scalar-softness", { .label = "Scalar Transition Width" } }, hair.scalarSoftness, 0.15f, settings::Range{ 0.001f, 1.0f });
+			}
 			if (dmui::ui::Button("Reset Hair Preview"))
 				hair = {};
 			if (hair != hairBefore)
@@ -635,6 +640,12 @@ namespace cs::features
 			ui::EditSetting({ "hair-ambient-tint", { .label = "Hair Ambient Tint (linear RGB)" } }, hairAmbientTint, settings::Float3{ 1, 1, 1 });
 			if (hairAmbientEnabled != ambient.hairEnabled || hairAmbientIntensity != ambient.hairIntensity || hairAmbientTint != ambient.hairTint)
 				engine::SetSkinAmbientSettings(hairAmbientEnabled, hairAmbientIntensity, hairAmbientTint, true);
+			auto lut = ambient.lutEnabled;
+			auto lutStrength = ambient.lutStrength;
+			ui::EditSetting({ "hair-ambient-lut", { .label = "Original Cool Hair Ambient LUT" } }, lut, false);
+			ui::EditSetting({ "hair-ambient-lut-strength", { .label = "Hair Ambient LUT Strength" } }, lutStrength, 1.0f, settings::Range{ 0.0f, 1.0f });
+			if (lut != ambient.lutEnabled || lutStrength != ambient.lutStrength)
+				engine::SetHairAmbientLutSettings(lut, lutStrength);
 			dmui::ui::Text("Character Ambient CPU binding: %s", ambient.status);
 		}
 

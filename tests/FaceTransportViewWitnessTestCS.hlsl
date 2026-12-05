@@ -202,8 +202,11 @@ float4 HairRampPrototypePS(float4 position : SV_Position) : SV_Target0
 
 float4 SkinAmbientBindingTestPS(float4 position : SV_Position) : SV_Target0
 {
+	float lutStrength;
 	const float4 settings = CharacterSkinCompositeSettings(position.xy + float2(TestPixelOffset, 0),
-		float2(TestInverseWidth, TestInverseHeight), TestMaterial);
+		float2(TestInverseWidth, TestInverseHeight), TestMaterial, lutStrength);
+	if (TestSsgiEnabled == 3)
+		return float4(lutStrength.xxx, 0.375);
 	return float4(CharacterSkinAmbientAddback(float3(0.25, 0.5, 0.75), settings.w >= 0,
 					  TestSsgiEnabled == 2, settings.w, settings.xyz),
 		0.375);

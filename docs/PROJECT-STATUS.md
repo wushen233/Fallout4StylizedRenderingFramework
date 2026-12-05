@@ -101,6 +101,42 @@ production readiness remain open.
   indoor Hair Ambient, live GPU bindings, and exact Neutral identity are open.
 
 
+## V4-48R1 Ambient LUT and Chromatic Ramp
+
+- The Class 1 OG SSGI 2D Accumulator can opt into the original R5 cool
+  transform. The renderer creates a 1024×32 RGBA8 sRGB immutable texture
+  (128 KiB of texels) on demand and reuses it on the same device. No reference
+  assets are packaged. Off or strength zero is the exact identity option.
+- SAM2 retains 64 bytes. Its reserved header lane carries a validated LUT
+  weight only after scoped t71 and host Linear Clamp s13 bind and readback.
+  An occupied/foreign slot yields a zero LUT weight while retaining any
+  admitted Hair/Skin Ambient controls. Existing publication and generation
+  validation applies. Scoped capture restores both slots.
+- Only the Class 1 ambient addback is affected. The candidate evaluates
+  native DALC/IBL YCoCg reconstruction with the LUT-transformed Base Color.
+  The original diffuse subtraction, fit, AO and SSGI bounce remain in the
+  original path. Face Ambient wins. Enabled pixels can incur a second
+  irradiance/probe evaluation; live GPU timing is open. The Directional LUT
+  remains open because the Hair diffuse RGB lobe alone does not establish a
+  material RGB replacement point before native visibility.
+- Representative OG Composite FXC reflection with and without IBL reports
+  t70, t71 and s13. WARP covers the LUT helper and LUT request admission
+  including Class 5 rejection and out-of-range pixels. Actual Composite
+  Draw readback, slot restoration, and IBL pixel response remain open.
+- Chromatic Ramp V2 adds optional independent scalar threshold/width using
+  previously unused parameter lanes. Legacy and V1 remain selectable. WARP
+  covers divergent RGB and scalar results. Three-node and saturation-adaptive
+  curves remain future experiments. Width is independent of Specular Color;
+  Hair Preview Off or Reset returns to Native.
+- Original session presets, linear RGB: **Soft Anime** uses Material
+  brightness 1.0, saturation 0.95, white tint; color influence 0.35, Shadow
+  (0.86, 0.92, 1.0), Light (1.0, 0.98, 0.94), scalar off, Ambient intensity 1.0,
+  LUT off and Specular Width 1.10. **Cool Shadow** uses Material brightness
+  1.05, saturation 0.90, white tint; color influence 0.55, Shadow
+  (0.72, 0.85, 1.0), Light (1.0, 0.95, 0.86), scalar off, Ambient intensity
+  1.0, cool LUT strength 0.35 and Specular Width 1.45. Neither preset has
+  received live acceptance.
+
 ## Historical V4-44 disposition
 
 - Skin Ambient reuses the upstream Composite ambient reconstruction/addback,

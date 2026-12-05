@@ -950,6 +950,28 @@ namespace cs::engine
 		return after.get() == a_view;
 	}
 
+	bool BindScopedHairAmbientLut(ID3D11DeviceContext* a_context, ID3D11ShaderResourceView* a_lut) noexcept
+	{
+		auto* sampler = render::GetLinearClampSampler();
+		if (!a_context || !a_lut || !sampler || !t_bindings || t_bindings->GetStage() != ShaderStage::kPixel)
+			return false;
+		const auto textureSlot = render::kHairAmbientLutSlot.first;
+		const auto samplerSlot = render::kLinearClampSamplerSlot.first;
+		winrt::com_ptr<ID3D11ShaderResourceView> texture;
+		winrt::com_ptr<ID3D11SamplerState> existingSampler;
+		a_context->PSGetShaderResources(textureSlot, 1, texture.put());
+		a_context->PSGetSamplers(samplerSlot, 1, existingSampler.put());
+		if (texture || (existingSampler && existingSampler.get() != sampler))
+			return false;
+		t_bindings->Capture(a_context, ShaderResourceType::kShaderResource, textureSlot, true);
+		t_bindings->BindSampler(a_context, samplerSlot, sampler);
+		a_context->PSSetShaderResources(textureSlot, 1, &a_lut);
+		a_context->PSGetShaderResources(textureSlot, 1, texture.put());
+		existingSampler = nullptr;
+		a_context->PSGetSamplers(samplerSlot, 1, existingSampler.put());
+		return texture.get() == a_lut && existingSampler.get() == sampler;
+	}
+
 	ID3D11PixelShader* GetActualSkinReceiverShader(ID3D11DeviceContext* a_context) noexcept
 	{
 		const auto* bound = FindBoundPixelBinding();

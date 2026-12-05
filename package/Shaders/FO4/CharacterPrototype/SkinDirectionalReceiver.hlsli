@@ -54,7 +54,10 @@ float3 CharacterHairDirectionalDiffuse(float3 nativeDirect, float2 position, flo
 			HairPreviewSettings.x + HairPreviewSettings.y, nativeHairIntensity);
 		const float3 darkTint = HairColorHeader.y == 1 ? lerp(1.0, asfloat(HairPreviewHeader.yzw), HairColorSettings.x) : 1.0;
 		const float3 lightTint = HairColorHeader.y == 1 ? lerp(1.0, HairLightTint.rgb, HairColorSettings.x) : 1.0;
-		const float response = HairColorHeader.z == 1 ? lerp(HairColorSettings.y, 1.0, weight) : 1.0;
+		const float scalarWeight = HairPreviewSettings.w > 0.0 ?
+		                               smoothstep(HairPreviewSettings.z - HairPreviewSettings.w, HairPreviewSettings.z + HairPreviewSettings.w, nativeHairIntensity) :
+		                               weight;
+		const float response = HairColorHeader.z == 1 ? lerp(HairColorSettings.y, 1.0, scalarWeight) : 1.0;
 		const float3 colored = CharacterLightingColor(nativeDirect, darkTint, lightTint, weight, response);
 		return all(isfinite(colored)) ? colored : nativeDirect;
 	}

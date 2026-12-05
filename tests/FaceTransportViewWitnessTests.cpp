@@ -800,6 +800,12 @@ int main(int a_argc, char** a_argv)
 	context->UpdateSubresource(ambientBindingBuffer.get(), 0, nullptr, ambientBindingData.data(), 0, 0);
 	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 1, 1, 0, skin);
 	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.0625f, 0.25f, 0.375f, 0.375f }, 1, 1, 0, hairClass);
+	ambientBindingData[2] = 0;
+	ambientBindingData[3] = std::bit_cast<UINT>(0.75f);
+	context->UpdateSubresource(ambientBindingBuffer.get(), 0, nullptr, ambientBindingData.data(), 0, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 3, std::array{ 0.75f, 0.75f, 0.75f, 0.375f }, 1, 1, 0, hairClass);
+	ambientDraw(adjusted, nullptr, nullptr, 3, std::array{ 0.0f, 0.0f, 0.0f, 0.375f }, 1, 1, 0, skin);
+	ambientDraw(adjusted, nullptr, nullptr, 3, std::array{ 0.0f, 0.0f, 0.0f, 0.375f }, 1, 1, 2, hairClass);
 	ambientBinding = nullptr;
 	context->PSSetShaderResources(70, 1, &ambientBinding);
 	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 1, 1, 0, skin);
@@ -1300,6 +1306,10 @@ int main(int a_argc, char** a_argv)
 	drawReceiver(0, false, false, 0.8f, { 0.125f, 0.125f, 0.375f, 0.5f }, kReceiverAbi, true, false, false, &hair, 1.0f, true);
 	hair.hairColorHeader[2] = 1;
 	drawReceiver(0, false, false, 0.2f, { 0.03125f, 0.09375f, 0.1875f, 0.5f }, kReceiverAbi, true, false, false, &hair, 1.0f, true);
+	hair.hairSettings[2] = 0.1f;
+	hair.hairSettings[3] = 0.05f;
+	drawReceiver(0, false, false, 0.2f, { 0.0625f, 0.1875f, 0.375f, 0.5f }, kReceiverAbi, true, false, false, &hair, 1.0f, true);
+	hair.hairSettings[3] = 0.0f;
 	hair.hairColorHeader[1] = 0;
 	drawReceiver(0, false, false, 0.2f, { 0.0625f, 0.125f, 0.1875f, 0.5f }, kReceiverAbi, true, false, false, &hair, 1.0f, true);
 	drawReceiver(0, false, false, 0.2f, nativeSkin, kReceiverAbi, true, false, false, &hair);

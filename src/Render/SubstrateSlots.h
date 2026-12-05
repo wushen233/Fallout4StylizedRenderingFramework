@@ -100,6 +100,7 @@ namespace cs::render
 	inline constexpr SlotBlock kFaceSdfViewSnapshotSlot{ SlotKind::kTexture, kSlotVertex | kSlotPixel, true, 68, { "FaceSdfViewSnapshot" } };
 	// Experimental Directional Main PS only. Native prepasses also use b13.
 	inline constexpr SlotBlock kSkinDirectionalConstantsSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 13, { "SkinDirectionalReceiver" } };
+	inline constexpr SlotBlock kHairAmbientLutSlot{ SlotKind::kTexture, kSlotPixel, true, 71, { "HairAmbientLut" } };
 	inline constexpr SlotBlock kSkinCompositeAmbientSlot{ SlotKind::kTexture, kSlotPixel, true, 70, { "SkinCompositeAmbientData" } };
 	inline constexpr SlotBlock kSkinFinalMarkersSlot{ SlotKind::kTexture, kSlotPixel, true, 69, { "SkinFinalMarkers" } };
 	inline constexpr SlotBlock kFaceSdfProfileConstantsSlot{ SlotKind::kConstantBuffer, kSlotVertex | kSlotPixel, true, 8, { "FaceSdfProfile" } };
@@ -157,7 +158,7 @@ namespace cs::render
 		&kLinearClampSamplerSlot, &kFaceSdfSamplerSlot, &kSkyDepthSlot, &kCloudShadowsSlot, &kCloudLayerCubeSlot,
 		&kCloudOverlayConstantsSlot, &kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
 		&kParallaxShadowSlot, &kFaceSdfProfileTextureSlot, &kFaceSdfViewSnapshotSlot, &kFaceSdfProfileConstantsSlot, &kFaceSdfConsumerConstantsSlot,
-		&kSkinDirectionalConstantsSlot, &kSkinFinalMarkersSlot, &kSkinCompositeAmbientSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
+		&kSkinDirectionalConstantsSlot, &kSkinFinalMarkersSlot, &kSkinCompositeAmbientSlot, &kHairAmbientLutSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
 		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsMaskSlot,
 		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrLiveLODSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,

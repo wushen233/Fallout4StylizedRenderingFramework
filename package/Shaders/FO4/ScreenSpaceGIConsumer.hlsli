@@ -10,6 +10,8 @@
 #include "FO4/ScreenSpaceGI/Contracts.hlsli"
 #ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
 #	include "FO4/CharacterPrototype/SkinAmbient.hlsli"
+#	include "FO4/CharacterPrototype/CharacterColor.hlsli"
+#	include "FO4/LinearSampler.hlsli"
 #endif
 
 namespace ScreenSpaceGI
@@ -32,7 +34,7 @@ namespace ScreenSpaceGI
 		float3 albedo, float3 diffuseColor, float vertexAOStore, FaceSdfAmbientResponse response
 #ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
 		,
-		float4 skinAmbient
+		float4 skinAmbient, float hairLutStrength
 #endif
 	)
 	{
@@ -68,6 +70,19 @@ namespace ScreenSpaceGI
 		float3 addback = FaceSdfAmbientAddback(directionalAmbientColor, dalcReference * maxScale, lowDirectionalReference * maxScale, response,
 			albedo, probeScale, maxScale, nativeIrradiance, dalcIrradiance, lowDirectionalIrradiance);
 #ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
+		[branch] if (!response.accepted && hairLutStrength > 0.0 && maxScale > 0.0 &&
+					 all(isfinite(albedo)) && all(albedo >= 0.0) && all(albedo <= 1.0) && any(directionalAmbientColor > 0.0))
+		{
+			const float3 transformed = CharacterMaterialShadowColor(albedo, true, 1.0, HairAmbientLut, LinearSampler);
+			if (any(transformed != albedo)) {
+				float3 lutDalc, lutLow, lutNative, lutDalcIrradiance, lutLowIrradiance, lutProbeScale;
+				const float3 lutAmbient = FO4Ambient::DiffuseAlbedo(viewPosition, normalWS, transformed, vertexAO,
+					lutDalc, lutLow, lutNative, lutDalcIrradiance, lutLowIrradiance, lutProbeScale);
+				const float3 candidate = lutAmbient * maxScale;
+				if (all(isfinite(candidate)) && all(candidate >= 0.0))
+					addback = lerp(addback, candidate, hairLutStrength);
+			}
+		}
 		addback = CharacterSkinAmbientAddback(addback, skinAmbient.w >= 0.0, response.accepted, skinAmbient.w, skinAmbient.xyz);
 #endif
 		diffuseColor += addback * multiBounceSSGIAo;
@@ -82,7 +97,7 @@ namespace ScreenSpaceGI
 		return ComposeDiffuse(screenPosition, viewPosition, viewToWorld, albedo, diffuseColor, vertexAOStore, nativeResponse
 #ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
 			,
-			float4(1.0, 1.0, 1.0, -1.0)
+			float4(1.0, 1.0, 1.0, -1.0), 0.0
 #endif
 		);
 	}
