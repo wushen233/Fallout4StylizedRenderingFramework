@@ -55,6 +55,11 @@
 #else
 #	define FO4_HAIR_CLASS_DIFFUSE(DIFFUSE) DIFFUSE
 #endif
+#if defined(F4SRF_SKIN_DIRECTIONAL_RECEIVER) && defined(OG) && defined(DIRECTIONAL) && defined(BSDFLIGHT_PS_DIRSPLITS2) && defined(BLENDSPLIT) && !defined(AMBIENT) && !defined(SHADOW_ONLY) && !defined(F4SRF_SKIN_REPLAY)
+#	define FO4_HAIR_CLASS_SPECULAR(SPECULAR) CharacterHairDirectionalSpecular(SPECULAR, input.position.xy, matSample.w)
+#else
+#	define FO4_HAIR_CLASS_SPECULAR(SPECULAR) SPECULAR
+#endif
 #include "FO4/AmbientConsumer.hlsli"
 #include "FO4/SoftSunShadow.hlsli"
 #include "FO4/SphereMapNormal.hlsli"
@@ -3584,9 +3589,9 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #		endif
 #	else
 #		ifdef FO4_DS2_TIGHT_NONAMBIENT
-	output.specular.xyz = (brdfSpecular * specMix) * shadow;
+	output.specular.xyz = FO4_HAIR_CLASS_SPECULAR((brdfSpecular * specMix) * shadow);
 #		else
-	output.specular.xyz = shadow * specMix * brdfSpecular;
+	output.specular.xyz = FO4_HAIR_CLASS_SPECULAR(shadow * specMix * brdfSpecular);
 #		endif
 	output.specular.w = 1.0;
 #	endif

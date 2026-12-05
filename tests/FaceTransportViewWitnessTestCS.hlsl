@@ -169,10 +169,12 @@ float4 CharacterColorTestPS(float4 position : SV_Position) : SV_Target0
 float4 SkinDirectTestPS(float4 position : SV_Position) : SV_Target0
 {
 	const float3 native = float3(0.125, 0.25, 0.375);
-	const float material = PrototypeToken == 3 ? 1.0 / 255.0 : PrototypeToken == 2 ? 1.0 :
+	const float material = PrototypeToken >= 3 ? 1.0 / 255.0 : PrototypeToken == 2 ? 1.0 :
 	                                                                                 5.0 / 255.0;
 	const float3 skin = CharacterSkinDirectionalDiffuse(native, position.xy, PrototypeFaceOwner != 0, material,
 		PrototypeRadiance.rgb, PrototypeVisibility, PrototypeGeometryWeight);
+	if (PrototypeToken == 4)
+		return float4(CharacterHairDirectionalSpecular(native * PrototypeRadiance.w, position.xy, material), 0.5);
 	return float4(CharacterHairDirectionalDiffuse(skin, position.xy, material, PrototypeGeometryWeight) * PrototypeRadiance.w, 0.5);
 }
 

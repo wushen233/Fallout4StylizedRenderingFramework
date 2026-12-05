@@ -603,6 +603,17 @@ namespace cs::features
 			ui::EditSetting({ "hair-threshold", { .label = "Hair Ramp Threshold" } }, hair.threshold, 0.5f, settings::Range{ 0.0f, 1.0f });
 			ui::EditSetting({ "hair-softness", { .label = "Hair Edge Softness" } }, hair.softness, 0.15f, settings::Range{ 0.001f, 1.0f });
 			ui::EditSetting({ "hair-dark-tint", { .label = "Hair Dark Tint (linear RGB)" } }, hair.tint, settings::Float3{ 0.55f, 0.72f, 1.0f });
+			ui::EditSetting({ "hair-legacy", { .label = "Legacy Hair Diffuse" } }, hair.legacy, true);
+			ui::EditSetting({ "hair-chromatic", { .label = "Chromatic Diffuse" } }, hair.chromatic, false);
+			ui::EditSetting({ "hair-scalar", { .label = "Independent Diffuse Response" } }, hair.scalar, false);
+			ui::EditSetting({ "hair-specular", { .label = "Hair Specular Color" } }, hair.specular, false);
+			ui::EditSetting({ "hair-influence", { .label = "Hair Color Influence" } }, hair.influence, 1.0f, settings::Range{ 0.0f, 1.0f });
+			ui::EditSetting({ "hair-diffuseStrength", { .label = "Hair Shadow Response" } }, hair.diffuseStrength, 1.0f, settings::Range{ 0.0f, 4.0f });
+			ui::EditSetting({ "hair-specularStrength", { .label = "Hair Specular Strength" } }, hair.specularStrength, 1.0f, settings::Range{ 0.0f, 4.0f });
+			ui::EditSetting({ "hair-lightTint", { .label = "Hair Light Tint (linear RGB)" } }, hair.lightTint, settings::Float3{ 1, 1, 1 });
+			ui::EditSetting({ "hair-specularTint", { .label = "Hair Specular Tint (linear RGB)" } }, hair.specularTint, settings::Float3{ 1, 1, 1 });
+			if (dmui::ui::Button("Reset Hair Preview"))
+				hair = {};
 			if (hair != hairBefore)
 				engine::SetHairPreviewSettings(hair);
 

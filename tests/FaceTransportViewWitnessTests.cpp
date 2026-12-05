@@ -1148,10 +1148,11 @@ int main(int a_argc, char** a_argv)
 	skinConstantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	winrt::com_ptr<ID3D11Buffer> skinConstants;
 	assert(SUCCEEDED(device->CreateBuffer(&skinConstantsDesc, nullptr, skinConstants.put())));
-	const auto drawReceiver = [&](UINT a_mode, bool a_certified, bool a_face, float a_nDotL, const std::array<float, 4>& a_expected, UINT a_abi = 0x534B4431, bool a_bindProfile = true, bool a_preview = false, bool a_class5 = true, const ReceiverConstants* a_custom = nullptr, float a_shadow = 1.0f, bool a_hairClass = false) {
+	const auto drawReceiver = [&](UINT a_mode, bool a_certified, bool a_face, float a_nDotL, const std::array<float, 4>& a_expected, UINT a_abi = 0x534B4431, bool a_bindProfile = true, bool a_preview = false, bool a_class5 = true, const ReceiverConstants* a_custom = nullptr, float a_shadow = 1.0f, bool a_hairClass = false, bool a_specular = false) {
 		values.mode = a_mode;
-		values.token = a_hairClass ? 3 : a_class5 ? 1 :
-		                                            2;
+		values.token = a_specular ? 4 : a_hairClass ? 3 :
+		                            a_class5        ? 1 :
+		                                              2;
 		values.face = a_face;
 		values.radiance = { 1, 1, 1, a_shadow };
 		values.visibility = a_nDotL;
@@ -1176,6 +1177,10 @@ int main(int a_argc, char** a_argv)
 		if (a_custom && a_custom->hairHeader[0]) {
 			constants.hairHeader = a_custom->hairHeader;
 			constants.hairSettings = a_custom->hairSettings;
+			constants.hairColorHeader = a_custom->hairColorHeader;
+			constants.hairLightTint = a_custom->hairLightTint;
+			constants.hairSpecularTint = a_custom->hairSpecularTint;
+			constants.hairColorSettings = a_custom->hairColorSettings;
 			constants.extents = request.extents;
 		}
 		if (a_abi != kReceiverAbi)
@@ -1248,6 +1253,24 @@ int main(int a_argc, char** a_argv)
 	drawReceiver(3, true, false, 0.2f, { 0.0625f, 0.1875f, 0.375f, 0.5f }, kReceiverAbi, true, true, false, &hair, 1.0f, true);
 	drawReceiver(3, true, false, 1.0f, { 1, 1, 1, 0.5f }, kReceiverAbi, true, true, true, &hair);
 	drawReceiver(3, true, false, 0.2f, nativeSkin, kReceiverAbi, true, true, false, &hair);
+
+	hair.hairColorHeader = { 0x48434C31, 1, 0, 0 };
+	hair.hairLightTint = { 1, 0.5f, 1, 0 };
+	hair.hairColorSettings = { 1, 0.5f, 2, 0 };
+	drawReceiver(0, false, false, 0.8f, { 0.125f, 0.125f, 0.375f, 0.5f }, kReceiverAbi, true, false, false, &hair, 1.0f, true);
+	hair.hairColorHeader[2] = 1;
+	drawReceiver(0, false, false, 0.2f, { 0.03125f, 0.09375f, 0.1875f, 0.5f }, kReceiverAbi, true, false, false, &hair, 1.0f, true);
+	hair.hairColorHeader[1] = 0;
+	drawReceiver(0, false, false, 0.2f, { 0.0625f, 0.125f, 0.1875f, 0.5f }, kReceiverAbi, true, false, false, &hair, 1.0f, true);
+	drawReceiver(0, false, false, 0.2f, nativeSkin, kReceiverAbi, true, false, false, &hair);
+	hair.hairColorHeader[2] = 0;
+	hair.hairColorHeader[3] = 1;
+	hair.hairSpecularTint = { 0.25f, 0.5f, 1, 0 };
+	drawReceiver(0, false, false, 0.2f, nativeSkin, kReceiverAbi, true, false, false, &hair, 1.0f, true);
+	drawReceiver(0, false, false, 0.2f, { 0.0625f, 0.25f, 0.75f, 0.5f }, kReceiverAbi, true, false, false, &hair, 1.0f, true, true);
+	drawReceiver(0, false, false, 0.2f, { 0, 0, 0, 0.5f }, kReceiverAbi, true, false, false, &hair, 0.0f, true, true);
+
+	drawReceiver(0, false, false, 0.2f, nativeSkin);
 
 	// Match the native D3D11.1 allocation, with an aligned nonzero range.
 	std::array<std::uint8_t, 65520> nativeBytes{};

@@ -29,15 +29,18 @@ namespace cs::engine::skin_lighting
 		std::array<float, 4> ramp{}, lightTint{}, shadowTint{};
 		std::array<std::uint32_t, 4> hairHeader{};
 		std::array<float, 4> hairSettings{};
+		std::array<std::uint32_t, 4> hairColorHeader{};
+		std::array<float, 4> hairLightTint{}, hairSpecularTint{}, hairColorSettings{};
 	};
 
-	static_assert(sizeof(ReceiverConstants) == 112 && alignof(ReceiverConstants) == 16);
+	static_assert(sizeof(ReceiverConstants) == 176 && alignof(ReceiverConstants) == 16);
 	static_assert(offsetof(ReceiverConstants, extents) == 16);
 	static_assert(offsetof(ReceiverConstants, ramp) == 32);
 	static_assert(offsetof(ReceiverConstants, lightTint) == 48);
 	static_assert(offsetof(ReceiverConstants, shadowTint) == 64);
 	static_assert(offsetof(ReceiverConstants, hairHeader) == 80);
 	static_assert(offsetof(ReceiverConstants, hairSettings) == 96);
+	static_assert(offsetof(ReceiverConstants, hairColorHeader) == 112);
 
 	enum class SurfaceWriter : std::uint8_t
 	{
