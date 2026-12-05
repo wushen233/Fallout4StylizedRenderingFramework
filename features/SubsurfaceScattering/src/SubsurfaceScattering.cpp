@@ -57,15 +57,21 @@ namespace cs::features
 
 	void SubsurfaceScattering::Load()
 	{
-		if (!cs::engine::RegisterFeatureShaderBindings(*this, cs::engine::AttachPrepassExtraTargets)) {
-			FailLoad("Subsurface Scattering shader contribution registration failed.");
-			return;
-		}
 		const auto version = REX::FModule::GetExecutingModule().GetFileVersion();
 		wchar_t experiment[2]{};
 		const bool optIn = GetEnvironmentVariableW(L"F4SRF_OG_SKIN_COVERAGE", experiment, 2) == 1 && experiment[0] == L'1';
 		const bool runtimeSupported = version[0] == 1 && version[1] == 10 && version[2] == 163 && version[3] == 0;
 		_skinExperiment = runtimeSupported && optIn;
+		wchar_t receiver[2]{};
+		_skinReceiverOptIn = _skinExperiment &&
+		                     GetEnvironmentVariableW(L"F4SRF_OG_SKIN_NPR", receiver, 2) == 1 && receiver[0] == L'1';
+		if (!cs::engine::RegisterFeatureShaderBindings(*this, cs::engine::AttachPrepassExtraTargets)) {
+			FailLoad("Subsurface Scattering shader contribution registration failed.");
+			return;
+		}
+		_skinReceiverRegistered = _skinReceiverOptIn;
+		if (_skinReceiverRegistered && !engine::RegisterSkinLightingLifecycle())
+			L->warn("Skin lighting lifecycle unavailable.");
 		L->info("Skin Coverage startup: runtime={} opt_in={} enabled={} requested_rt7={} producer_define_requested={} debug_views={} reason={}",
 			version.string(), optIn, _skinExperiment, _skinExperiment ? "RG8_UNORM" : "R8_UNORM",
 			_skinExperiment, GetDebugViews().size(), _skinExperiment ? "awaiting_prepass" : optIn ? "unsupported_runtime" :
@@ -390,8 +396,16 @@ namespace cs::features
 		UpdateConsumer(true);
 	}
 
+	bool SubsurfaceScattering::HasShaderDefine(engine::ShaderInjectionTarget a_target) const
+	{
+		return (a_target == engine::ShaderInjectionTarget::kBsdfLight && _skinReceiverOptIn) ||
+		       subsurface_scattering_shader::kShaderDefines.HasShaderDefine(a_target);
+	}
+
 	engine::ShaderDefineOptions SubsurfaceScattering::GetShaderDefineOptions(engine::ShaderInjectionTarget a_target) const
 	{
+		if (_skinReceiverOptIn && a_target == engine::ShaderInjectionTarget::kBsdfLight)
+			return { { "F4SRF_SKIN_RECEIVER_REQUEST", "1" } };
 		if (_skinExperiment && a_target == engine::ShaderInjectionTarget::kDeferredPrepass)
 			return { { "F4SRF_SKIN_PRODUCER_ISOLATED", "1" } };
 		return {};
@@ -509,17 +523,48 @@ namespace cs::features
 		if (_skinExperiment) {
 			constexpr std::array modes{ "Native", "Neutral", "Soft NPR", "Hard NPR" };
 			dmui::ui::Text("%s", "Experimental Skin NPR");
+			auto before = _skinLightingDraft;
 			for (std::uint32_t i = 0; i < modes.size(); ++i) {
 				if (i != 0)
 					dmui::ui::SameLine();
-				if (dmui::ui::Button(modes[i]))
+				if (dmui::ui::Button(modes[i])) {
 					_requestedSkinLightingMode = i;
+					_skinLightingDraft.mode = i;
+					if (i == 2 || i == 3) {
+						const bool hard = i == 3;
+						_skinLightingDraft.ramp = hard ? std::array{ 0.50f, 0.01f, 1.35f, 0.05f } : std::array{ 0.40f, 0.20f, 1.0f, 0.10f };
+						_skinLightingDraft.lightTint = hard ? std::array{ 1.0f, 0.81f, 0.58f, 0.0f } : std::array{ 1.0f, 0.93f, 0.83f, 0.0f };
+						_skinLightingDraft.shadowTint = hard ? std::array{ 0.54f, 0.30f, 0.63f, 0.0f } : std::array{ 0.86f, 0.59f, 0.75f, 0.0f };
+					}
+				}
 			}
+			if (_requestedSkinLightingMode >= 2) {
+				constexpr std::array labels{ "Ramp Threshold", "Edge Softness (half-width)", "Direct Intensity", "Shadow Floor" };
+				constexpr std::array defaults{ 0.40f, 0.20f, 1.0f, 0.10f };
+				for (std::size_t i = 0; i < labels.size(); ++i)
+					ui::EditSetting({ labels[i], { .label = labels[i] } }, _skinLightingDraft.ramp[i], defaults[i],
+						settings::Range{ i == 1 ? 0.001f : 0.0f, i == 2 ? 4.0f : 1.0f });
+				for (const bool lit : { true, false }) {
+					auto& tint = lit ? _skinLightingDraft.lightTint : _skinLightingDraft.shadowTint;
+					settings::Float3 rgb{ tint[0], tint[1], tint[2] };
+					ui::EditSetting({ lit ? "skin-light-tint" : "skin-shadow-tint",
+										{ .label = lit ? "Light Tint (linear RGB)" : "Shadow Tint (linear RGB)" } },
+						rgb, settings::Float3{ 1.0f, 1.0f, 1.0f });
+					std::ranges::copy(rgb, tint.begin());
+				}
+			}
+			if (before.mode != _skinLightingDraft.mode || before.ramp != _skinLightingDraft.ramp ||
+				before.lightTint != _skinLightingDraft.lightTint || before.shadowTint != _skinLightingDraft.shadowTint)
+				engine::SetSkinLightingRequest(_skinLightingDraft);
 			const auto veto = CanRun() ? engine::GetSkinLightingVeto() : engine::SkinLightingVeto::kProducerUnavailable;
 			const char* reason = veto == engine::SkinLightingVeto::kProducerUnavailable     ? "producer unavailable" :
 			                     veto == engine::SkinLightingVeto::kDecalBoundaryUnverified ? "decal boundary unverified" :
 			                                                                                  "writer coverage unverified";
-			dmui::ui::Text("Requested: %s | Effective: Native | Lighting receiver blocked: %s", modes[_requestedSkinLightingMode], reason);
+			dmui::ui::Text("Requested: %s | Receiver contribution: %s", modes[_requestedSkinLightingMode], _skinReceiverRegistered ? "registered" : "off");
+			const auto submitted = engine::GetSkinLightingDrawStatus();
+			dmui::ui::Text("Skin publication: %s | Actual PS: %s | Scoped binding: %s | Effective: %s", reason,
+				submitted.shaderObserved ? "observed" : "unobserved", submitted.scopeBound ? "observed" : "unobserved",
+				modes[submitted.effectiveMode]);
 		}
 
 		settings::SettingsEdit edit{ *this };

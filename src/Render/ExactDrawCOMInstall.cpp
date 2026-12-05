@@ -5,6 +5,7 @@
 #include "Render/ExactDrawRuntimePreflight.h"
 #include "Render/ExactDrawWriterRuntime.h"
 #include "Render/ImmediateTerrainDraw.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/ShaderInjection.h"
 
 #include <atomic>
@@ -65,7 +66,14 @@ namespace cs::engine::face_transport::exact_draw
 						observingReceiver = false;
 					}
 				}
-				a_draw();
+				{
+					std::optional<skin_lighting::ScopedReceiverBindings> skin;
+					if (!terrain && g_installed.load(std::memory_order_acquire))
+						StageSkinLightingDraw(a_context, skin);
+					a_draw();
+					if (skin)
+						FinishSkinLightingDraw(skin->Bound());
+				}
 				if (terrain) {
 					const bool executed = CompleteImmediateTerrainDraw(*terrain) && ExecuteColorInvalidation(terrain->request, a_draw);
 					ReportImmediateTerrainDraw(executed);

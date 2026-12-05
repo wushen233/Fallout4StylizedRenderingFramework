@@ -920,6 +920,21 @@ namespace cs::engine
 		return count == 0 && !instance && actual.get() == reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
 	}
 
+	ID3D11PixelShader* GetActualSkinReceiverShader(ID3D11DeviceContext* a_context) noexcept
+	{
+		const auto* bound = FindBoundPixelBinding();
+		if (!a_context || a_context != GetImmediateContext() || !bound || !bound->replaced.pixel ||
+			bound->target != ShaderInjectionTarget::kBsdfLight ||
+			!bound->pixelVariant->effectiveDefines.contains("F4SRF_SKIN_DIRECTIONAL_RECEIVER"))
+			return nullptr;
+		winrt::com_ptr<ID3D11PixelShader> actual;
+		winrt::com_ptr<ID3D11ClassInstance> instance;
+		UINT count = 1;
+		a_context->PSGetShader(actual.put(), instance.put(), &count);
+		auto* expected = reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
+		return count == 0 && !instance && actual.get() == expected ? expected : nullptr;
+	}
+
 	bool IsActualFaceSdfReceiverShader(ID3D11DeviceContext* a_context, bool a_shadow) noexcept
 	{
 		const auto* bound = FindBoundPixelBinding();

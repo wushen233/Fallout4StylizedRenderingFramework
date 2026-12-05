@@ -335,6 +335,7 @@ namespace cs::engine
 	bool BindScopedFaceSdfCompositeSlots(ID3D11DeviceContext*, ID3D11Buffer*, ID3D11ShaderResourceView*, ID3D11ShaderResourceView*) noexcept;
 	void DispatchFaceSdfCompositeForBoundShader(ID3D11DeviceContext*) noexcept;
 	bool IsActualFaceSdfCompositeShader(ID3D11DeviceContext* a_context) noexcept;
+	ID3D11PixelShader* GetActualSkinReceiverShader(ID3D11DeviceContext*) noexcept;
 	bool IsActualFaceSdfReceiverShader(ID3D11DeviceContext* a_context, bool a_shadow) noexcept;
 	void ObserveFaceSdfLightingDrawBoundary(ID3D11DeviceContext* a_context, std::uintptr_t a_caller, unsigned a_method) noexcept;
 

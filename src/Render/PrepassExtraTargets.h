@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Render/ExactDrawWritingLease.h"
+#include "Render/SkinLightingReceiver.h"
 
 #include <array>
 #include <cstddef>
@@ -51,6 +52,20 @@ namespace cs::engine
 		kDecalBoundaryUnverified
 	};
 	[[nodiscard]] SkinLightingVeto GetSkinLightingVeto() noexcept;
+
+	bool RegisterSkinLightingLifecycle() noexcept;
+	void SetSkinLightingRequest(const skin_lighting::ReceiverConstants&);
+	void BeginSkinDecalPhase() noexcept;
+	void EndSkinDecalPhase() noexcept;
+	void StageSkinLightingDraw(ID3D11DeviceContext*, std::optional<skin_lighting::ScopedReceiverBindings>&) noexcept;
+	void FinishSkinLightingDraw(bool) noexcept;
+	struct SkinLightingDrawStatus
+	{
+		bool shaderObserved{};
+		bool scopeBound{};
+		unsigned effectiveMode{};
+	};
+	[[nodiscard]] SkinLightingDrawStatus GetSkinLightingDrawStatus() noexcept;
 
 	// Load/OnPostPostLoad only; nullopt if the slot is taken or hooks failed.
 	[[nodiscard]] std::optional<PrepassExtraTargetId> RegisterPrepassExtraTarget(Feature& a_owner, PrepassExtraTarget a_target);

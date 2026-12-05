@@ -904,7 +904,9 @@ namespace cs::engine
 			{
 				// Decal-group G-buffer must exist first; its Z-prepass depth is already set.
 				ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent::kDecalBoundary);
+				BeginSkinDecalPhase();
 				func(a_accumulator);
+				EndSkinDecalPhase();
 				for (auto& hold : g_prepassHolds) {
 					if (hold.held.empty())
 						continue;

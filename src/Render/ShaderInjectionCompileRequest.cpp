@@ -63,6 +63,15 @@ namespace cs::engine
 		auto defines = GatherShaderInjectionDefines(a_target.id, ShaderStageBit(a_stage), a_contributions, a_error);
 		if (!defines)
 			return std::nullopt;
+		if (defines->erase("F4SRF_SKIN_RECEIVER_REQUEST")) {
+			defines->erase("SUBSURFACE_SCATTERING");
+			const auto& family = a_family.defines;
+			if (a_runtime == GameRuntime::kOG && a_stage == ShaderStage::kPixel &&
+				a_target.id == ShaderInjectionTarget::kBsdfLight && family.contains("DIRECTIONAL") &&
+				family.contains("BSDFLIGHT_PS_DIRSPLITS2") && !family.contains("SHADOW_ONLY") &&
+				!family.contains("AMBIENT") && !family.contains("BLENDSPLIT"))
+				defines->emplace("F4SRF_SKIN_DIRECTIONAL_RECEIVER", "1");
+		}
 		const bool substrateActive = !defines->empty();
 		ShaderVariantCompilationDescriptor request{
 			.sourcePath = a_family.sourcePath,

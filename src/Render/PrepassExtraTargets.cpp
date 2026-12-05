@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -38,6 +39,32 @@ namespace cs::engine
 		auto* L = cs::log::Get("cs.render.prepassextratargets");
 
 		std::atomic<SkinLightingVeto> g_skinLightingUiVeto{ SkinLightingVeto::kProducerUnavailable };
+
+		enum class SkinPhase
+		{
+			kEmpty,
+			kWriting,
+			kProducerComplete,
+			kLighting,
+			kRetired
+		};
+		struct SkinView
+		{
+			SkinPhase phase{};
+			std::uint32_t frame{};
+			std::uint64_t epoch{}, generation{};
+			ID3D11DeviceContext* context{};
+			ID3D11Device* device{};
+			winrt::com_ptr<ID3D11ShaderResourceView> markers;
+			bool decalOpen{}, decalCompleted{}, nested{};
+			unsigned decalSubmissions{}, decalDepthStencilPreserving{};
+		};
+		thread_local SkinView t_skinView;
+		thread_local std::uint64_t t_skinEpoch = 0;
+		thread_local unsigned t_skinLightingDepth = 0;
+		bool g_skinLightingLifecycle = false;
+		std::atomic_uint g_skinDrawStatus{ 0 };
+		std::atomic<std::shared_ptr<const skin_lighting::ReceiverConstants>> g_skinLightingRequest;
 
 		struct Entry
 		{
@@ -283,6 +310,10 @@ namespace cs::engine
 			g_exactWriterOwner.store(0, std::memory_order_release);
 			const auto* graphics = GetGraphicsState();
 			const auto frameSerial = graphics ? graphics->frameCount : 0;
+			if (g_skinLightingLifecycle) {
+				t_skinView = { .phase = SkinPhase::kWriting, .frame = frameSerial, .epoch = ++t_skinEpoch, .context = GetImmediateContext(), .device = GetDevice(), .nested = t_skinLightingDepth != 0 || t_skinView.phase == SkinPhase::kWriting };
+				g_skinDrawStatus.store(0, std::memory_order_release);
+			}
 			for (auto& entry : g_entries) {
 				if (entry.sharedParallax)
 					entry.passLifetime.Begin(frameSerial);
@@ -591,6 +622,13 @@ namespace cs::engine
 				                     entry.bindingConfirmed && entry.texture && entry.device == GetDevice() &&
 				                     entry.resourceGeneration == entry.beginResourceGeneration &&
 				                     reinterpret_cast<std::uintptr_t>(context) == entry.prepassContextIdentity;
+				if (g_skinLightingLifecycle && current && !t_skinView.nested && t_skinView.phase == SkinPhase::kWriting &&
+					t_skinView.context == context && t_skinView.frame == entry.frameSerial &&
+					entry.target.experimentalFormat == DXGI_FORMAT_R8G8_UNORM) {
+					t_skinView.phase = SkinPhase::kProducerComplete;
+					t_skinView.generation = entry.resourceGeneration;
+					t_skinView.markers.copy_from(entry.texture->srv.get());
+				}
 				entry.skinLightingVeto = !current                ? SkinLightingVeto::kProducerUnavailable :
 				                         entry.skinDecalBoundary ? SkinLightingVeto::kDecalBoundaryUnverified :
 				                                                   SkinLightingVeto::kWriterCoverageUnverified;
@@ -994,6 +1032,127 @@ namespace cs::engine
 			}
 			return;
 		}
+	}
+
+	bool RegisterSkinLightingLifecycle() noexcept
+	{
+		const bool pre = RegisterPreDeferredLightsImpl([] {
+			++t_skinLightingDepth;
+			if (t_skinLightingDepth != 1)
+				t_skinView.nested = true;
+			if (t_skinView.phase == SkinPhase::kProducerComplete)
+				t_skinView.phase = SkinPhase::kLighting;
+		},
+			HookPriority::EnclosingPre);
+		const bool post = RegisterPostDeferredLightsImpl([] {
+			if (t_skinLightingDepth && --t_skinLightingDepth == 0) {
+				t_skinView.phase = SkinPhase::kRetired;
+				t_skinView.markers = nullptr;
+			}
+		},
+			HookPriority::EnclosingPost);
+		g_skinLightingLifecycle = pre && post;
+		return g_skinLightingLifecycle;
+	}
+
+	void SetSkinLightingRequest(const skin_lighting::ReceiverConstants& a_request)
+	{
+		const auto inRange = [](float a_value, float a_min, float a_max) {
+			return std::isfinite(a_value) && a_value >= a_min && a_value <= a_max;
+		};
+		const auto tintValid = [&](const auto& a_tint) {
+			return std::ranges::all_of(a_tint, [&](float value) { return inRange(value, 0.0f, 1.0f); });
+		};
+		if (a_request.mode > 3 || !inRange(a_request.ramp[0], 0.0f, 1.0f) ||
+			!inRange(a_request.ramp[1], 0.001f, 1.0f) || !inRange(a_request.ramp[2], 0.0f, 4.0f) ||
+			!inRange(a_request.ramp[3], 0.0f, 1.0f) || !tintValid(a_request.lightTint) || !tintValid(a_request.shadowTint)) {
+			g_skinLightingRequest.store(nullptr, std::memory_order_release);
+			return;
+		}
+		g_skinLightingRequest.store(std::make_shared<const skin_lighting::ReceiverConstants>(a_request), std::memory_order_release);
+	}
+
+	void BeginSkinDecalPhase() noexcept
+	{
+		if (g_skinLightingLifecycle && t_skinView.phase == SkinPhase::kWriting)
+			t_skinView.decalOpen = true;
+	}
+
+	void EndSkinDecalPhase() noexcept
+	{
+		if (g_skinLightingLifecycle && t_skinView.decalOpen) {
+			t_skinView.decalOpen = false;
+			t_skinView.decalCompleted = true;
+			CS_LOG_EVERY_MS(L, 2000, spdlog::level::info,
+				"Skin decal audit: frame={} epoch={} observed_draws={} preserving_depth_stencil={} full_phase_coverage=false",
+				t_skinView.frame, t_skinView.epoch, t_skinView.decalSubmissions, t_skinView.decalDepthStencilPreserving);
+		}
+	}
+
+	void StageSkinLightingDraw(ID3D11DeviceContext* a_context, std::optional<skin_lighting::ScopedReceiverBindings>& a_scope) noexcept
+	{
+		if (!g_skinLightingLifecycle)
+			return;
+		if (t_skinView.decalOpen && a_context == t_skinView.context) {
+			++t_skinView.decalSubmissions;
+			winrt::com_ptr<ID3D11DepthStencilState> state;
+			UINT reference = 0;
+			a_context->OMGetDepthStencilState(state.put(), &reference);
+			if (state) {
+				D3D11_DEPTH_STENCIL_DESC desc{};
+				state->GetDesc(&desc);
+				const bool stencilPreserved = !desc.StencilEnable ||
+				                              (skin_lighting::StencilFacePreservesIdentity(desc.FrontFace, desc.StencilReadMask, desc.StencilWriteMask) &&
+												  skin_lighting::StencilFacePreservesIdentity(desc.BackFace, desc.StencilReadMask, desc.StencilWriteMask));
+				if ((!desc.DepthEnable || desc.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ZERO) && stencilPreserved)
+					++t_skinView.decalDepthStencilPreserving;
+			}
+		}
+		if (t_skinView.phase != SkinPhase::kLighting || t_skinView.nested || t_skinLightingDepth != 1 ||
+			t_skinView.context != a_context || t_skinView.device != GetDevice() ||
+			t_skinView.frame != GetFrameCount() || !t_skinView.markers)
+			return;
+		auto* shader = GetActualSkinReceiverShader(a_context);
+		if (!shader)
+			return;
+		g_skinDrawStatus.store(1, std::memory_order_release);
+		winrt::com_ptr<ID3D11Buffer> occupiedConstants;
+		winrt::com_ptr<ID3D11ShaderResourceView> occupiedMarkers;
+		a_context->PSGetConstantBuffers(render::kSkinDirectionalConstantsSlot, 1, occupiedConstants.put());
+		a_context->PSGetShaderResources(render::kSkinFinalMarkersSlot, 1, occupiedMarkers.put());
+		if (occupiedConstants || occupiedMarkers)
+			return;
+		thread_local winrt::com_ptr<ID3D11Buffer> constants;
+		winrt::com_ptr<ID3D11Device> bufferDevice;
+		if (constants)
+			constants->GetDevice(bufferDevice.put());
+		if (bufferDevice.get() != t_skinView.device) {
+			constants = nullptr;
+			D3D11_BUFFER_DESC desc{};
+			desc.ByteWidth = sizeof(skin_lighting::ReceiverConstants);
+			desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+			if (FAILED(t_skinView.device->CreateBuffer(&desc, nullptr, constants.put())))
+				return;
+		}
+		// COM interception here does not cover indirect, command-list, copy,
+		// resolve or clear operations. Submit only the disabled Receiver ABI.
+		const auto request = g_skinLightingRequest.load(std::memory_order_acquire);
+		auto disabled = request ? *request : skin_lighting::ReceiverConstants{};
+		disabled.valid = 0;
+		disabled.abi = 0;
+		a_scope.emplace(a_context, shader, constants.get(), t_skinView.markers.get(), disabled);
+	}
+
+	void FinishSkinLightingDraw(bool a_bound) noexcept
+	{
+		if (a_bound)
+			g_skinDrawStatus.store(3, std::memory_order_release);
+	}
+
+	SkinLightingDrawStatus GetSkinLightingDrawStatus() noexcept
+	{
+		const auto state = g_skinDrawStatus.load(std::memory_order_acquire);
+		return { (state & 1) != 0, (state & 2) != 0, 0 };
 	}
 
 	SkinLightingVeto GetSkinLightingVeto() noexcept

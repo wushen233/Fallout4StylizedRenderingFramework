@@ -87,6 +87,23 @@ namespace cs::engine::skin_lighting
 				view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || view.Texture2D.MostDetailedMip != 0 ||
 				view.Texture2D.MipLevels != 1)
 				return;
+			winrt::com_ptr<ID3D11Device> contextDevice, constantsDevice, markersDevice;
+			a_context->GetDevice(contextDevice.put());
+			a_constants->GetDevice(constantsDevice.put());
+			a_markers->GetDevice(markersDevice.put());
+			if (!contextDevice || contextDevice.get() != constantsDevice.get() || contextDevice.get() != markersDevice.get())
+				return;
+			winrt::com_ptr<ID3D11Resource> resource;
+			a_markers->GetResource(resource.put());
+			const auto texture = resource.try_as<ID3D11Texture2D>();
+			if (!texture)
+				return;
+			D3D11_TEXTURE2D_DESC textureDesc{};
+			texture->GetDesc(&textureDesc);
+			if (textureDesc.Format != DXGI_FORMAT_R8G8_UNORM || textureDesc.ArraySize != 1 ||
+				textureDesc.MipLevels != 1 || textureDesc.SampleDesc.Count != 1 ||
+				(a_values.valid && (textureDesc.Width != a_values.extents[0] || textureDesc.Height != a_values.extents[1])))
+				return;
 			winrt::com_ptr<ID3D11PixelShader> actualShader;
 			UINT classCount = 0;
 			a_context->PSGetShader(actualShader.put(), nullptr, &classCount);
