@@ -32,7 +32,8 @@ namespace cs::engine::skin_lighting
 		kUnknown,
 		kGeometryReplacement,
 		kAttributeModification,
-		kIdentityPreservingCopy
+		kIdentityPreservingCopy,
+		kStencilMetadata
 	};
 
 	// EQUAL admits only samples already matching the writable bits of the
@@ -92,9 +93,51 @@ namespace cs::engine::skin_lighting
 
 	[[nodiscard]] constexpr bool PreservesSkinIdentity(const LateWriterEvidence& a_writer) noexcept
 	{
-		return (a_writer.family == SurfaceWriter::kAttributeModification || a_writer.family == SurfaceWriter::kIdentityPreservingCopy) &&
+		return (a_writer.family == SurfaceWriter::kAttributeModification || a_writer.family == SurfaceWriter::kIdentityPreservingCopy ||
+				   a_writer.family == SurfaceWriter::kStencilMetadata) &&
 		       a_writer.actualShaderMatches && a_writer.sameViewAndSurface && a_writer.outputsAccountedFor &&
-		       !a_writer.depthWritable && !a_writer.stencilCanChange && !a_writer.materialClassWritable && !a_writer.markerWritable;
+		       !a_writer.depthWritable && !a_writer.materialClassWritable && !a_writer.markerWritable;
+	}
+
+	[[nodiscard]] constexpr bool PreservesLightingExecution(const LateWriterEvidence& a_writer,
+		bool a_stencilConsumersCertified) noexcept
+	{
+		return PreservesSkinIdentity(a_writer) &&
+		       (!a_writer.stencilCanChange || a_stencilConsumersCertified);
+	}
+
+	enum class FinalAssociation : std::uint8_t
+	{
+		kUnobserved,
+		kUnknownWriterCoverage,
+		kSurfaceMismatch,
+		kNativeExecutionUnverified,
+		kEligible
+	};
+
+	[[nodiscard]] constexpr FinalAssociation CertifyFinalAssociation(bool a_writerCoverage,
+		bool a_surfaceMatches, bool a_nativeExecutionPreserved) noexcept
+	{
+		if (!a_writerCoverage)
+			return FinalAssociation::kUnknownWriterCoverage;
+		if (!a_surfaceMatches)
+			return FinalAssociation::kSurfaceMismatch;
+		if (!a_nativeExecutionPreserved)
+			return FinalAssociation::kNativeExecutionUnverified;
+		return FinalAssociation::kEligible;
+	}
+
+	[[nodiscard]] constexpr ReceiverConstants AuthorizeReceiver(ReceiverConstants a_request,
+		FinalAssociation a_association, std::array<std::uint32_t, 4> a_extents) noexcept
+	{
+		const bool activate = a_association == FinalAssociation::kEligible &&
+		                      (a_request.mode == 2 || a_request.mode == 3) &&
+		                      a_extents[2] && a_extents[3] &&
+		                      a_extents[2] <= a_extents[0] && a_extents[3] <= a_extents[1];
+		a_request.valid = activate;
+		a_request.abi = activate ? kReceiverAbi : 0;
+		a_request.extents = activate ? a_extents : std::array<std::uint32_t, 4>{};
+		return a_request;
 	}
 
 	enum class BindingResult : std::uint8_t

@@ -14,3 +14,9 @@ Bounded review of the accepted OG dev.167 capture, 20261205_171513, before Direc
 The earlier runtime sample of 42 decal observations with zero preserving checks cannot be joined one-to-one to these GPU events. In particular, the three observed instanced draws satisfy the depth/stencil preservation predicate, unlike the stencil-mutating copy. The bounded command record invalidation branch can also bypass the existing observer. It is now counted separately. Draw observations differentiate depth-write risk, front or back stencil mutation, missing state and preservation. None of these classifications establishes full writer or clear coverage on its own.
 
 ReleaseDbg and FaceTransportViewWitness WARP passed locally. Valid remains zero. No activation, new installation, or runtime regression of an activated path was attempted. Local outputs are under build/v4-41.
+
+## R1 authorization boundary
+
+Surface identity and native execution now have separate predicates. A certified stencil metadata operation can preserve the surface even if it changes stencil. It still needs evidence for subsequent native stencil selection. The Receiver constant upload uses the same conditional authorization helper as the WARP draw/readback test.
+
+The live view does not enter Eligible. Startup of the RG8 producer only witnesses one valid binding. The existing command record and graphics flush routes still do not establish ownership of all equal-depth geometry replacements, or prove the root-level attribute draw and main stencil clear ordering across views. No capture-local IDs authorize a live view. The WARP positive and negative outputs exercise the Receiver authorization helper with controlled evidence, without certifying those engine routes.

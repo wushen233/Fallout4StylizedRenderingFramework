@@ -61,6 +61,7 @@ namespace cs::engine
 			winrt::com_ptr<ID3D11ShaderResourceView> markers;
 			winrt::com_ptr<ID3D11Buffer> producerB13;
 			face_transport::ViewWitness producer;
+			skin_lighting::FinalAssociation finalAssociation{};
 			bool decalOpen{}, decalCompleted{}, nested{};
 			unsigned decalSubmissions{}, decalReplayBypasses{};
 			std::array<unsigned, static_cast<std::size_t>(skin_lighting::WriterDepthStencil::kCount)> decalDepthStencil{};
@@ -1261,12 +1262,12 @@ namespace cs::engine
 			if (FAILED(t_skinView.device->CreateBuffer(&desc, nullptr, constants.put())))
 				return NoteSkinResult(BindingResult::kAllocationFailed);
 		}
-		// COM interception here does not cover indirect, command-list, copy,
-		// resolve or clear operations. Submit only the disabled Receiver ABI.
-		auto disabled = *request;
-		disabled.valid = 0;
-		disabled.abi = 0;
-		a_scope.emplace(a_context, shader, constants.get(), t_skinView.markers.get(), disabled);
+		// The current native observation routes do not close the producer and
+		// post-prepass writer interval, including root-level instanced draws and clears.
+		t_skinView.finalAssociation = skin_lighting::CertifyFinalAssociation(
+			false, materialMatch && directDepthMatch && rasterMatch, false);
+		const auto values = skin_lighting::AuthorizeReceiver(*request, t_skinView.finalAssociation, {});
+		a_scope.emplace(a_context, shader, constants.get(), t_skinView.markers.get(), values);
 		NoteSkinResult(a_scope->Result());
 	}
 

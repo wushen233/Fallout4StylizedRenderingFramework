@@ -1012,6 +1012,16 @@ int main(int a_argc, char** a_argv)
 	using namespace cs::engine::skin_lighting;
 	constexpr LateWriterEvidence decal{ SurfaceWriter::kAttributeModification, true, true, true };
 	static_assert(PreservesSkinIdentity(decal));
+	constexpr LateWriterEvidence stencilClear{
+		.family = SurfaceWriter::kStencilMetadata,
+		.actualShaderMatches = true,
+		.sameViewAndSurface = true,
+		.outputsAccountedFor = true,
+		.stencilCanChange = true
+	};
+	static_assert(PreservesSkinIdentity(stencilClear));
+	static_assert(!PreservesLightingExecution(stencilClear, false));
+	static_assert(PreservesLightingExecution(stencilClear, true));
 	constexpr D3D11_DEPTH_STENCILOP_DESC equalReplace{
 		D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_REPLACE, D3D11_COMPARISON_EQUAL
 	};
@@ -1052,13 +1062,17 @@ int main(int a_argc, char** a_argv)
 		values.geometry = a_nDotL;
 		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
 		const bool hard = a_mode == 3;
-		const ReceiverConstants constants{
-			a_abi, a_certified, a_mode, 0,
+		const ReceiverConstants request{
+			0, 0, a_mode, 0,
 			{ 2, 1, 2, 1 },
 			hard ? std::array{ 0.50f, 0.01f, 1.35f, 0.05f } : std::array{ 0.40f, 0.20f, 1.0f, 0.10f },
 			hard ? std::array{ 1.0f, 0.81f, 0.58f, 0.0f } : std::array{ 1.0f, 0.93f, 0.83f, 0.0f },
 			hard ? std::array{ 0.54f, 0.30f, 0.63f, 0.0f } : std::array{ 0.86f, 0.59f, 0.75f, 0.0f }
 		};
+		const auto association = CertifyFinalAssociation(a_certified, true, true);
+		auto constants = AuthorizeReceiver(request, association, request.extents);
+		if (a_abi != kReceiverAbi)
+			constants.abi = a_abi;
 		context->PSSetShader(receiver.get(), nullptr, 0);
 		{
 			const ScopedReceiverBindings scope(context.get(), receiver.get(), skinConstants.get(),
