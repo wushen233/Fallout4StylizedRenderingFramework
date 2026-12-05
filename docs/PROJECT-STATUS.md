@@ -12,10 +12,17 @@
 ## Active development
 
 - Branch: `feature/v4-12-hybrid`
-- HEAD: `98b29fb4463d03433dcb4f81def6184acaa609bf`
-- Parent: `43ea7d1698f5c2cec5fff0596dda6f6014591fbd`
+- Documentation snapshot parent: `37014b7e9d02d211c4384ee1d9b410e4709b907f`
+- Parent: `98b29fb4463d03433dcb4f81def6184acaa609bf`
+- Runtime code/build commit: `98b29fb4463d03433dcb4f81def6184acaa609bf`
 - Draft PR: [#16](https://github.com/wushen233/Fallout4StylizedRenderingFramework/pull/16)
-- CI: [47514049625 passed](https://github.com/wushen233/Fallout4StylizedRenderingFramework/actions/runs/47514049625)
+- Full CI for the unchanged runtime code commit:
+  [47514049625 passed](https://github.com/wushen233/Fallout4StylizedRenderingFramework/actions/runs/47514049625).
+  The documentation-only HEAD has no completed full CI; its PR Lint run
+  reported runner `startup_failure`.
+- `git diff --check` passed for the documentation update. A redundant local
+  full-repository format scan was stopped after several minutes; the CI format
+  check remains the verification for unchanged source files.
 - Candidate: `v0.6.1-dev.178`, SHA-256
   `E025F563005F9779D70604C61C299A613473FBC89A2DC0D5D65339C7D327DC88`.
 
