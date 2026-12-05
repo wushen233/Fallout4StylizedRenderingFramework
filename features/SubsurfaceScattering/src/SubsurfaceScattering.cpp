@@ -401,7 +401,7 @@ namespace cs::features
 
 	bool SubsurfaceScattering::HasShaderDefine(engine::ShaderInjectionTarget a_target) const
 	{
-		return (a_target == engine::ShaderInjectionTarget::kBsdfLight && _skinReceiverOptIn) ||
+		return (_skinReceiverOptIn && (a_target == engine::ShaderInjectionTarget::kBsdfLight || a_target == engine::ShaderInjectionTarget::kBsdfComposite)) ||
 		       subsurface_scattering_shader::kShaderDefines.HasShaderDefine(a_target);
 	}
 
@@ -409,6 +409,8 @@ namespace cs::features
 	{
 		if (_skinReceiverOptIn && a_target == engine::ShaderInjectionTarget::kBsdfLight)
 			return { { "F4SRF_SKIN_RECEIVER_REQUEST", "1" } };
+		if (_skinReceiverOptIn && a_target == engine::ShaderInjectionTarget::kBsdfComposite)
+			return { { "F4SRF_SKIN_AMBIENT_REQUEST", "1" } };
 		if (_skinExperiment && a_target == engine::ShaderInjectionTarget::kDeferredPrepass)
 			return { { "F4SRF_SKIN_PRODUCER_ISOLATED", "1" } };
 		return {};
@@ -583,6 +585,16 @@ namespace cs::features
 				submitted.shaderObserved ? "observed" : "unobserved", submitted.scopeBound ? "observed" : "unobserved",
 				modes[CanRun() ? submitted.effectiveMode : 0]);
 			dmui::ui::Text("Last authorized preview: %s | Native scope: %s", modes[submitted.authorizedMode], submitted.nativeRouteReturned ? "returned" : "unobserved");
+			const auto ambient = engine::GetSkinAmbientSettings();
+			auto enabled = ambient.enabled;
+			auto intensity = ambient.intensity;
+			auto tint = ambient.tint;
+			ui::EditSetting({ "skin-ambient-enabled", { .label = "Skin Ambient Class 5 Preview (requires SSGI)" } }, enabled, false);
+			ui::EditSetting({ "skin-ambient-intensity", { .label = "Ambient Intensity" } }, intensity, 1.0f, settings::Range{ 0.0f, 2.0f });
+			ui::EditSetting({ "skin-ambient-tint", { .label = "Ambient Tint (linear RGB)" } }, tint, settings::Float3{ 1, 1, 1 });
+			if (enabled != ambient.enabled || intensity != ambient.intensity || tint != ambient.tint)
+				engine::SetSkinAmbientSettings(enabled, intensity, tint);
+			dmui::ui::Text("Skin Ambient CPU binding: %s", ambient.status);
 		}
 
 		settings::SettingsEdit edit{ *this };

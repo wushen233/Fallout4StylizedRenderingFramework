@@ -1803,7 +1803,12 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 				ssgiAlbedo,
 				color,
 				secondaryTexture.Sample(secondarySampler, uv).w,
-				ambientResponse) +
+				ambientResponse
+#		ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
+				,
+				CharacterSkinCompositeSettings(position.xy, VPOSOffset[0].xy, typeTexture.Load(int3(int2(position.xy), 0)).w)
+#		endif
+					) +
 	        ssgiSpecular;
 #	endif
 

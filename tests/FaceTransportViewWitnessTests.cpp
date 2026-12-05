@@ -682,6 +682,50 @@ int main(int a_argc, char** a_argv)
 	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 0.5f, 1, 1, skin);
 	context->PSSetShader(ambientPs.get(), nullptr, 0);
 
+	const auto hairCode = compileDrawStage("HairRampPrototypePS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> hairPs;
+	assert(SUCCEEDED(device->CreatePixelShader(hairCode->GetBufferPointer(), hairCode->GetBufferSize(), nullptr, hairPs.put())));
+	context->PSSetShader(hairPs.get(), nullptr, 0);
+	constexpr float hairClass = 1.0f / 255.0f;
+	ambientDraw(adjusted, nullptr, nullptr, 0, unchangedLighting, 0.25f, 1, 0, hairClass);
+	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 0.25f, 1, 0, skin);
+	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.125f, 0.375f, 0.75f, 0.375f }, 0.25f, 1, 0, hairClass);
+	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 0.75f, 1, 0, hairClass);
+	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.0f, 0.0f, 0.0f, 0.375f }, 0.25f, 0, 0, hairClass);
+	context->PSSetShader(ambientPs.get(), nullptr, 0);
+
+	const auto ambientBindingCode = compileDrawStage("SkinAmbientBindingTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> ambientBindingPS;
+	assert(SUCCEEDED(device->CreatePixelShader(ambientBindingCode->GetBufferPointer(), ambientBindingCode->GetBufferSize(), nullptr, ambientBindingPS.put())));
+	D3D11_BUFFER_DESC ambientBindingDesc{};
+	ambientBindingDesc.ByteWidth = 48;
+	ambientBindingDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	winrt::com_ptr<ID3D11Buffer> ambientBindingBuffer;
+	assert(SUCCEEDED(device->CreateBuffer(&ambientBindingDesc, nullptr, ambientBindingBuffer.put())));
+	D3D11_SHADER_RESOURCE_VIEW_DESC ambientBindingView{};
+	ambientBindingView.Format = DXGI_FORMAT_R32G32B32A32_UINT;
+	ambientBindingView.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+	ambientBindingView.Buffer.NumElements = 3;
+	winrt::com_ptr<ID3D11ShaderResourceView> ambientBindingSrv;
+	assert(SUCCEEDED(device->CreateShaderResourceView(ambientBindingBuffer.get(), &ambientBindingView, ambientBindingSrv.put())));
+	std::array<UINT, 12> ambientBindingData{ 0x53414D31u, 1, 0, 0, 1, 1, 1, 1,
+		std::bit_cast<UINT>(1.0f), std::bit_cast<UINT>(0.5f), std::bit_cast<UINT>(1.0f), std::bit_cast<UINT>(0.5f) };
+	context->UpdateSubresource(ambientBindingBuffer.get(), 0, nullptr, ambientBindingData.data(), 0, 0);
+	auto* ambientBinding = ambientBindingSrv.get();
+	context->PSSetShaderResources(70, 1, &ambientBinding);
+	context->PSSetShader(ambientBindingPS.get(), nullptr, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.125f, 0.125f, 0.375f, 0.375f }, 1, 1, 0, skin);
+	ambientDraw(adjusted, nullptr, nullptr, 2, unchangedLighting, 1, 1, 0, skin);
+	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 1, 1, 0, hairClass);
+	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 1, 1, 1, skin);
+	ambientBindingData[0] = 0;
+	context->UpdateSubresource(ambientBindingBuffer.get(), 0, nullptr, ambientBindingData.data(), 0, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 1, 1, 0, skin);
+	ambientBinding = nullptr;
+	context->PSSetShaderResources(70, 1, &ambientBinding);
+	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 1, 1, 0, skin);
+	context->PSSetShader(ambientPs.get(), nullptr, 0);
+
 	// Model an upper-left 1x1 active region in a 4x4 allocation, with
 	// stale Face marker at x=1 just outside the active viewport.
 	td.Width = td.Height = 4;

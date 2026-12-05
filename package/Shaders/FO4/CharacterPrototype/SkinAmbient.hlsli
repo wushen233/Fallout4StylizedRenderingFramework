@@ -12,4 +12,26 @@ float3 CharacterSkinAmbientAddback(float3 fittedAmbient, bool classPreview, bool
 	return fittedAmbient * intensity * tint;
 }
 
+#ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
+Buffer<uint4> SkinCompositeAmbientData : register(t70);
+
+float4 CharacterSkinCompositeSettings(float2 pixel, float2 inverseExtent, float material)
+{
+	const float4 disabled = float4(1.0, 1.0, 1.0, -1.0);
+	uint count;
+	SkinCompositeAmbientData.GetDimensions(count);
+	if (count != 3 || material != 5.0 / 255.0)
+		return disabled;
+	const uint4 header = SkinCompositeAmbientData.Load(0);
+	const uint4 extent = SkinCompositeAmbientData.Load(1);
+	if (header.x != 0x53414D31 || header.y != 1 || any(header.zw != 0) ||
+		any(extent.zw == 0) || any(extent.zw > extent.xy) ||
+		any(!isfinite(pixel)) || any(pixel < 0.0) || any(pixel >= float2(extent.zw)) ||
+		any(!isfinite(inverseExtent)) ||
+		any(abs(inverseExtent * float2(extent.xy) - 1.0) * float2(extent.xy) > 0.125))
+		return disabled;
+	return asfloat(SkinCompositeAmbientData.Load(2));
+}
+#endif
+
 #endif

@@ -7,9 +7,11 @@
 #include "Utils/PerfUtils.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <utility>
 
 #ifdef TRACY_SUPPORT
@@ -53,6 +55,38 @@ namespace cs::render::profiling
 		{
 			static ProfilerState state;
 			return state;
+		}
+
+		std::mutex sampleMutex;
+		std::atomic_uint32_t sampleRemaining{};
+		std::array<BoundedSample, 600> samples;
+		std::uint32_t sampleCount{}, sampleWarmup{};
+		std::uint32_t compositeHistoryHead = UINT32_MAX;
+		double lastSampleTime{};
+
+		void CollectBoundedSample(ProfilerState& a_state)
+		{
+			if (!sampleRemaining.load(std::memory_order_relaxed))
+				return;
+			const std::scoped_lock lock(sampleMutex);
+			if (!sampleRemaining.load(std::memory_order_relaxed))
+				return;
+			const auto now = Util::GetNowSecs();
+			const auto interval = static_cast<float>((now - lastSampleTime) * 1000);
+			lastSampleTime = now;
+			const auto& results = a_state.profiler.GetResults();
+			const auto pass = std::ranges::find(results, "DeferredComposite", &Profiler::TimerResult::name);
+			const bool fresh = pass != results.end() && pass->valid && pass->historyHead != compositeHistoryHead;
+			if (fresh)
+				compositeHistoryHead = pass->historyHead;
+			if (sampleWarmup) {
+				--sampleWarmup;
+				return;
+			}
+			samples[sampleCount++] = { a_state.sequence.load(std::memory_order_relaxed), interval,
+				fresh ? a_state.profiler.GetCpuTotalTimeMs() : 0.0f, fresh ? a_state.profiler.GetTotalTimeMs() : 0.0f,
+				fresh ? pass->cpuTimeMs : 0.0f, fresh ? pass->gpuTimeMs : 0.0f, fresh };
+			sampleRemaining.fetch_sub(1, std::memory_order_relaxed);
 		}
 
 		// Rows of switched-off or suspended features read 0 instead of their last cost.
@@ -104,6 +138,7 @@ namespace cs::render::profiling
 			state.passStack.clear();
 		}
 		state.profiler.EndFrame();
+		CollectBoundedSample(state);
 		const bool wanted = state.profiler.IsActive();
 		if (wanted && state.device && !state.initialized) {
 			// Allocate timestamp queries only on the render thread while a consumer needs them.
@@ -225,6 +260,28 @@ namespace cs::render::profiling
 	std::span<const ShaderTiming> GetShaderTimings() noexcept
 	{
 		return State().shaderTimings;
+	}
+
+	bool StartBoundedSamples(std::uint32_t a_count) noexcept
+	{
+		if (!a_count || a_count > samples.size())
+			return false;
+		const std::scoped_lock lock(sampleMutex);
+		if (sampleRemaining.load(std::memory_order_relaxed))
+			return false;
+		sampleCount = 0;
+		sampleWarmup = 60;
+		lastSampleTime = 0;
+		compositeHistoryHead = UINT32_MAX;
+		KeepActive(a_count + sampleWarmup + 4);
+		sampleRemaining.store(a_count, std::memory_order_relaxed);
+		return true;
+	}
+
+	std::vector<BoundedSample> ReadBoundedSamples()
+	{
+		const std::scoped_lock lock(sampleMutex);
+		return { samples.begin(), samples.begin() + sampleCount };
 	}
 
 	std::uint64_t FrameSequence() noexcept

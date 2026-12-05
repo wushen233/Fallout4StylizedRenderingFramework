@@ -59,7 +59,9 @@ float4 AmbientTestPS(float4 position : SV_Position) : SV_Target0
 		0.375);
 }
 
+#define F4SRF_SKIN_COMPOSITE_AMBIENT 1
 #include "../package/Shaders/FO4/CharacterPrototype/SkinAmbient.hlsli"
+#undef F4SRF_SKIN_COMPOSITE_AMBIENT
 
 float4 SkinAmbientPrototypePS(float4 position : SV_Position) : SV_Target0
 {
@@ -151,4 +153,23 @@ float4 SkinDirectTestPS(float4 position : SV_Position) : SV_Target0
 					  PrototypeRadiance.rgb, PrototypeVisibility, PrototypeGeometryWeight) *
 					  PrototypeRadiance.w,
 		0.5);
+}
+
+#include "../package/Shaders/FO4/CharacterPrototype/HairDirect.hlsli"
+
+float4 HairRampPrototypePS(float4 position : SV_Position) : SV_Target0
+{
+	const float3 diffuse = float3(0.25, 0.5, 0.75);
+	const float3 ramp = CharacterHairDiffuseRamp(diffuse, TestMaterial, TestSsgiEnabled != 0,
+		TestInverseWidth, 0.5, 0.25, float3(0.5, 0.75, 1.0));
+	return float4(ramp * TestInverseHeight, 0.375);
+}
+
+float4 SkinAmbientBindingTestPS(float4 position : SV_Position) : SV_Target0
+{
+	const float4 settings = CharacterSkinCompositeSettings(position.xy + float2(TestPixelOffset, 0),
+		float2(TestInverseWidth, TestInverseHeight), TestMaterial);
+	return float4(CharacterSkinAmbientAddback(float3(0.25, 0.5, 0.75), settings.w >= 0,
+					  TestSsgiEnabled == 2, settings.w, settings.xyz),
+		0.375);
 }

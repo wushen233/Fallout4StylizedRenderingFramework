@@ -87,4 +87,13 @@ namespace cs::render::profiling
 	std::span<const ShaderTiming> GetShaderTimings() noexcept;
 	// Any thread.
 	std::uint64_t FrameSequence() noexcept;
+
+	struct BoundedSample
+	{
+		std::uint64_t sequence{};
+		float intervalMs{}, profiledCpuMs{}, profiledGpuMs{}, compositeCpuMs{}, compositeGpuMs{};
+		bool compositeSample{};
+	};
+	bool StartBoundedSamples(std::uint32_t a_count) noexcept;
+	std::vector<BoundedSample> ReadBoundedSamples();
 }

@@ -13,6 +13,7 @@
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjectionInternal.h"
 #include "Render/SharedData.h"
+#include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
 
@@ -897,6 +898,7 @@ namespace cs::engine
 		if (!a_context || !bound || bound->target != ShaderInjectionTarget::kBsdfComposite)
 			return;
 		const util::ScopedValue scope{ t_activeVariant, bound->pixelVariant.get() };
+		BindSkinCompositeAmbient(a_context);
 		// The enclosing composite path only adds the Face receiver callback.
 		for (const auto& bind : bound->published->binds) {
 			if (bind.owner && bind.owner->GetName() == "FaceSDF" && bind.owner->IsEnabled() &&
@@ -906,18 +908,44 @@ namespace cs::engine
 		}
 	}
 
-	bool IsActualFaceSdfCompositeShader(ID3D11DeviceContext* a_context) noexcept
+	static bool IsActualCompositeVariant(ID3D11DeviceContext* a_context, const char* a_define) noexcept
 	{
 		const auto* bound = FindBoundPixelBinding();
 		if (!a_context || !t_bindings || t_bindings->GetStage() != ShaderStage::kPixel ||
 			!bound || !bound->replaced.pixel || bound->target != ShaderInjectionTarget::kBsdfComposite ||
-			t_activeVariant != bound->pixelVariant.get() || !bound->pixelVariant->effectiveDefines.contains("FACE_SDF_COMPOSITE_AMBIENT"))
+			t_activeVariant != bound->pixelVariant.get() || !bound->pixelVariant->effectiveDefines.contains(a_define))
 			return false;
 		winrt::com_ptr<ID3D11PixelShader> actual;
 		winrt::com_ptr<ID3D11ClassInstance> instance;
 		UINT count = 1;
 		a_context->PSGetShader(actual.put(), instance.put(), &count);
 		return count == 0 && !instance && actual.get() == reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
+	}
+
+	bool IsActualFaceSdfCompositeShader(ID3D11DeviceContext* a_context) noexcept
+	{
+		return IsActualCompositeVariant(a_context, "FACE_SDF_COMPOSITE_AMBIENT");
+	}
+
+	bool IsActualSkinAmbientCompositeShader(ID3D11DeviceContext* a_context) noexcept
+	{
+		return IsActualCompositeVariant(a_context, "F4SRF_SKIN_COMPOSITE_AMBIENT");
+	}
+
+	bool BindScopedSkinAmbientSlot(ID3D11DeviceContext* a_context, ID3D11ShaderResourceView* a_view) noexcept
+	{
+		if (!t_bindings || !a_context || t_bindings->GetStage() != ShaderStage::kPixel || !a_view)
+			return false;
+		const auto slot = render::kSkinCompositeAmbientSlot.first;
+		winrt::com_ptr<ID3D11ShaderResourceView> before;
+		a_context->PSGetShaderResources(slot, 1, before.put());
+		if (before)
+			return false;
+		t_bindings->Capture(a_context, ShaderResourceType::kShaderResource, slot, true);
+		a_context->PSSetShaderResources(slot, 1, &a_view);
+		winrt::com_ptr<ID3D11ShaderResourceView> after;
+		a_context->PSGetShaderResources(slot, 1, after.put());
+		return after.get() == a_view;
 	}
 
 	ID3D11PixelShader* GetActualSkinReceiverShader(ID3D11DeviceContext* a_context) noexcept

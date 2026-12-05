@@ -13,6 +13,7 @@
 #include "Render/FaceTransportPublicationContract.h"
 #include "Render/FaceTransportViewWitness.h"
 #include "Render/FrameBindings.h"
+#include "Render/FrameProfiler.h"
 #include "Render/RenderExtents.h"
 #include "Render/RenderHooks.h"
 #include "Render/RuntimeCallback.h"
@@ -79,12 +80,28 @@ namespace cs::engine
 		};
 		std::mutex g_previewStatusMutex;
 		std::uint64_t g_nextPreviewRevision{};
+		std::atomic<std::shared_ptr<const SkinAmbientSettings>> g_skinAmbientRequest;
+		std::atomic_uint64_t g_skinAmbientBound{};
+		std::atomic<const char*> g_skinAmbientStatus{ "disabled" };
+		struct SkinCompositePublication
+		{
+			std::uint32_t frame{};
+			std::uint64_t epoch{}, generation{};
+			ID3D11DeviceContext* context{};
+			ID3D11Device* device{};
+			face_transport::ViewWitness producer;
+			std::shared_ptr<const SkinAmbientSettings> request;
+			UINT width{}, height{};
+		};
+		thread_local SkinCompositePublication t_skinComposite;
 		SkinLightingDrawStatus g_previewStatus;
 		std::atomic<std::shared_ptr<const SkinLightingRequest>> g_skinLightingRequest;
 
 		void RetirePreviewStatus() noexcept
 		{
 			const std::scoped_lock lock(g_previewStatusMutex);
+			if (!g_previewStatus.requestedMode)
+				return;
 			g_previewStatus.retired = true;
 			g_previewStatus.effectiveMode = 0;
 		}
@@ -243,6 +260,7 @@ namespace cs::engine
 		{
 			g_compositeInside = false;
 			g_compositeFace.key = {};
+			t_skinComposite = {};
 		}
 
 		void BeginFaceTransportLighting()
@@ -361,6 +379,7 @@ namespace cs::engine
 
 		void BeginPrepass()
 		{
+			t_skinComposite = {};
 			g_compositeFace.key = {};
 			g_exactWriterOwner.store(0, std::memory_order_release);
 			const auto* graphics = GetGraphicsState();
@@ -1109,6 +1128,18 @@ namespace cs::engine
 			HookPriority::EnclosingPre);
 		const bool post = RegisterPostDeferredLightsImpl([] {
 			if (t_skinLightingDepth && --t_skinLightingDepth == 0) {
+				t_skinComposite = {};
+				const auto ambient = g_skinAmbientRequest.load(std::memory_order_acquire);
+				if (ambient && ambient->enabled && t_skinView.phase == SkinPhase::kLighting &&
+					!t_skinView.nested && t_skinView.frame == GetFrameCount() && t_skinView.markers) {
+					const auto entry = std::ranges::find_if(g_entries, [](const Entry& e) {
+						return e.target.coveragePreview && e.owner->IsEnabled() && e.ready && e.texture &&
+						       e.texture->srv.get() == t_skinView.markers.get() && e.resourceGeneration == t_skinView.generation;
+					});
+					if (entry != g_entries.end())
+						t_skinComposite = { t_skinView.frame, t_skinView.epoch, t_skinView.generation, t_skinView.context,
+							t_skinView.device, t_skinView.producer, ambient, entry->texture->desc.Width, entry->texture->desc.Height };
+				}
 				t_skinView.phase = SkinPhase::kRetired;
 				RetirePreviewStatus();
 				t_skinView.markers = nullptr;
@@ -1846,6 +1877,102 @@ namespace cs::engine
 			RecordAmbientStage(AmbientStage::kRequested, 0);
 	}
 
+	void SetSkinAmbientSettings(bool a_enabled, float a_intensity, std::array<float, 3> a_tint)
+	{
+		g_skinAmbientStatus.store(a_enabled ? "awaiting_view" : "disabled", std::memory_order_relaxed);
+		g_skinAmbientRequest.store(a_enabled ? std::make_shared<const SkinAmbientSettings>(
+												   SkinAmbientSettings{ true, a_intensity, a_tint }) :
+											   nullptr,
+			std::memory_order_release);
+	}
+
+	SkinAmbientSettings GetSkinAmbientSettings() noexcept
+	{
+		const auto request = g_skinAmbientRequest.load(std::memory_order_acquire);
+		auto state = request ? *request : SkinAmbientSettings{};
+		state.status = request ? g_skinAmbientStatus.load(std::memory_order_relaxed) : "disabled";
+		state.boundCount = g_skinAmbientBound.load(std::memory_order_relaxed);
+		return state;
+	}
+
+	void BindSkinCompositeAmbient(ID3D11DeviceContext* a_context) noexcept
+	{
+		const auto request = g_skinAmbientRequest.load(std::memory_order_acquire);
+		if (!request || !request->enabled || !g_compositeInside)
+			return;
+		if (!IsActualSkinAmbientCompositeShader(a_context))
+			return;
+		const auto& view = t_skinComposite;
+		const auto reject = [](const char* a_result) { g_skinAmbientStatus.store(a_result, std::memory_order_relaxed); };
+		if (!view.epoch || view.request != request || view.frame != GetFrameCount() || view.context != a_context || view.device != GetDevice())
+			return reject("publication_rejected");
+		const auto live = std::ranges::find_if(g_entries, [&](const Entry& e) {
+			return e.target.coveragePreview && e.owner->IsEnabled() && e.ready && e.resourceGeneration == view.generation &&
+			       e.frameSerial == view.frame && e.device == view.device;
+		});
+		if (live == g_entries.end())
+			return reject("generation_rejected");
+		const auto at = [&](UINT a_slot) {
+			winrt::com_ptr<ID3D11ShaderResourceView> resource;
+			a_context->PSGetShaderResources(a_slot, 1, resource.put());
+			return resource;
+		};
+		const auto identity = [&](ID3D11ShaderResourceView* a_srv) {
+			return face_transport::ShaderResourceIdentity(a_srv, view.width, view.height);
+		};
+		using RT = RE::BSGraphics::RenderTargetID;
+		const auto base = identity(at(0).get());
+		const auto material = identity(at(3).get());
+		const auto diffuse = identity(at(5).get());
+		const auto secondary = identity(at(6).get());
+		const auto nativeDepth = identity(GetSceneDepthSRV());
+		const auto canonical = at(17);
+		if (!base || base.get() != view.producer.resources[0].get() ||
+			!material || material.get() != view.producer.producerMRT3.get() ||
+			!diffuse || diffuse.get() != identity(GetRenderTargetSRV(RT::kDiffuseLight)).get() ||
+			!secondary || secondary.get() != identity(GetRenderTargetSRV(RT::kDiffuseSpecular)).get() ||
+			!nativeDepth || nativeDepth.get() != view.producer.resources[3].get() ||
+			!identity(canonical.get()) || canonical.get() != render::GetCanonicalSceneDepthSRV() ||
+			!identity(at(4).get()) || !identity(at(26).get()) || !identity(at(29).get()) || !at(27) || !at(28))
+			return reject("resource_rejected");
+		const auto raster = face_transport::ReadRasterMapping(a_context);
+		if (!face_transport::CompositeRasterMismatch(view.producer.mapping, raster, view.width, view.height).empty())
+			return reject("raster_rejected");
+		struct Constants
+		{
+			std::array<UINT, 4> header, extent;
+			std::array<float, 4> values;
+		};
+		static_assert(sizeof(Constants) == 48);
+		thread_local winrt::com_ptr<ID3D11Buffer> buffer;
+		thread_local winrt::com_ptr<ID3D11ShaderResourceView> srv;
+		winrt::com_ptr<ID3D11Device> owner;
+		if (buffer)
+			buffer->GetDevice(owner.put());
+		if (owner.get() != view.device || !srv) {
+			buffer = nullptr;
+			srv = nullptr;
+			D3D11_BUFFER_DESC desc{};
+			desc.ByteWidth = sizeof(Constants);
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			D3D11_SHADER_RESOURCE_VIEW_DESC resource{};
+			resource.Format = DXGI_FORMAT_R32G32B32A32_UINT;
+			resource.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+			resource.Buffer.NumElements = 3;
+			if (FAILED(view.device->CreateBuffer(&desc, nullptr, buffer.put())) ||
+				FAILED(view.device->CreateShaderResourceView(buffer.get(), &resource, srv.put())))
+				return reject("allocation_rejected");
+		}
+		const Constants data{ { 0x53414D31, 1, 0, 0 },
+			{ view.width, view.height, static_cast<UINT>(raster.viewport.Width), static_cast<UINT>(raster.viewport.Height) },
+			{ request->tint[0], request->tint[1], request->tint[2], request->intensity } };
+		a_context->UpdateSubresource(buffer.get(), 0, nullptr, &data, 0, 0);
+		if (!BindScopedSkinAmbientSlot(a_context, srv.get()))
+			return reject("slot_rejected");
+		g_skinAmbientBound.fetch_add(1, std::memory_order_relaxed);
+		reject("bound");
+	}
+
 	bool BindFaceSdfCompositeAmbient(ID3D11DeviceContext* a_context) noexcept
 	{
 		auto& snap = g_compositeFace;
@@ -1978,10 +2105,41 @@ namespace cs::engine
 			const auto params = Json::parse(a_params ? a_params : "{}");
 			if (!params.is_object())
 				return R"({"error":"Expected an object"})";
+			if (params.contains("profile")) {
+				if (params.size() != 1 || !params["profile"].is_number_integer())
+					return R"({"error":"Expected standalone integer profile request"})";
+				const auto count = params["profile"].get<std::int64_t>();
+				if (count < 0 || count > 600)
+					return R"({"error":"Expected profile sample count 0-600"})";
+				static thread_local std::string profileResponse;
+				if (count) {
+					profileResponse = Json{ { "started", render::profiling::StartBoundedSamples(static_cast<UINT>(count)) } }.dump();
+				} else {
+					auto samples = Json::array();
+					for (const auto& sample : render::profiling::ReadBoundedSamples())
+						samples.push_back({ sample.sequence, sample.intervalMs, sample.profiledCpuMs, sample.profiledGpuMs,
+							sample.compositeCpuMs, sample.compositeGpuMs, sample.compositeSample });
+					profileResponse = Json{ { "columns", { "sequence", "intervalMs", "profiledCpuMs", "profiledGpuMs", "compositeCpuMs", "compositeGpuMs", "validTimings" } },
+						{ "samples", std::move(samples) } }
+					                      .dump();
+				}
+				return profileResponse.c_str();
+			}
+			if (params.contains("ambient")) {
+				const auto& ambient = params["ambient"];
+				if (params.size() != 1 || !ambient.is_object() || !ambient.contains("enabled") || !ambient["enabled"].is_boolean())
+					return R"({"error":"Expected standalone ambient object with boolean enabled"})";
+				const auto intensity = ambient.value("intensity", 1.0f);
+				const auto tint = ambient.value("tint", std::array<float, 3>{ 1, 1, 1 });
+				if (!std::isfinite(intensity) || intensity < 0 || intensity > 2 ||
+					!std::ranges::all_of(tint, [](float v) { return std::isfinite(v) && v >= 0 && v <= 1; }))
+					return R"({"error":"Invalid ambient intensity or tint"})";
+				SetSkinAmbientSettings(ambient["enabled"].get<bool>(), intensity, tint);
+			}
 			for (const auto& [key, value] : params.items())
-				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint" && key != "policy")
+				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint" && key != "policy" && key != "ambient")
 					return R"({"error":"Unknown parameter"})";
-			if (!params.empty()) {
+			if (!params.empty() && !params.contains("ambient")) {
 				if (!params.contains("mode") || !params["mode"].is_number_integer())
 					return R"({"error":"Expected integer mode 0-3"})";
 				const auto mode = params["mode"].get<std::int64_t>();
@@ -2028,7 +2186,10 @@ namespace cs::engine
 			Json counts = Json::object();
 			for (std::size_t i = 0; i < names.size(); ++i)
 				counts[names[i]] = g_skinResults[i].load(std::memory_order_relaxed);
+			const auto ambient = GetSkinAmbientSettings();
 			response = Json{
+				{ "ambient", { { "enabled", ambient.enabled }, { "intensity", ambient.intensity }, { "tint", ambient.tint },
+								 { "boundCount", ambient.boundCount }, { "status", ambient.status } } },
 				{ "bindingLastResult", names[static_cast<std::size_t>(g_skinLast.load(std::memory_order_acquire))] },
 				{ "bindingResultCounts", std::move(counts) },
 				{ "nativeRestored", g_skinRestored.load(std::memory_order_relaxed) },
@@ -2043,7 +2204,7 @@ namespace cs::engine
 				{ "evidence", status.nativeRouteReturned ? "nativeScopeReturned" : status.scopeBound ? "bindingOpened" :
 																									   "none" },
 				{ "scopeResult", names[static_cast<std::size_t>(status.lastResult)] },
-				{ "previewAuthorized", status.authorizedMode >= 2 }, { "writerVerified", false }, { "veto", static_cast<unsigned>(GetSkinLightingVeto()) }
+				{ "previewAuthorized", !status.retired && status.authorizedMode >= 2 }, { "writerVerified", false }, { "veto", static_cast<unsigned>(GetSkinLightingVeto()) }
 			}.dump();
 			return response.c_str();
 		} catch (...) {

@@ -8,6 +8,9 @@
 #include "FO4/FO4ShaderData.hlsli"
 #include "FO4/FaceSDF/StylizedAmbient.hlsli"
 #include "FO4/ScreenSpaceGI/Contracts.hlsli"
+#ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
+#	include "FO4/CharacterPrototype/SkinAmbient.hlsli"
+#endif
 
 namespace ScreenSpaceGI
 {
@@ -26,7 +29,12 @@ namespace ScreenSpaceGI
 
 	// Upstream d330bf12d DeferredCompositeCS.hlsl:46-56,123-180.
 	float3 ComposeDiffuse(float2 screenPosition, float3 viewPosition, float3x3 viewToWorld,
-		float3 albedo, float3 diffuseColor, float vertexAOStore, FaceSdfAmbientResponse response)
+		float3 albedo, float3 diffuseColor, float vertexAOStore, FaceSdfAmbientResponse response
+#ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
+		,
+		float4 skinAmbient
+#endif
+	)
 	{
 		[branch] if (!Enabled) return diffuseColor;
 		int3 texel = int3(int2(screenPosition), 0);
@@ -57,8 +65,11 @@ namespace ScreenSpaceGI
 		directionalAmbientColor *= maxScale;
 		diffuseColor = max(0.0, diffuseColor - directionalAmbientColor);
 		diffuseColor *= sqrt(multiBounceSSGIAo);
-		const float3 addback = FaceSdfAmbientAddback(directionalAmbientColor, dalcReference * maxScale, lowDirectionalReference * maxScale, response,
+		float3 addback = FaceSdfAmbientAddback(directionalAmbientColor, dalcReference * maxScale, lowDirectionalReference * maxScale, response,
 			albedo, probeScale, maxScale, nativeIrradiance, dalcIrradiance, lowDirectionalIrradiance);
+#ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
+		addback = CharacterSkinAmbientAddback(addback, skinAmbient.w >= 0.0, response.accepted, skinAmbient.w, skinAmbient.xyz);
+#endif
 		diffuseColor += addback * multiBounceSSGIAo;
 		diffuseColor += ssgiIl * linAlbedo;
 		return diffuseColor;
@@ -68,7 +79,12 @@ namespace ScreenSpaceGI
 		float3 albedo, float3 diffuseColor, float vertexAOStore)
 	{
 		const FaceSdfAmbientResponse nativeResponse = { false, 1.0, 1.0, 1.0, 1.0 };
-		return ComposeDiffuse(screenPosition, viewPosition, viewToWorld, albedo, diffuseColor, vertexAOStore, nativeResponse);
+		return ComposeDiffuse(screenPosition, viewPosition, viewToWorld, albedo, diffuseColor, vertexAOStore, nativeResponse
+#ifdef F4SRF_SKIN_COMPOSITE_AMBIENT
+			,
+			float4(1.0, 1.0, 1.0, -1.0)
+#endif
+		);
 	}
 
 	// Upstream d330bf12d DeferredCompositeCS.hlsl:58-76,273-289.

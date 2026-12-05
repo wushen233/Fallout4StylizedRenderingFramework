@@ -146,6 +146,17 @@ namespace cs::engine
 	void StageFaceSdfShadowReceiver(ID3D11DeviceContext* a_context) noexcept;
 	std::uint64_t FaceSdfShadowBindingsSucceeded() noexcept;
 	void SetFaceSdfCompositeAmbient(std::array<float, 4> a_values) noexcept;
+	struct SkinAmbientSettings
+	{
+		bool enabled{};
+		float intensity{ 1.0f };
+		std::array<float, 3> tint{ 1.0f, 1.0f, 1.0f };
+		std::uint64_t boundCount{};
+		const char* status{ "disabled" };
+	};
+	void SetSkinAmbientSettings(bool, float, std::array<float, 3>);
+	[[nodiscard]] SkinAmbientSettings GetSkinAmbientSettings() noexcept;
+	void BindSkinCompositeAmbient(ID3D11DeviceContext*) noexcept;
 	bool BindFaceSdfCompositeAmbient(ID3D11DeviceContext* a_context) noexcept;
 	void RequestFaceSdfMainWitness() noexcept;
 	void StageFaceSdfMainWitness(ID3D11DeviceContext* a_context) noexcept;

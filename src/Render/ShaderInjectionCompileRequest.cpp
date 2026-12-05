@@ -73,6 +73,7 @@ namespace cs::engine
 				a_nativeDescriptor == 0x01200202u)
 				defines->emplace("F4SRF_SKIN_DIRECTIONAL_RECEIVER", "1");
 		}
+		const bool skinAmbientRequested = defines->erase("F4SRF_SKIN_AMBIENT_REQUEST") != 0;
 		const bool substrateActive = !defines->empty();
 		ShaderVariantCompilationDescriptor request{
 			.sourcePath = a_family.sourcePath,
@@ -103,6 +104,11 @@ namespace cs::engine
 			request.defines.contains("SSGI") && request.defines.contains("BSDFCOMPOSITE_PS_2D_ACCUMULATOR") &&
 			request.defines.contains("COMPOSITE_MATERIAL_5"))
 			request.defines.emplace("FACE_SDF_COMPOSITE_AMBIENT", "1");
+		if (skinAmbientRequested && a_runtime == GameRuntime::kOG && a_stage == ShaderStage::kPixel &&
+			a_target.id == ShaderInjectionTarget::kBsdfComposite && request.defines.contains("SSGI") &&
+			request.defines.contains("BSDFCOMPOSITE_PS_2D_ACCUMULATOR") &&
+			request.defines.contains("COMPOSITE_MATERIAL_5") && request.defines.at("COMPOSITE_MATERIAL_5") != "0")
+			request.defines.emplace("F4SRF_SKIN_COMPOSITE_AMBIENT", "1");
 		if (a_error)
 			a_error->clear();
 		return request;
