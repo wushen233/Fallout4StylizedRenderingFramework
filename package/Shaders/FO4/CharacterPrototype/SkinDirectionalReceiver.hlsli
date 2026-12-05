@@ -22,7 +22,7 @@ cbuffer SkinDirectionalReceiver : register(b13)
 float3 CharacterHairDirectionalDiffuse(float3 nativeDirect, float2 position, float material, float nativeHairIntensity)
 {
 	const bool authorized = HairPreviewHeader.x == 0x48414931 &&
-		all(position >= 0.0) && all(position < float2(SkinActiveExtent)) && all(SkinActiveExtent <= SkinAllocation);
+	                        all(position >= 0.0) && all(position < float2(SkinActiveExtent)) && all(SkinActiveExtent <= SkinAllocation);
 	return CharacterHairDiffuseRamp(nativeDirect, material, authorized, nativeHairIntensity,
 		HairPreviewSettings.x, HairPreviewSettings.y, asfloat(HairPreviewHeader.yzw));
 }
