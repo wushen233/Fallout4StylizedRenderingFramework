@@ -39,6 +39,8 @@ namespace cs::features
 			CaptureTarget target = CaptureTarget::kEngineD3D11;
 			std::uint32_t frames = 1;
 			bool characterInspector = false;
+			bool cpuCallstacks = false;
+			bool fullCpuCallstacks = false;
 		};
 
 		struct CaptureCompletion
@@ -126,6 +128,7 @@ namespace cs::features
 			std::uint32_t countBefore{};
 			std::uint32_t remaining{};
 			bool started = false;
+			std::optional<std::array<std::uint32_t, 2>> previousCallstackOptions;
 		};
 
 		// Inactivity window: a file still growing keeps the wait alive.
@@ -141,6 +144,8 @@ namespace cs::features
 			std::chrono::steady_clock::time_point lastChange;
 		};
 
+		[[nodiscard]] bool ApplyCallstackOptions(ActiveCapture&);
+		void RestoreCallstackOptions(ActiveCapture&);
 		void Complete(CaptureCompletion a_completion);
 
 		// Not shared: skips presets, A/B and Remote Control.

@@ -399,6 +399,8 @@ namespace cs::features
 				std::format("frames must be {}-{}", renderdoc::kMinCaptureFrameCount, renderdoc::kMaxCaptureFrameCount),
 				{} });
 		}
+		if (a_request.cpuCallstacks && (a_request.target != CaptureTarget::kEngineD3D11 || a_request.frames != 1))
+			return std::unexpected(CaptureRefusal{ "CPU callstacks require a single Engine D3D11 frame", {} });
 		auto binding = GetCaptureBinding(a_request.target);
 		if (!binding.device || !binding.window) {
 			return std::unexpected(CaptureRefusal{
@@ -447,6 +449,46 @@ namespace cs::features
 		_observers.Notify(a_completion);
 	}
 
+	bool RenderDoc::ApplyCallstackOptions(ActiveCapture& a_capture)
+	{
+		if (!a_capture.request.cpuCallstacks)
+			return true;
+		if (_api->IsFrameCapturing())
+			return false;
+		constexpr auto stacks = eRENDERDOC_Option_CaptureCallstacks;
+		constexpr auto actions = eRENDERDOC_Option_CaptureCallstacksOnlyActions;
+		const std::array previous{ _api->GetCaptureOptionU32(stacks), _api->GetCaptureOptionU32(actions) };
+		if (previous[0] > 1 || previous[1] > 1)
+			return false;
+		a_capture.previousCallstackOptions = previous;
+		const std::uint32_t onlyActions = a_capture.request.fullCpuCallstacks ? 0u : 1u;
+		const bool setActions = _api->SetCaptureOptionU32(actions, onlyActions) != 0;
+		const bool setStacks = _api->SetCaptureOptionU32(stacks, 1) != 0;
+		const auto effectiveStacks = _api->GetCaptureOptionU32(stacks);
+		const auto effectiveActions = _api->GetCaptureOptionU32(actions);
+		const bool confirmed = setActions && setStacks && effectiveStacks == 1 && effectiveActions == onlyActions;
+		L->info("Capture {} CPU callstack options: confirmed={} capture_callstacks={} only_actions={}",
+			a_capture.id, confirmed, effectiveStacks, effectiveActions);
+		if (!confirmed)
+			RestoreCallstackOptions(a_capture);
+		return confirmed;
+	}
+
+	void RenderDoc::RestoreCallstackOptions(ActiveCapture& a_capture)
+	{
+		if (!a_capture.previousCallstackOptions)
+			return;
+		const auto previous = *a_capture.previousCallstackOptions;
+		a_capture.previousCallstackOptions.reset();
+		constexpr auto stacks = eRENDERDOC_Option_CaptureCallstacks;
+		constexpr auto actions = eRENDERDOC_Option_CaptureCallstacksOnlyActions;
+		const bool restoredStacks = _api->SetCaptureOptionU32(stacks, previous[0]) != 0;
+		const bool restoredActions = _api->SetCaptureOptionU32(actions, previous[1]) != 0;
+		if (!restoredStacks || !restoredActions || _api->GetCaptureOptionU32(stacks) != previous[0] ||
+			_api->GetCaptureOptionU32(actions) != previous[1])
+			L->warn("Capture {} could not restore RenderDoc CPU callstack options", a_capture.id);
+	}
+
 	void RenderDoc::OnGameFramePresented()
 	{
 		if (!_api)
@@ -458,7 +500,10 @@ namespace cs::features
 				return;
 			auto& capture = *_active;
 			auto* device = capture.binding.device.get();
-			if (!capture.started) {
+			if (!capture.started && !ApplyCallstackOptions(capture)) {
+				failure = CaptureCompletion{ capture.id, capture.request.target, capture.request.frames, {}, "RenderDoc CPU callstack options were not applied" };
+				_active.reset();
+			} else if (!capture.started) {
 				capture.countBefore = _captures.Count();
 				capture.remaining = capture.request.frames;
 				capture.started = true;
@@ -466,24 +511,33 @@ namespace cs::features
 				if (capture.request.target == CaptureTarget::kEngineD3D11 && _d3d12TargetAvailable.load(std::memory_order_acquire))
 					capture.binding.window = nullptr;
 				_api->StartFrameCapture(device, capture.binding.window);
-				cs::engine::character_inspector::BeginCaptureFrame(capture.id);
-				return;
-			}
-			cs::engine::character_inspector::EndCaptureFrame(capture.id);
-			if (!_api->EndFrameCapture(device, capture.binding.window)) {
-				failure = CaptureCompletion{ capture.id, capture.request.target, capture.request.frames, {}, "RenderDoc could not end the capture" };
-				_active.reset();
-			} else if (--capture.remaining) {
-				_api->StartFrameCapture(device, capture.binding.window);
+				if (capture.request.cpuCallstacks && !_api->IsFrameCapturing()) {
+					failure = CaptureCompletion{ capture.id, capture.request.target, capture.request.frames, {}, "RenderDoc did not start the CPU callstack capture" };
+					RestoreCallstackOptions(capture);
+					_active.reset();
+				} else {
+					cs::engine::character_inspector::BeginCaptureFrame(capture.id);
+					return;
+				}
 			} else {
-				_awaited = AwaitedFiles{
-					.id = capture.id,
-					.request = capture.request,
-					.countBefore = capture.countBefore,
-					.files = std::vector<renderdoc::CaptureFile>(capture.request.frames),
-					.lastChange = std::chrono::steady_clock::now()
-				};
-				_active.reset();
+				cs::engine::character_inspector::EndCaptureFrame(capture.id);
+				if (!_api->EndFrameCapture(device, capture.binding.window)) {
+					failure = CaptureCompletion{ capture.id, capture.request.target, capture.request.frames, {}, "RenderDoc could not end the capture" };
+					RestoreCallstackOptions(capture);
+					_active.reset();
+				} else if (--capture.remaining) {
+					_api->StartFrameCapture(device, capture.binding.window);
+				} else {
+					_awaited = AwaitedFiles{
+						.id = capture.id,
+						.request = capture.request,
+						.countBefore = capture.countBefore,
+						.files = std::vector<renderdoc::CaptureFile>(capture.request.frames),
+						.lastChange = std::chrono::steady_clock::now()
+					};
+					RestoreCallstackOptions(capture);
+					_active.reset();
+				}
 			}
 		}
 		if (failure)
@@ -539,7 +593,7 @@ namespace cs::features
 			return;
 		}
 		const auto frameCount = _settings.captureFrameCount;
-		const auto request = RequestCapture({ _settings.captureTarget, static_cast<std::uint32_t>(frameCount) });
+		const auto request = RequestCapture({ .target = _settings.captureTarget, .frames = static_cast<std::uint32_t>(frameCount), .cpuCallstacks = _settings.captureCpuCallstacks, .fullCpuCallstacks = _settings.captureFullCpuCallstacks });
 		if (!request) {
 			L->warn("RenderDoc capture aborted: {}", request.error().message);
 			cs::Menu::ShowToast(
@@ -678,6 +732,9 @@ namespace cs::features
 			field(&Settings::captureFolder, { .label = "Capture folder" });
 
 			field(&Settings::captureFrameCount);
+			field(&Settings::captureCpuCallstacks, { .label = "Capture CPU Callstacks" });
+			if (_settings.captureCpuCallstacks)
+				field(&Settings::captureFullCpuCallstacks, { .label = "Include non-action API calls" });
 			dmui::ui::TextDisabled("Required free space: %llu MiB.",
 				renderdoc::RequiredSpaceBytes(_live.Draft().captureFrameCount) / (1024 * 1024));
 

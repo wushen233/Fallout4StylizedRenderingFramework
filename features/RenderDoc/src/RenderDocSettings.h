@@ -23,6 +23,8 @@ namespace cs::features::renderdoc_settings
 		std::string dllPath = "";
 		std::string captureFolder = "";
 		int captureFrameCount = 1;
+		bool captureCpuCallstacks = false;
+		bool captureFullCpuCallstacks = false;
 		CaptureTarget captureTarget = CaptureTarget::kEngineD3D11;
 		// Suggested host defaults. Host overrides are authoritative.
 		std::string captureHotkey = "F11";
@@ -34,6 +36,8 @@ namespace cs::features::renderdoc_settings
 			settings::Field{ "dll_path", "Path to renderdoc.dll; empty uses the registered RenderDoc installation, then %ProgramFiles%\\RenderDoc\\renderdoc.dll.", &Settings::dllPath, {}, settings::ApplyTiming::kNextLaunch }.Help("Empty uses the installed RenderDoc."),
 			settings::Field{ "capture_folder", "Capture folder; empty uses captures beside the F4SE log, with environment variables expanded.", &Settings::captureFolder },
 			settings::Field{ "Capture Frame Count", "Consecutive frames per capture; 1 uses a normal capture, higher counts use multi-frame capture.", &Settings::captureFrameCount, settings::Range{ renderdoc::kMinCaptureFrameCount, renderdoc::kMaxCaptureFrameCount } },
+			settings::Field{ "capture_cpu_callstacks", "Collect CPU callstacks for a single Engine D3D11 frame.", &Settings::captureCpuCallstacks },
+			settings::Field{ "capture_full_cpu_callstacks", "Include non-action API calls in the CPU callstack capture.", &Settings::captureFullCpuCallstacks },
 			settings::ChoiceField{ "capture_target", "Capture API: engine_d3d11 or temporal_d3d12.", &Settings::captureTarget, kCaptureTargets },
 			settings::Field{ "capture_hotkey", "Suggested capture binding; the host's saved override takes precedence.", &Settings::captureHotkey },
 			settings::Field{ "multi_capture_hotkey", "Alternate capture binding using the same configured frame count; the host's saved override takes precedence.", &Settings::multiCaptureHotkey } }
