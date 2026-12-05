@@ -1,7 +1,9 @@
 #include "Render/PrepassExtraTargets.h"
 
+#include "BuildIdentity.h"
 #include "Log.h"
 #include "LogThrottle.h"
+#include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
 #include "Render/EffectDecalShaderMetadata.h"
 #include "Render/Engine.h"
@@ -18,6 +20,7 @@
 #include "Render/SharedData.h"
 #include "Render/SubstrateSlots.h"
 #include "Utils/CSBuffer.h"
+#include <nlohmann/json.hpp>
 
 #include <d3d11.h>
 #include <winrt/base.h>
@@ -70,6 +73,7 @@ namespace cs::engine
 			unsigned depth{};
 			bool eligible{}, flushed{}, observed{};
 			std::optional<skin_lighting::ScopedReceiverBindings> bindings;
+			std::optional<render::annotation::ScopedEvent> annotation;
 		};
 		thread_local NativeSkinRoute t_nativeSkin;
 		std::atomic<std::shared_ptr<const skin_lighting::ReceiverConstants>> g_skinLightingRequest;
@@ -1215,6 +1219,7 @@ namespace cs::engine
 			return;
 		auto& route = t_nativeSkin;
 		route.bindings.reset();
+		route.annotation.reset();
 		if (++route.depth == 1) {
 			route.eligible = a_triShape && t_skinView.phase == SkinPhase::kLighting;
 			route.flushed = false;
@@ -1231,6 +1236,7 @@ namespace cs::engine
 			return;
 		if (!a_graphics || std::exchange(route.flushed, true)) {
 			route.bindings.reset();
+			route.annotation.reset();
 			route.eligible = false;
 		}
 	}
@@ -1244,6 +1250,8 @@ namespace cs::engine
 		// scope for disabled binding/restore while collecting association.
 		StageSkinLightingDraw(a_context, route.bindings, nullptr);
 		route.observed = route.bindings.has_value();
+		if (route.bindings && route.bindings->Bound())
+			route.annotation.emplace("F4SRF Skin receiver b13/t69 (Valid=0)", false);
 	}
 
 	void EndNativeSkinReceiverRoute(bool a_normalReturn) noexcept
@@ -1257,6 +1265,7 @@ namespace cs::engine
 				FinishSkinLightingDraw(route.bindings && route.bindings->Bound());
 			}
 			route.bindings.reset();
+			route.annotation.reset();
 			route.eligible = false;
 		}
 	}
@@ -1825,4 +1834,72 @@ namespace cs::engine
 		return entry.ready ? entry.texture->srv.get() : nullptr;
 	}
 
+}
+
+// Harness calls these exports on the game thread; they never access the GPU.
+namespace cs::engine
+{
+	extern "C" __declspec(dllexport) const char* F4SRF_TestSkinNprV1(const char* a_params) noexcept
+	{
+		try {
+			wchar_t enabled[2]{};
+			if (GetEnvironmentVariableW(L"F4SRF_TEST_API", enabled, 2) != 1 || enabled[0] != L'1' || !g_skinLightingLifecycle)
+				return R"({"error":"Skin test API is disabled"})";
+			using Json = nlohmann::json;
+			const auto params = Json::parse(a_params ? a_params : "{}");
+			if (!params.is_object())
+				return R"({"error":"Expected an object"})";
+			for (const auto& [key, value] : params.items())
+				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint")
+					return R"({"error":"Unknown parameter"})";
+			if (!params.empty()) {
+				if (!params.contains("mode") || !params["mode"].is_number_integer())
+					return R"({"error":"Expected integer mode 0-3"})";
+				const auto mode = params["mode"].get<std::int64_t>();
+				if (mode < 0 || mode > 3)
+					return R"({"error":"Invalid mode"})";
+				const bool hard = mode == 3;
+				skin_lighting::ReceiverConstants request{};
+				request.mode = static_cast<unsigned>(mode);
+				request.ramp = hard ? std::array{ 0.50f, 0.01f, 1.35f, 0.05f } : std::array{ 0.40f, 0.20f, 1.0f, 0.10f };
+				request.lightTint = hard ? std::array{ 1.0f, 0.81f, 0.58f, 0.0f } : std::array{ 1.0f, 0.93f, 0.83f, 0.0f };
+				request.shadowTint = hard ? std::array{ 0.54f, 0.30f, 0.63f, 0.0f } : std::array{ 0.86f, 0.59f, 0.75f, 0.0f };
+				const auto read = [&](const char* a_key, auto& a_target, std::size_t a_count) {
+					const auto it = params.find(a_key);
+					if (it == params.end())
+						return true;
+					if (!it->is_array() || it->size() != a_count)
+						return false;
+					for (std::size_t i = 0; i < a_count; ++i) {
+						const float min = a_count == 4 && i == 1 ? 0.001f : 0.0f;
+						const float max = a_count == 4 && i == 2 ? 4.0f : 1.0f;
+						if (!(*it)[i].is_number())
+							return false;
+						const auto value = (*it)[i].get<float>();
+						if (!std::isfinite(value) || value < min || value > max)
+							return false;
+						a_target[i] = value;
+					}
+					return true;
+				};
+				if (!read("ramp", request.ramp, 4) || !read("lightTint", request.lightTint, 3) ||
+					!read("shadowTint", request.shadowTint, 3))
+					return R"({"error":"Invalid ramp or tint"})";
+				SetSkinLightingRequest(request);
+			}
+			const auto request = g_skinLightingRequest.load(std::memory_order_acquire);
+			const auto status = GetSkinLightingDrawStatus();
+			static thread_local std::string response;
+			response = Json{
+				{ "build", CS_BUILD_DESCRIBE }, { "commit", CS_BUILD_GIT_SHA },
+				{ "frame", GetFrameCount() }, { "requested", request ? request->mode : 0 },
+				{ "effective", status.effectiveMode }, { "shaderObserved", status.shaderObserved },
+				{ "bindingObserved", status.scopeBound }, { "nativeFlushObserved", status.nativeFlushObserved },
+				{ "writerVerified", false }, { "veto", static_cast<unsigned>(GetSkinLightingVeto()) }
+			}.dump();
+			return response.c_str();
+		} catch (...) {
+			return R"({"error":"Invalid Skin NPR test request"})";
+		}
+	}
 }
