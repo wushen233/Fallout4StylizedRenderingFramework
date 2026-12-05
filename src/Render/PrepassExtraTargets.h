@@ -54,6 +54,16 @@ namespace cs::engine
 	[[nodiscard]] SkinLightingVeto GetSkinLightingVeto() noexcept;
 
 	bool RegisterSkinLightingLifecycle() noexcept;
+	struct HairPreviewSettings
+	{
+		bool enabled{};
+		unsigned mode{};
+		float threshold{ 0.5f }, softness{ 0.15f };
+		std::array<float, 3> tint{ 0.55f, 0.72f, 1.0f };
+		bool operator==(const HairPreviewSettings&) const = default;
+	};
+	[[nodiscard]] HairPreviewSettings GetHairPreviewSettings() noexcept;
+	void SetHairPreviewSettings(const HairPreviewSettings&);
 	void SetSkinLightingRequest(const skin_lighting::ReceiverConstants&,
 		skin_lighting::SelectionPolicy = skin_lighting::SelectionPolicy::kStrictSkinMarker);
 	void BeginSkinDecalPhase() noexcept;
@@ -153,6 +163,8 @@ namespace cs::engine
 		std::array<float, 3> tint{ 1.0f, 1.0f, 1.0f };
 		std::uint64_t boundCount{};
 		const char* status{ "disabled" };
+		std::uint64_t revision{}, viewEpoch{};
+		bool authorized{}, retired{};
 	};
 	void SetSkinAmbientSettings(bool, float, std::array<float, 3>);
 	[[nodiscard]] SkinAmbientSettings GetSkinAmbientSettings() noexcept;

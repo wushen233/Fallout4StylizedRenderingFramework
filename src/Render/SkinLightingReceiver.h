@@ -20,18 +20,24 @@ namespace cs::engine::skin_lighting
 	inline constexpr std::uint32_t kMaterialPreviewAbi = 0x464D5031;
 	inline constexpr std::uint32_t kReceiverAbi = 0x534B4431;
 
+	inline constexpr std::uint32_t kHairPreviewAbi = 0x48414931;
+
 	struct alignas(16) ReceiverConstants
 	{
 		std::uint32_t abi{}, valid{}, mode{}, reserved{};
 		std::array<std::uint32_t, 4> extents{};
 		std::array<float, 4> ramp{}, lightTint{}, shadowTint{};
+		std::array<std::uint32_t, 4> hairHeader{};
+		std::array<float, 4> hairSettings{};
 	};
 
-	static_assert(sizeof(ReceiverConstants) == 80 && alignof(ReceiverConstants) == 16);
+	static_assert(sizeof(ReceiverConstants) == 112 && alignof(ReceiverConstants) == 16);
 	static_assert(offsetof(ReceiverConstants, extents) == 16);
 	static_assert(offsetof(ReceiverConstants, ramp) == 32);
 	static_assert(offsetof(ReceiverConstants, lightTint) == 48);
 	static_assert(offsetof(ReceiverConstants, shadowTint) == 64);
+	static_assert(offsetof(ReceiverConstants, hairHeader) == 80);
+	static_assert(offsetof(ReceiverConstants, hairSettings) == 96);
 
 	enum class SurfaceWriter : std::uint8_t
 	{

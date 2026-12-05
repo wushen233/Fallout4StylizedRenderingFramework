@@ -585,6 +585,27 @@ namespace cs::features
 				submitted.shaderObserved ? "observed" : "unobserved", submitted.scopeBound ? "observed" : "unobserved",
 				modes[CanRun() ? submitted.effectiveMode : 0]);
 			dmui::ui::Text("Last authorized preview: %s | Native scope: %s", modes[submitted.authorizedMode], submitted.nativeRouteReturned ? "returned" : "unobserved");
+			dmui::ui::Text("%s", "Experimental Hair NPR");
+			dmui::ui::Text("%s", "Material Class 1 Preview can affect other surfaces in the same class.");
+			const auto hairBefore = engine::GetHairPreviewSettings();
+			auto hair = hairBefore;
+			ui::EditSetting({ "hair-preview", { .label = "Hair Preview Enabled" } }, hair.enabled, false);
+			constexpr std::array hairModes{ "Hair Native", "Hair Neutral", "Hair Soft", "Hair Hard" };
+			for (unsigned i = 0; i < hairModes.size(); ++i) {
+				if (i)
+					dmui::ui::SameLine();
+				if (dmui::ui::Button(hairModes[i])) {
+					hair.mode = i;
+					if (i >= 2)
+						hair.softness = i == 3 ? 0.01f : 0.15f;
+				}
+			}
+			ui::EditSetting({ "hair-threshold", { .label = "Hair Ramp Threshold" } }, hair.threshold, 0.5f, settings::Range{ 0.0f, 1.0f });
+			ui::EditSetting({ "hair-softness", { .label = "Hair Edge Softness" } }, hair.softness, 0.15f, settings::Range{ 0.001f, 1.0f });
+			ui::EditSetting({ "hair-dark-tint", { .label = "Hair Dark Tint (linear RGB)" } }, hair.tint, settings::Float3{ 0.55f, 0.72f, 1.0f });
+			if (hair != hairBefore)
+				engine::SetHairPreviewSettings(hair);
+
 			const auto ambient = engine::GetSkinAmbientSettings();
 			auto enabled = ambient.enabled;
 			auto intensity = ambient.intensity;

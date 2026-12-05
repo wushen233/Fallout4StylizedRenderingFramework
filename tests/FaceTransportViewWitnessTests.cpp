@@ -1108,9 +1108,10 @@ int main(int a_argc, char** a_argv)
 	skinConstantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	winrt::com_ptr<ID3D11Buffer> skinConstants;
 	assert(SUCCEEDED(device->CreateBuffer(&skinConstantsDesc, nullptr, skinConstants.put())));
-	const auto drawReceiver = [&](UINT a_mode, bool a_certified, bool a_face, float a_nDotL, const std::array<float, 4>& a_expected, UINT a_abi = 0x534B4431, bool a_bindProfile = true, bool a_preview = false, bool a_class5 = true, const ReceiverConstants* a_custom = nullptr, float a_shadow = 1.0f) {
+	const auto drawReceiver = [&](UINT a_mode, bool a_certified, bool a_face, float a_nDotL, const std::array<float, 4>& a_expected, UINT a_abi = 0x534B4431, bool a_bindProfile = true, bool a_preview = false, bool a_class5 = true, const ReceiverConstants* a_custom = nullptr, float a_shadow = 1.0f, bool a_hairClass = false) {
 		values.mode = a_mode;
-		values.token = a_class5 ? 1 : 2;
+		values.token = a_hairClass ? 3 : a_class5 ? 1 :
+		                                            2;
 		values.face = a_face;
 		values.radiance = { 1, 1, 1, a_shadow };
 		values.visibility = a_nDotL;
@@ -1132,6 +1133,11 @@ int main(int a_argc, char** a_argv)
 		const auto association = CertifyFinalAssociation(a_certified, true, true);
 		auto constants = a_preview ? AuthorizeMaterialPreview(request, a_certified, request.extents) :
 		                             AuthorizeReceiver(request, association, request.extents);
+		if (a_custom && a_custom->hairHeader[0]) {
+			constants.hairHeader = a_custom->hairHeader;
+			constants.hairSettings = a_custom->hairSettings;
+			constants.extents = request.extents;
+		}
 		if (a_abi != kReceiverAbi)
 			constants.abi = a_abi;
 		context->PSSetShader(receiver.get(), nullptr, 0);
@@ -1191,6 +1197,16 @@ int main(int a_argc, char** a_argv)
 	sweep(0.9f, { 1.62768555f, 0.81384277f, 0.64831543f, 0.5f });
 	custom.ramp[2] = std::numeric_limits<float>::quiet_NaN();
 	sweep(1.0f, nativeSkin);
+
+	ReceiverConstants hair{};
+	hair.ramp = { 0.5f, 0.1f, 1.0f, 0.0f };
+	hair.lightTint = hair.shadowTint = { 1, 1, 1, 0 };
+	hair.hairHeader = { kHairPreviewAbi, std::bit_cast<UINT>(0.5f), std::bit_cast<UINT>(0.75f), std::bit_cast<UINT>(1.0f) };
+	hair.hairSettings = { 0.5f, 0.1f, 0, 0 };
+	drawReceiver(0, false, false, 0.2f, { 0.0625f, 0.1875f, 0.375f, 0.5f }, kReceiverAbi, true, false, false, &hair, 1.0f, true);
+	drawReceiver(3, true, false, 0.2f, { 0.0625f, 0.1875f, 0.375f, 0.5f }, kReceiverAbi, true, true, false, &hair, 1.0f, true);
+	drawReceiver(3, true, false, 1.0f, { 1, 1, 1, 0.5f }, kReceiverAbi, true, true, true, &hair);
+	drawReceiver(3, true, false, 0.2f, nativeSkin, kReceiverAbi, true, true, false, &hair);
 
 	// Match the native D3D11.1 allocation, with an aligned nonzero range.
 	std::array<std::uint8_t, 65520> nativeBytes{};
