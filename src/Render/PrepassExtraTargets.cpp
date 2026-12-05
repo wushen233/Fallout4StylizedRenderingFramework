@@ -56,6 +56,7 @@ namespace cs::engine
 			ID3D11DeviceContext* context{};
 			ID3D11Device* device{};
 			winrt::com_ptr<ID3D11ShaderResourceView> markers;
+			face_transport::ViewWitness producer;
 			bool decalOpen{}, decalCompleted{}, nested{};
 			unsigned decalSubmissions{}, decalDepthStencilPreserving{};
 		};
@@ -544,6 +545,11 @@ namespace cs::engine
 				const auto& slot = blendDesc.RenderTarget[blendDesc.IndependentBlendEnable ? entry.target.rtvSlot : 0];
 				entry.bindingConfirmed = targets[entry.target.rtvSlot] == entry.texture->rtv.get() && (sampleMask & 1) &&
 				                         (!blend || (!slot.BlendEnable && (slot.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_GREEN)));
+				if (entry.bindingConfirmed && g_skinLightingLifecycle && t_skinView.phase == SkinPhase::kWriting &&
+					t_skinView.context == a_context) {
+					const auto& desc = entry.texture->desc;
+					t_skinView.producer = face_transport::ReadProducerWitness(a_context, desc.Width, desc.Height, t_skinView.epoch);
+				}
 				for (auto* target : targets)
 					if (target)
 						target->Release();
@@ -1089,7 +1095,8 @@ namespace cs::engine
 		}
 	}
 
-	void StageSkinLightingDraw(ID3D11DeviceContext* a_context, std::optional<skin_lighting::ScopedReceiverBindings>& a_scope) noexcept
+	void StageSkinLightingDraw(ID3D11DeviceContext* a_context, std::optional<skin_lighting::ScopedReceiverBindings>& a_scope,
+		bool (*a_ownsLiveSlots)(ID3D11DeviceContext*) noexcept) noexcept
 	{
 		if (!g_skinLightingLifecycle)
 			return;
@@ -1112,9 +1119,29 @@ namespace cs::engine
 			t_skinView.context != a_context || t_skinView.device != GetDevice() ||
 			t_skinView.frame != GetFrameCount() || !t_skinView.markers)
 			return;
-		auto* shader = GetActualSkinReceiverShader(a_context);
-		if (!shader)
+		const auto request = g_skinLightingRequest.load(std::memory_order_acquire);
+		if (!request || request->mode == 0)
 			return;
+		const auto current = std::ranges::find_if(g_entries, [](const Entry& entry) {
+			return entry.target.coveragePreview && entry.ready && entry.texture &&
+			       entry.device == t_skinView.device && entry.resourceGeneration == t_skinView.generation &&
+			       entry.frameSerial == t_skinView.frame && entry.texture->srv.get() == t_skinView.markers.get();
+		});
+		if (current == g_entries.end() || !current->owner->IsEnabled())
+			return;
+		auto* shader = GetActualSkinReceiverShader(a_context);
+		if (!shader || !a_ownsLiveSlots(a_context))
+			return;
+		const auto& textureDesc = current->texture->desc;
+		const auto consumer = face_transport::ReadConsumerWitness(a_context, textureDesc.Width, textureDesc.Height, t_skinView.epoch);
+		const auto accumulation = face_transport::ReadAccumulationTargets(a_context, textureDesc.Width, textureDesc.Height);
+		const auto& producer = t_skinView.producer;
+		const bool directDepthMatch = producer.resources[3] && producer.resources[3].get() == consumer.resources[3].get();
+		const bool materialMatch = producer.producerMRT3 && producer.producerMRT3.get() == consumer.resources[2].get();
+		CS_LOG_EVERY_MS(L, 2000, spdlog::level::info,
+			"Skin BlendSplit draw: frame={} epoch={} generation={} descriptor=0x01200202 route=COM material_mrt3_match={} direct_depth_match={} raster_match={} two_accumulation_targets={} writer_certified=false",
+			t_skinView.frame, t_skinView.epoch, t_skinView.generation, materialMatch, directDepthMatch,
+			producer.mapping.Matches(consumer.mapping), static_cast<bool>(accumulation.views[0]) && static_cast<bool>(accumulation.views[1]));
 		g_skinDrawStatus.store(1, std::memory_order_release);
 		winrt::com_ptr<ID3D11Buffer> occupiedConstants;
 		winrt::com_ptr<ID3D11ShaderResourceView> occupiedMarkers;
@@ -1136,8 +1163,7 @@ namespace cs::engine
 		}
 		// COM interception here does not cover indirect, command-list, copy,
 		// resolve or clear operations. Submit only the disabled Receiver ABI.
-		const auto request = g_skinLightingRequest.load(std::memory_order_acquire);
-		auto disabled = request ? *request : skin_lighting::ReceiverConstants{};
+		auto disabled = *request;
 		disabled.valid = 0;
 		disabled.abi = 0;
 		a_scope.emplace(a_context, shader, constants.get(), t_skinView.markers.get(), disabled);

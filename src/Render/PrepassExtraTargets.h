@@ -57,7 +57,7 @@ namespace cs::engine
 	void SetSkinLightingRequest(const skin_lighting::ReceiverConstants&);
 	void BeginSkinDecalPhase() noexcept;
 	void EndSkinDecalPhase() noexcept;
-	void StageSkinLightingDraw(ID3D11DeviceContext*, std::optional<skin_lighting::ScopedReceiverBindings>&) noexcept;
+	void StageSkinLightingDraw(ID3D11DeviceContext*, std::optional<skin_lighting::ScopedReceiverBindings>&, bool (*)(ID3D11DeviceContext*) noexcept) noexcept;
 	void FinishSkinLightingDraw(bool) noexcept;
 	struct SkinLightingDrawStatus
 	{

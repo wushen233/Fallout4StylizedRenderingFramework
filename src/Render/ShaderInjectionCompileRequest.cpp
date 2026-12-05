@@ -58,7 +58,7 @@ namespace cs::engine
 		const ShaderVariantCompilationDescriptor& a_family,
 		std::span<const ShaderReplacementRegistration> a_contributions,
 		GameRuntime a_runtime,
-		std::string* a_error)
+		std::string* a_error, std::uint32_t a_nativeDescriptor)
 	{
 		auto defines = GatherShaderInjectionDefines(a_target.id, ShaderStageBit(a_stage), a_contributions, a_error);
 		if (!defines)
@@ -69,7 +69,8 @@ namespace cs::engine
 			if (a_runtime == GameRuntime::kOG && a_stage == ShaderStage::kPixel &&
 				a_target.id == ShaderInjectionTarget::kBsdfLight && family.contains("DIRECTIONAL") &&
 				family.contains("BSDFLIGHT_PS_DIRSPLITS2") && !family.contains("SHADOW_ONLY") &&
-				!family.contains("AMBIENT") && !family.contains("BLENDSPLIT"))
+				!family.contains("AMBIENT") && family.contains("BLENDSPLIT") &&
+				a_nativeDescriptor == 0x01200202u)
 				defines->emplace("F4SRF_SKIN_DIRECTIONAL_RECEIVER", "1");
 		}
 		const bool substrateActive = !defines->empty();

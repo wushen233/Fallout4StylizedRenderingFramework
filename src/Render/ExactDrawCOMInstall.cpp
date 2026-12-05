@@ -69,7 +69,7 @@ namespace cs::engine::face_transport::exact_draw
 				{
 					std::optional<skin_lighting::ScopedReceiverBindings> skin;
 					if (!terrain && g_installed.load(std::memory_order_acquire))
-						StageSkinLightingDraw(a_context, skin);
+						StageSkinLightingDraw(a_context, skin, &OwnsLiveDrawSlots);
 					a_draw();
 					if (skin)
 						FinishSkinLightingDraw(skin->Bound());
@@ -78,6 +78,20 @@ namespace cs::engine::face_transport::exact_draw
 					const bool executed = CompleteImmediateTerrainDraw(*terrain) && ExecuteColorInvalidation(terrain->request, a_draw);
 					ReportImmediateTerrainDraw(executed);
 				}
+			}
+
+			static bool OwnsLiveDrawSlots(ID3D11DeviceContext* a_context) noexcept
+			{
+				const auto* binding = g_binding.load(std::memory_order_acquire);
+				if (!binding || binding->context != a_context || a_context != GetImmediateContext())
+					return false;
+				using Entry = COMDrawEntry<Policy>;
+				const auto live = ReadCOMDrawTargets(a_context);
+				if (live.table == binding->originals.table && live.indexed == &Entry::Indexed &&
+					live.draw == &Entry::Draw && live.instanced == &Entry::Instanced)
+					return true;
+				g_installed.store(false, std::memory_order_release);
+				return false;
 			}
 
 			static void Observe(ID3D11DeviceContext* a_context, std::uintptr_t a_original,

@@ -924,7 +924,7 @@ namespace cs::engine
 	{
 		const auto* bound = FindBoundPixelBinding();
 		if (!a_context || a_context != GetImmediateContext() || !bound || !bound->replaced.pixel ||
-			bound->target != ShaderInjectionTarget::kBsdfLight ||
+			bound->target != ShaderInjectionTarget::kBsdfLight || bound->pixelId != 0x01200202u ||
 			!bound->pixelVariant->effectiveDefines.contains("F4SRF_SKIN_DIRECTIONAL_RECEIVER"))
 			return nullptr;
 		winrt::com_ptr<ID3D11PixelShader> actual;

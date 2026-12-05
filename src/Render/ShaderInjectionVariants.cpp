@@ -177,7 +177,7 @@ namespace cs::engine
 				*family,
 				a_target.contributions,
 				a_plan.runtime,
-				&error);
+				&error, descriptor.descriptor);
 			if (!effective) {
 				L->error(
 					"Native descriptor compile request rejected for '{}/{}/{:#010x}': {}",

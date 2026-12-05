@@ -1,4 +1,5 @@
 #include "SubsurfaceScattering.h"
+#include "Render/ExactDrawRuntimePreflight.h"
 
 #include <DearModdingUI/Client.h>
 #include <algorithm>
@@ -70,8 +71,12 @@ namespace cs::features
 			return;
 		}
 		_skinReceiverRegistered = _skinReceiverOptIn;
-		if (_skinReceiverRegistered && !engine::RegisterSkinLightingLifecycle())
-			L->warn("Skin lighting lifecycle unavailable.");
+		if (_skinReceiverRegistered) {
+			if (engine::RegisterSkinLightingLifecycle())
+				engine::face_transport::exact_draw::RequestCOMDrawObservation();
+			else
+				L->warn("Skin lighting lifecycle unavailable.");
+		}
 		L->info("Skin Coverage startup: runtime={} opt_in={} enabled={} requested_rt7={} producer_define_requested={} debug_views={} reason={}",
 			version.string(), optIn, _skinExperiment, _skinExperiment ? "RG8_UNORM" : "R8_UNORM",
 			_skinExperiment, GetDebugViews().size(), _skinExperiment ? "awaiting_prepass" : optIn ? "unsupported_runtime" :

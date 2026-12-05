@@ -264,7 +264,7 @@ namespace cs::engine
 		const ShaderVariantCompilationDescriptor& a_family,
 		std::span<const ShaderReplacementRegistration> a_contributions,
 		GameRuntime a_runtime,
-		std::string* a_error = nullptr);
+		std::string* a_error = nullptr, std::uint32_t a_nativeDescriptor = 0);
 
 	bool RegisterReplacement(ShaderReplacementRegistration a_registration);
 	// The provider's declaration must be in the contribution registry under a_name.
