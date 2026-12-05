@@ -151,6 +151,28 @@ production readiness remain open.
   after numerical equivalence and live GPU timing. No optimization was
   enabled in this candidate.
 
+### Dev.2261 live daylight checkpoint
+
+- CI 47561173892 passed on `676fdfcb010e6361ccc5e6bdf5dadd9857ed687e`.
+  The installed OG candidate compiled 2819/2819 shaders. Use dev.2261 as the
+  daylight experimental checkpoint for Ambient Color LUT, Chromatic V2 and
+  Reset All Hair. Width visual closure and broad V1.1 acceptance are pending.
+- The isolated LUT Off/On/Off sequence produced mean screen RGB
+  (131.57,108.65,72.61), (126.18,106.33,74.43), (131.52,108.56,72.51)
+  inside the same hair ROI. LUT CPU bindings increased by 11 in 12 sampled
+  frames on. These are screenshot-space and CPU results, respectively.
+- V1/V2 with identical color controls yielded a visible daylight contrast.
+  Width 0.5/1/2 established 26/27/27 scoped CPU receivers; the sampled
+  daylight images did not establish a reliable width-only visual difference.
+- Soft Anime and Cool Shadow were recorded with full parameter snapshots.
+  Reset disabled all four Hair requests and left Skin Direct mode 3 and
+  Skin Ambient enabled. Face SDF was already active in the scene; the log
+  shows successful preview and Independent Cascade bindings in the session.
+  Direct before/after Face request and pixel evidence remain open.
+- The final requests were restored and Harness detached. Available physical
+  memory fell below 12 GiB, so no RDC was attempted. Backlit and indoor
+  controls, performance, strict identity, and actual GPU binding are open.
+
 ## V4-49 Eye foundation audit
 
 - Native DFPrepass has Eye and combined Eye paths for albedo, geometry/index,
@@ -163,6 +185,12 @@ production readiness remain open.
   Vanilla PBR Eye controls, native highlights and depth as a baseline.
   A MatCap experiment needs verified iris coverage, coordinate orientation,
   and ownership of its additive term before runtime integration.
+- Combined Eye already carries per-instance material index, smoothness and
+  fade data. Their meanings do not establish iris/sclera ownership. Start
+  with an existing Eye 254 Draw versus an adjacent native control, using the
+  current Eye GGX Roughness and F0 (0.027) controls. Validate the actual
+  iris/sclera split and preserve alpha/depth before considering a MatCap
+  candidate. No production Eye hook was added at this checkpoint.
 
 ## Historical V4-44 disposition
 
