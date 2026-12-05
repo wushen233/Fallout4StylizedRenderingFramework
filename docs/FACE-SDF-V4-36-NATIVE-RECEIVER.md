@@ -46,3 +46,25 @@ is not implemented here.
 
 Local checks: Windows ReleaseDbg plugin build, WARP Receiver test and
 git diff --check passed. No game deployment or new package.
+## Fresh capture result
+
+Event 53092 is a six-index D3D11 DrawIndexed. Its injected PS 11079
+reflects SkinDirectionalReceiver at b13 and SkinFinalMarkers at t69.
+The raw captured DXBC matches a contiguous byte range in the local
+MO2 shader-cache record whose name begins 9e170009. t69 is unbound.
+The Material input is 624 and native depth t3 is 551, also the
+current DSV. CanonicalDepth EID 30429 dispatches from 551 into UAV
+26700. The Receiver Draw samples 551 directly, so a canonical copy
+witness is unnecessary for this captured t3 mapping. This does not
+establish a general scene depth alias contract.
+
+The draw uses 1920x1080 rasterization and additive One/One blending
+into diffuse 757 and specular 760. RT7 resource 24470 has 13,391 exact
+green markers. Diffuse changes at 13,145 of those pixels across the
+native draw, so this frame provides a useful nonzero lighting baseline.
+Pixel output changes do not isolate the detailed lobe shadow factor.
+
+The RDC gives PS, resources and the D3D11 call. Its six-index Draw is
+compatible with a fullscreen quad and does not identify the corresponding
+native caller. Neither TriShape nor the recorded-call redirect is
+certified for EID 53092 by this capture alone.
