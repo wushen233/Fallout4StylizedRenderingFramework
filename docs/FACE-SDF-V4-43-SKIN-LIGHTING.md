@@ -31,3 +31,13 @@ Strict identity should be maintained by the same passing fragments that write fi
 | ExtendedMaterials and ScreenSpaceShadows | Direct reuse of current material and visibility inputs. No new parallax, occlusion or shadow implementation. |
 | DFLight Hair and Character Lighting | Existing shader branches remain unchanged. Audit native Class 1 response and Character Lighting coverage before adding a Hair-specific response. |
 | New local code | Revision-tagged request and returned-scope state address stale observations. The isolated Skin Ambient helper applies tint and intensity only to the existing addback term. |
+
+## Validation and limits
+
+dev.174 was built from be412e4a64d02fdfee16523545f956e2182817c4. Package verification passed for 232 files. ZIP SHA-256 A901F14F547AEB1590479D7763D86DD72FDCE54410DF246A8499C279BCAEDD20.
+
+ReleaseDbg passed. WARP exercised custom threshold, edge width, intensity, direct ramp floor, light and shadow tints, fully shadowed zero contribution, invalid NaN parameters, and isolated Ambient Off/On with Face/non-target fallback.
+
+The isolated OG session completed 2819 runtime variants with zero failures. Revision 1 custom Hard provided native-return evidence with authorized mode 3. A retired view reported effective mode 0. Native restore moved to revision 2 and cleared previous authorization and evidence. Native, Neutral, Soft, Hard and custom requests were exercised after compilation with RenderDoc, annotations, SR and FG disabled. Screen captures and per-request states are local in build/v4-43/visual.json. The angle command did not establish a reliable frontal alignment, so the corresponding sweep is an outdoor fixed-camera comparison. A 252-pixel arm ROI had green-channel mean differences of +3.37 for Neutral, -4.76 for Soft, -14.98 for Hard and -13.12 for custom relative to Native. The 900-pixel environment reference stayed within 0.4 codes per channel. Temporal differences remain. Exact identity evidence is from WARP and the frozen same-frame replay.
+
+Six interleaved 300-frame Harness waits measured end-to-end throughput at approximately 96.0–98.3 Hz for Native, 96.8–100.0 Hz for Soft and 99.1–100.1 Hz for Hard in the same outdoor session. This is an exploratory throughput sample. Harness wall time includes polling and does not provide per-frame P95, split CPU/GPU timings or experimental-off versus RG8-on cost. New lit/occluded GPU probes, indoor/Face toggle scenes and full performance acceptance remain open. The tested session restored Native, detached and recovered the original MO2 configuration and selected profile.
