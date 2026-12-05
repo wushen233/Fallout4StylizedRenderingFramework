@@ -169,8 +169,11 @@ namespace cs::engine
 		const char* status{ "disabled" };
 		std::uint64_t revision{}, viewEpoch{};
 		bool authorized{}, retired{};
+		bool hairEnabled{};
+		float hairIntensity{ 1.0f };
+		std::array<float, 3> hairTint{ 1.0f, 1.0f, 1.0f };
 	};
-	void SetSkinAmbientSettings(bool, float, std::array<float, 3>);
+	void SetSkinAmbientSettings(bool, float, std::array<float, 3>, bool a_hair = false);
 	[[nodiscard]] SkinAmbientSettings GetSkinAmbientSettings() noexcept;
 	void BindSkinCompositeAmbient(ID3D11DeviceContext*) noexcept;
 	bool BindFaceSdfCompositeAmbient(ID3D11DeviceContext* a_context) noexcept;

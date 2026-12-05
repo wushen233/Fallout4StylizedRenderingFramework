@@ -626,7 +626,15 @@ namespace cs::features
 			ui::EditSetting({ "skin-ambient-tint", { .label = "Ambient Tint (linear RGB)" } }, tint, settings::Float3{ 1, 1, 1 });
 			if (enabled != ambient.enabled || intensity != ambient.intensity || tint != ambient.tint)
 				engine::SetSkinAmbientSettings(enabled, intensity, tint);
-			dmui::ui::Text("Skin Ambient CPU binding: %s", ambient.status);
+			auto hairAmbientEnabled = ambient.hairEnabled;
+			auto hairAmbientIntensity = ambient.hairIntensity;
+			auto hairAmbientTint = ambient.hairTint;
+			ui::EditSetting({ "hair-ambient-enabled", { .label = "Hair Ambient Class 1 Preview (requires SSGI)" } }, hairAmbientEnabled, false);
+			ui::EditSetting({ "hair-ambient-intensity", { .label = "Hair Ambient Intensity" } }, hairAmbientIntensity, 1.0f, settings::Range{ 0.0f, 2.0f });
+			ui::EditSetting({ "hair-ambient-tint", { .label = "Hair Ambient Tint (linear RGB)" } }, hairAmbientTint, settings::Float3{ 1, 1, 1 });
+			if (hairAmbientEnabled != ambient.hairEnabled || hairAmbientIntensity != ambient.hairIntensity || hairAmbientTint != ambient.hairTint)
+				engine::SetSkinAmbientSettings(hairAmbientEnabled, hairAmbientIntensity, hairAmbientTint, true);
+			dmui::ui::Text("Character Ambient CPU binding: %s", ambient.status);
 		}
 
 		settings::SettingsEdit edit{ *this };

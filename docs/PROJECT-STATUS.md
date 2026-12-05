@@ -11,20 +11,34 @@
 
 ## Active development
 
-- Branch: `feature/v4-12-hybrid`
-- Documentation snapshot parent: `37014b7e9d02d211c4384ee1d9b410e4709b907f`
-- Parent: `98b29fb4463d03433dcb4f81def6184acaa609bf`
-- Runtime code/build commit: `98b29fb4463d03433dcb4f81def6184acaa609bf`
-- Draft PR: [#16](https://github.com/wushen233/Fallout4StylizedRenderingFramework/pull/16)
-- Full CI for the unchanged runtime code commit:
-  [47514049625 passed](https://github.com/wushen233/Fallout4StylizedRenderingFramework/actions/runs/47514049625).
-  The documentation-only HEAD has no completed full CI; its PR Lint run
-  reported runner `startup_failure`.
-- `git diff --check` passed for the documentation update. A redundant local
-  full-repository format scan was stopped after several minutes; the CI format
-  check remains the verification for unchanged source files.
-- Candidate: `v0.6.1-dev.178`, SHA-256
-  `E025F563005F9779D70604C61C299A613473FBC89A2DC0D5D65339C7D327DC88`.
+- Branch: `feature/v4-12-hybrid`, Draft [PR #16](https://github.com/wushen233/Fallout4StylizedRenderingFramework/pull/16).
+- Accepted OG experimental runtime: `v0.6.0-dev.2256` at
+  `fcad353ef626ed7a3fc429ee58357098f24b8576`.
+  [CI 47545216825](https://github.com/wushen233/Fallout4StylizedRenderingFramework/actions/runs/47545216825) passed.
+- V4-46R1 live: Legacy, Chromatic and Scalar Hair Diffuse passed functional review.
+  Color Influence and Skin/Hair coexistence have preliminary live evidence.
+  Hair Specular remains partial. Actual 176-byte directional GPU binding/readback
+  and Strict Skin writer authorization remain open.
+
+## V4-47 Material Color and Indirect Lighting
+
+- Hair Ambient uses the existing OG SSGI Composite view publication and scoped
+  t70 binding. ABI SAM2 stores independent Class 5 Skin and Class 1 Hair controls.
+  UI and the versioned test export share the revision and retirement state.
+  Class 1 is an experimental material preview.
+- Upstream reuse: the effect changes only reconstructed diffuse ambient addback.
+  Native subtraction, AO, SSGI bounce, IBL and Skylighting inputs, specular,
+  Face Ambient priority, and SSS processing remain in their existing paths.
+  No new render pass or texture is required.
+- WARP covers the SAM2 Hair/Skin selection, Hair-only request, Face precedence,
+  and the existing SAM1 Skin fixture. Actual Composite consumption and live
+  screenshots require the V4-47 candidate.
+- Material Color Prepass remains disabled. The candidate insertion point is
+  `output.albedo.xyz` after the native non-blended Hair gradient/fade paths.
+  The active Hair Draw variant, actual Base RTV/SRV transfer and pixel-slot scope
+  still require verification. Directional b13 provides no Prepass slot evidence.
+- Material Shadow LUT remains a WARP model. A material-local application point
+  and scoped production SRV/sampler ownership are still open.
 
 ## V4-44 disposition
 

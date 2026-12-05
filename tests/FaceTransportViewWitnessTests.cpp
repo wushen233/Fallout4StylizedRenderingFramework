@@ -752,7 +752,7 @@ int main(int a_argc, char** a_argv)
 	winrt::com_ptr<ID3D11PixelShader> ambientBindingPS;
 	assert(SUCCEEDED(device->CreatePixelShader(ambientBindingCode->GetBufferPointer(), ambientBindingCode->GetBufferSize(), nullptr, ambientBindingPS.put())));
 	D3D11_BUFFER_DESC ambientBindingDesc{};
-	ambientBindingDesc.ByteWidth = 48;
+	ambientBindingDesc.ByteWidth = 64;
 	ambientBindingDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 	winrt::com_ptr<ID3D11Buffer> ambientBindingBuffer;
 	assert(SUCCEEDED(device->CreateBuffer(&ambientBindingDesc, nullptr, ambientBindingBuffer.put())));
@@ -762,7 +762,7 @@ int main(int a_argc, char** a_argv)
 	ambientBindingView.Buffer.NumElements = 3;
 	winrt::com_ptr<ID3D11ShaderResourceView> ambientBindingSrv;
 	assert(SUCCEEDED(device->CreateShaderResourceView(ambientBindingBuffer.get(), &ambientBindingView, ambientBindingSrv.put())));
-	std::array<UINT, 12> ambientBindingData{ 0x53414D31u, 1, 0, 0, 1, 1, 1, 1,
+	std::array<UINT, 16> ambientBindingData{ 0x53414D31u, 1, 0, 0, 1, 1, 1, 1,
 		std::bit_cast<UINT>(1.0f), std::bit_cast<UINT>(0.5f), std::bit_cast<UINT>(1.0f), std::bit_cast<UINT>(0.5f) };
 	context->UpdateSubresource(ambientBindingBuffer.get(), 0, nullptr, ambientBindingData.data(), 0, 0);
 	auto* ambientBinding = ambientBindingSrv.get();
@@ -775,6 +775,25 @@ int main(int a_argc, char** a_argv)
 	ambientBindingData[0] = 0;
 	context->UpdateSubresource(ambientBindingBuffer.get(), 0, nullptr, ambientBindingData.data(), 0, 0);
 	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 1, 1, 0, skin);
+	ambientBindingView.Buffer.NumElements = 4;
+	winrt::com_ptr<ID3D11ShaderResourceView> characterAmbientSrv;
+	assert(SUCCEEDED(device->CreateShaderResourceView(ambientBindingBuffer.get(), &ambientBindingView, characterAmbientSrv.put())));
+	ambientBindingData[0] = 0x53414D32u;
+	ambientBindingData[2] = 1;
+	ambientBindingData[12] = std::bit_cast<UINT>(0.5f);
+	ambientBindingData[13] = std::bit_cast<UINT>(1.0f);
+	ambientBindingData[14] = std::bit_cast<UINT>(1.0f);
+	ambientBindingData[15] = std::bit_cast<UINT>(0.5f);
+	context->UpdateSubresource(ambientBindingBuffer.get(), 0, nullptr, ambientBindingData.data(), 0, 0);
+	ambientBinding = characterAmbientSrv.get();
+	context->PSSetShaderResources(70, 1, &ambientBinding);
+	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.0625f, 0.25f, 0.375f, 0.375f }, 1, 1, 0, hairClass);
+	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.125f, 0.125f, 0.375f, 0.375f }, 1, 1, 0, skin);
+	ambientDraw(adjusted, nullptr, nullptr, 2, unchangedLighting, 1, 1, 0, hairClass);
+	ambientBindingData[1] = 0;
+	context->UpdateSubresource(ambientBindingBuffer.get(), 0, nullptr, ambientBindingData.data(), 0, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 1, 1, 0, skin);
+	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.0625f, 0.25f, 0.375f, 0.375f }, 1, 1, 0, hairClass);
 	ambientBinding = nullptr;
 	context->PSSetShaderResources(70, 1, &ambientBinding);
 	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 1, 1, 0, skin);
