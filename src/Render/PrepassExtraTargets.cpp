@@ -1143,15 +1143,40 @@ namespace cs::engine
 		const auto consumer = face_transport::ReadConsumerWitness(a_context, textureDesc.Width, textureDesc.Height, t_skinView.epoch);
 		const auto accumulation = face_transport::ReadAccumulationTargets(a_context, textureDesc.Width, textureDesc.Height);
 		const auto& producer = t_skinView.producer;
-		const bool directDepthMatch = producer.resources[3] && producer.resources[3].get() == consumer.resources[3].get();
+		winrt::com_ptr<ID3D11DepthStencilView> drawDepth;
+		a_context->OMGetRenderTargets(0, nullptr, drawDepth.put());
+		const auto depthIdentity = face_transport::DepthIdentity(drawDepth.get(), textureDesc.Width, textureDesc.Height);
+		const bool directDepthMatch = producer.resources[3] &&
+		                              producer.resources[3].get() == consumer.resources[3].get() &&
+		                              producer.resources[3].get() == depthIdentity.get();
+		const bool rasterMatch = producer.mapping.Matches(consumer.mapping) &&
+		                         consumer.mapping.Matches(accumulation.raster);
+		const bool accumulationMatch = accumulation.views[0] && accumulation.views[1] &&
+		                               accumulation.views[0].get() != accumulation.views[1].get();
+		winrt::com_ptr<ID3D11BlendState> blend;
+		UINT sampleMask = 0;
+		a_context->OMGetBlendState(blend.put(), nullptr, &sampleMask);
+		D3D11_BLEND_DESC blendDesc{};
+		if (blend)
+			blend->GetDesc(&blendDesc);
+		const auto additiveTarget = [](const D3D11_RENDER_TARGET_BLEND_DESC& a_target) {
+			return a_target.BlendEnable && a_target.SrcBlend == D3D11_BLEND_ONE &&
+			       a_target.DestBlend == D3D11_BLEND_ONE && a_target.BlendOp == D3D11_BLEND_OP_ADD &&
+			       a_target.RenderTargetWriteMask == D3D11_COLOR_WRITE_ENABLE_ALL;
+		};
+		const bool additiveBlend = blend && !blendDesc.AlphaToCoverageEnable && (sampleMask & 1) &&
+		                           additiveTarget(blendDesc.RenderTarget[0]) &&
+		                           additiveTarget(blendDesc.RenderTarget[blendDesc.IndependentBlendEnable ? 1 : 0]);
 		const bool materialMatch = producer.producerMRT3 && producer.producerMRT3.get() == consumer.resources[2].get();
 		CS_LOG_EVERY_MS(L, 2000, spdlog::level::info,
-			"Skin BlendSplit draw: frame={} epoch={} generation={} descriptor=0x01200202 boundary={} material_mrt3_match={} direct_depth_match={} raster_match={} two_accumulation_targets={} writer_certified=false",
+			"Skin BlendSplit draw: frame={} epoch={} generation={} descriptor=0x01200202 boundary={} material_mrt3_match={} direct_depth_match={} raster_match={} two_accumulation_targets={} additive_blend={} writer_certified=false",
 			t_skinView.frame, t_skinView.epoch, t_skinView.generation, a_record ? "native record Draw" : a_ownsLiveSlots ? "COM Draw" :
 																														   "TriShape flush",
 			materialMatch, directDepthMatch,
-			producer.mapping.Matches(consumer.mapping), static_cast<bool>(accumulation.views[0]) && static_cast<bool>(accumulation.views[1]));
+			rasterMatch, accumulationMatch, additiveBlend);
 		g_skinDrawStatus.fetch_or(a_ownsLiveSlots || a_record ? 1u : 5u, std::memory_order_release);
+		if (!materialMatch || !directDepthMatch || !rasterMatch || !accumulationMatch || !additiveBlend)
+			return;
 		winrt::com_ptr<ID3D11Buffer> occupiedConstants;
 		winrt::com_ptr<ID3D11ShaderResourceView> occupiedMarkers;
 		a_context->PSGetConstantBuffers(render::kSkinDirectionalConstantsSlot, 1, occupiedConstants.put());
