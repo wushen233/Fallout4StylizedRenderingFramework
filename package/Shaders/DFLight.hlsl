@@ -57,8 +57,10 @@
 #endif
 #if defined(F4SRF_SKIN_DIRECTIONAL_RECEIVER) && defined(OG) && defined(DIRECTIONAL) && defined(BSDFLIGHT_PS_DIRSPLITS2) && defined(BLENDSPLIT) && !defined(AMBIENT) && !defined(SHADOW_ONLY) && !defined(F4SRF_SKIN_REPLAY)
 #	define FO4_HAIR_CLASS_SPECULAR(SPECULAR) CharacterHairDirectionalSpecular(SPECULAR, input.position.xy, matSample.w)
+#	define FO4_HAIR_CLASS_SPECULAR_EXPONENT(EXPONENT) CharacterHairDirectionalSpecularExponent(EXPONENT, input.position.xy, matSample.w)
 #else
 #	define FO4_HAIR_CLASS_SPECULAR(SPECULAR) SPECULAR
+#	define FO4_HAIR_CLASS_SPECULAR_EXPONENT(EXPONENT) EXPONENT
 #endif
 #include "FO4/AmbientConsumer.hlsli"
 #include "FO4/SoftSunShadow.hlsli"
@@ -3343,7 +3345,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	else
 		float vis2 = max(rot2 * skinNdotV + sinScaleV * rot2Perp, 0.0);
 #	endif
-				float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) * HairSpecularScaleAndPower.x;
+				float pow2 = exp2(log2(vis2) * FO4_HAIR_CLASS_SPECULAR_EXPONENT(HairSpecularScaleAndPower.y)) * HairSpecularScaleAndPower.x;
 
 				brdfSpecular = NdotL_clamped * (pow2 * LightColor_row0.xyz);
 				brdfModulator = 0.0;

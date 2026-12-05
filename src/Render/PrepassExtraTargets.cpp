@@ -1191,6 +1191,7 @@ namespace cs::engine
 			!valid(a_settings.influence, 0.0f) ||
 			!(a_settings.diffuseStrength >= 0 && a_settings.diffuseStrength <= 4) ||
 			!(a_settings.specularStrength >= 0 && a_settings.specularStrength <= 4) ||
+			!(a_settings.specularWidth >= 0.5f && a_settings.specularWidth <= 2.0f) ||
 			!std::ranges::all_of(a_settings.tint, [&](float value) { return valid(value, 0.0f); }) ||
 			!std::ranges::all_of(a_settings.lightTint, [&](float value) { return valid(value, 0.0f); }) ||
 			!std::ranges::all_of(a_settings.specularTint, [&](float value) { return valid(value, 0.0f); }))
@@ -1405,7 +1406,7 @@ namespace cs::engine
 				const auto& hair = request->hair;
 				values.hairColorHeader = { 0x48434C31, hair.chromatic, hair.scalar, hair.specular };
 				values.hairLightTint = { hair.lightTint[0], hair.lightTint[1], hair.lightTint[2], 0 };
-				values.hairSpecularTint = { hair.specularTint[0], hair.specularTint[1], hair.specularTint[2], 0 };
+				values.hairSpecularTint = { hair.specularTint[0], hair.specularTint[1], hair.specularTint[2], hair.specularWidth };
 				values.hairColorSettings = { hair.influence, hair.diffuseStrength, hair.specularStrength, hair.legacy ? 1.0f : 0.0f };
 				for (std::size_t i = 0; i < request->hair.tint.size(); ++i)
 					values.hairHeader[i + 1] = std::bit_cast<std::uint32_t>(request->hair.tint[i]);
@@ -2272,6 +2273,7 @@ namespace cs::engine
 				hair.influence = input.value("influence", hair.influence);
 				hair.diffuseStrength = input.value("diffuseStrength", hair.diffuseStrength);
 				hair.specularStrength = input.value("specularStrength", hair.specularStrength);
+				hair.specularWidth = input.value("specularWidth", hair.specularWidth);
 				hair.lightTint = input.value("lightTint", hair.lightTint);
 				hair.specularTint = input.value("specularTint", hair.specularTint);
 				SetHairPreviewSettings(hair);
@@ -2344,7 +2346,7 @@ namespace cs::engine
 			response = Json{
 				{ "hairMaterial", { { "enabled", material.enabled }, { "brightness", material.brightness },
 									  { "saturation", material.saturation }, { "tint", material.tint } } },
-				{ "hair", { { "enabled", hair.enabled }, { "mode", hair.mode }, { "threshold", hair.threshold }, { "softness", hair.softness }, { "tint", hair.tint }, { "legacy", hair.legacy }, { "chromatic", hair.chromatic }, { "scalar", hair.scalar }, { "specular", hair.specular }, { "influence", hair.influence }, { "diffuseStrength", hair.diffuseStrength }, { "specularStrength", hair.specularStrength }, { "lightTint", hair.lightTint }, { "specularTint", hair.specularTint }, { "requested", status.hairRequested }, { "authorized", status.hairAuthorized }, { "scopeReturned", status.hairScopeReturned } } },
+				{ "hair", { { "enabled", hair.enabled }, { "mode", hair.mode }, { "threshold", hair.threshold }, { "softness", hair.softness }, { "tint", hair.tint }, { "legacy", hair.legacy }, { "chromatic", hair.chromatic }, { "scalar", hair.scalar }, { "specular", hair.specular }, { "influence", hair.influence }, { "diffuseStrength", hair.diffuseStrength }, { "specularStrength", hair.specularStrength }, { "specularWidth", hair.specularWidth }, { "lightTint", hair.lightTint }, { "specularTint", hair.specularTint }, { "requested", status.hairRequested }, { "authorized", status.hairAuthorized }, { "scopeReturned", status.hairScopeReturned } } },
 				{ "ambient", { { "enabled", ambient.enabled }, { "intensity", ambient.intensity }, { "tint", ambient.tint },
 								 { "boundCount", ambient.boundCount }, { "status", ambient.status },
 								 { "revision", ambient.revision }, { "viewEpoch", ambient.viewEpoch },

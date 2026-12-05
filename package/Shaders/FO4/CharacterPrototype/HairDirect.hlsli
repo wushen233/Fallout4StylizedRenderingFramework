@@ -14,4 +14,12 @@ float3 CharacterHairDiffuseRamp(float3 nativeDiffuse, float material, bool enabl
 	return CharacterLightingColor(nativeDiffuse, tint, 1.0, weight, 1.0);
 }
 
+float CharacterHairSpecularWidthExponent(float nativeExponent, float width)
+{
+	if (width == 1.0 || !(width >= 0.5 && width <= 2.0) || !(nativeExponent > 0.0) || !isfinite(nativeExponent))
+		return nativeExponent;
+	const float exponent = nativeExponent / width;
+	return isfinite(exponent) ? exponent : nativeExponent;
+}
+
 #endif

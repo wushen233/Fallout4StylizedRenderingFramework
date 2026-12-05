@@ -612,6 +612,7 @@ namespace cs::features
 			ui::EditSetting({ "hair-specularStrength", { .label = "Hair Specular Strength" } }, hair.specularStrength, 1.0f, settings::Range{ 0.0f, 4.0f });
 			ui::EditSetting({ "hair-lightTint", { .label = "Hair Light Tint (linear RGB)" } }, hair.lightTint, settings::Float3{ 1, 1, 1 });
 			ui::EditSetting({ "hair-specularTint", { .label = "Hair Specular Tint (linear RGB)" } }, hair.specularTint, settings::Float3{ 1, 1, 1 });
+			ui::EditSetting({ "hair-specularWidth", { .label = "Hair Specular Width" } }, hair.specularWidth, 1.0f, settings::Range{ 0.5f, 2.0f });
 			if (dmui::ui::Button("Reset Hair Preview"))
 				hair = {};
 			if (hair != hairBefore)

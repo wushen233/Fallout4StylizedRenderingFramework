@@ -29,6 +29,13 @@ bool CharacterHairAuthorized(float2 position, float material)
 	       all(position >= 0.0) && all(position < float2(SkinActiveExtent)) && all(SkinActiveExtent <= SkinAllocation);
 }
 
+float CharacterHairDirectionalSpecularExponent(float nativeExponent, float2 position, float material)
+{
+	if (HairColorHeader.x != 0x48434C31 || HairSpecularTint.w == 1.0 || !CharacterHairAuthorized(position, material))
+		return nativeExponent;
+	return CharacterHairSpecularWidthExponent(nativeExponent, HairSpecularTint.w);
+}
+
 float3 CharacterHairDirectionalSpecular(float3 nativeDirect, float2 position, float material)
 {
 	if (!CharacterHairAuthorized(position, material) || HairColorHeader.x != 0x48434C31 || HairColorHeader.w != 1)

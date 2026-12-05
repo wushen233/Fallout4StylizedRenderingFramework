@@ -54,7 +54,54 @@
 - Material Shadow LUT remains a WARP model. A material-local application point
   and scoped production SRV/sampler ownership are still open.
 
-## V4-44 disposition
+## Hair NPR V1 acceptance
+
+| Module | Source and automated evidence | Live functional | GPU capture accepted |
+| --- | --- | --- | --- |
+| Direct Diffuse | Runtime receiver and WARP | Legacy, Chromatic and Scalar passed on dev.2256 | Open for the live 176-byte receiver |
+| Specular Tint/Strength | Runtime receiver and WARP | Partial on dev.2256 | Open for isolated direct-specular output |
+| Material Color | OG Prepass b7, representative FXC reflection and WARP | dev.2258 daylight brightness, saturation and tint response | Open for b7 and Base view formats |
+| Hair Ambient | SAM2 Composite and WARP, V4-47 full CI passed | dev.2258 daylight intensity and tint response; Skin-only and combined sampled | Open for live t70, Face precedence and restoration |
+
+Hair NPR V1 is experimental. Performance, strict material identity and
+production readiness remain open.
+
+## V4-48 shading assessment
+
+- The Directional path has a verified Hair lobe and external visibility, but
+  the lobe is already a lighting contribution. A material LUT must operate
+  before that contribution or in a reconstructed material-color candidate.
+- Composite provides Base Color and a bounded reconstructed ambient contribution.
+  The IBL path replaces Y in the native DALC YCoCg response. A LUT-derived
+  ambient candidate must apply the changed Base Color to both terms before
+  recombining, then reuse the original fit and AO. Native subtraction and SSGI
+  bounce retain the original inputs. No RGB division is needed.
+- The host owns Linear Clamp s13. The existing automatic sampler binding is
+  target-specific. A Composite or Directional LUT needs an explicit scoped
+  sampler contract plus an independently verified SRV slot. Two bilinear
+  fetches and B-slice interpolation are the starting model; manual trilinear
+  Load would require up to eight reads and corresponding sRGB behavior checks.
+- The OG Directional Hair branch derives its diffuse response from the first
+  shifted lobe as well as NdotL. The second lobe supplies direct specular.
+  Width should first scale only the second lobe exponent with an exact
+  multiplier-one bypass. Shifting the first lobe would couple to diffuse
+  and is outside the initial specular-only experiment.
+- V4-48 Width is wired into the second OG DIRSPLITS2 BlendSplit lobe through
+  the existing 176-byte receiver. The previously unused HairSpecularTint.w
+  contains the width multiplier. An absent/invalid value or width 1 preserves
+  the native exponent. The first lobe, shift, external visibility and ambient
+  specular keep their existing paths. Width is independent of Tint/Strength.
+- dev.2258 came from source `052e1af2dd0267e1aa5b45e26e4764e2f7d9b723`.
+  [CI 47552225142](https://github.com/wushen233/Fallout4StylizedRenderingFramework/actions/runs/47552225142)
+  passed, and the internal ZIP SHA-256 is
+  `c11e8f46a0cc753414823afd4103e2a561fce748ef91fc69447e5a8761505f95`.
+  OG runtime compiled 2819/2819 shaders. Sixteen daylight captures include
+  independent parameters, combined parameters, an experimental style and Native
+  restore. The screenshot regions include temporal/pose variation. Backlight,
+  indoor Hair Ambient, live GPU bindings, and exact Neutral identity are open.
+
+
+## Historical V4-44 disposition
 
 - Skin Ambient reuses the upstream Composite ambient reconstruction/addback,
   with independent t70 transport and Material Class 5 Preview selection.
@@ -67,7 +114,7 @@
 - No new live RenderDoc capture was taken. GPU pixel admission, final Ambient
   output, and Face Ambient exclusion still need capture verification.
 - Strict Skin remains Native because the decal writer boundary is unverified.
-  Hair is an isolated Class 1 replay/WARP prototype only.
+  At this historical checkpoint, Hair was an isolated Class 1 replay/WARP prototype.
 - Two test runs ended with the same Havok physics-thread access violation at
   `Fallout4.exe+0x1DC55BD`; causality is unknown. Do not repeat the same
   scene until a controlled alternate-scene test plan is ready.

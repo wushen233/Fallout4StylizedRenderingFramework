@@ -61,7 +61,7 @@ namespace cs::engine
 		float threshold{ 0.5f }, softness{ 0.15f };
 		std::array<float, 3> tint{ 0.55f, 0.72f, 1.0f };
 		bool legacy{ true }, chromatic{}, scalar{}, specular{};
-		float influence{ 1 }, diffuseStrength{ 1 }, specularStrength{ 1 };
+		float influence{ 1 }, diffuseStrength{ 1 }, specularStrength{ 1 }, specularWidth{ 1 };
 		std::array<float, 3> lightTint{ 1, 1, 1 }, specularTint{ 1, 1, 1 };
 		bool operator==(const HairPreviewSettings&) const = default;
 	};
