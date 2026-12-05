@@ -1079,6 +1079,63 @@ int main(int a_argc, char** a_argv)
 	drawReceiver(3, true, false, 1.0f, nativeSkin);
 	context->ClearDepthStencilView(ownershipDsv.get(), D3D11_CLEAR_DEPTH, 0, 0);
 
+	// Match the native D3D11.1 allocation, with an aligned nonzero range.
+	std::array<std::uint8_t, 65520> nativeBytes{};
+	for (std::size_t i = 0; i < nativeBytes.size(); ++i)
+		nativeBytes[i] = static_cast<std::uint8_t>(i % 251);
+	D3D11_BUFFER_DESC nativeDesc = skinConstantsDesc;
+	nativeDesc.ByteWidth = static_cast<UINT>(nativeBytes.size());
+	const D3D11_SUBRESOURCE_DATA nativeData{ nativeBytes.data() };
+	winrt::com_ptr<ID3D11Buffer> nativeInstances, nativeReadback;
+	assert(SUCCEEDED(device->CreateBuffer(&nativeDesc, &nativeData, nativeInstances.put())));
+	nativeDesc.Usage = D3D11_USAGE_STAGING;
+	nativeDesc.BindFlags = 0;
+	nativeDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	assert(SUCCEEDED(device->CreateBuffer(&nativeDesc, nullptr, nativeReadback.put())));
+	const auto rangedContext = context.try_as<ID3D11DeviceContext1>();
+	assert(rangedContext);
+	const UINT firstConstant = 16, numConstants = 32;
+	auto* nativeBinding = nativeInstances.get();
+	rangedContext->PSSetConstantBuffers1(13, 1, &nativeBinding, &firstConstant, &numConstants);
+	const auto verifyOriginal = [&] {
+		winrt::com_ptr<ID3D11Buffer> restored;
+		winrt::com_ptr<ID3D11ShaderResourceView> markers;
+		UINT first{}, count{};
+		rangedContext->PSGetConstantBuffers1(13, 1, restored.put(), &first, &count);
+		context->PSGetShaderResources(69, 1, markers.put());
+		assert(restored.get() == nativeBinding && first == firstConstant && count == numConstants && !markers);
+	};
+	verifyOriginal();
+	{
+		// Keep the marker texture bound for output to force a partial PS binding failure.
+		auto* conflictingOutput = skinRtv.get();
+		context->OMSetRenderTargets(1, &conflictingOutput, nullptr);
+		const ScopedReceiverBindings rejected(context.get(), receiver.get(), skinConstants.get(), skinSrv.get(), {});
+		assert(rejected.Result() == BindingResult::kMarkerReadbackMismatch && rejected.WillRestore());
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+	}
+	verifyOriginal();
+	{
+		const ScopedReceiverBindings borrowed(context.get(), receiver.get(), skinConstants.get(), skinSrv.get(), {});
+		assert(borrowed.Bound());
+		const ScopedReceiverBindings nested(context.get(), receiver.get(), skinConstants.get(), skinSrv.get(), {});
+		assert(nested.Result() == BindingResult::kNestedBinding && !nested.WillRestore());
+		winrt::com_ptr<ID3D11Buffer> boundReceiver;
+		winrt::com_ptr<ID3D11ShaderResourceView> boundMarkers;
+		context->PSGetConstantBuffers(13, 1, boundReceiver.put());
+		context->PSGetShaderResources(69, 1, boundMarkers.put());
+		assert(boundReceiver.get() == skinConstants.get() && boundMarkers.get() == skinSrv.get());
+		draw(nativeSkin);
+	}
+	verifyOriginal();
+	context->CopyResource(nativeReadback.get(), nativeInstances.get());
+	D3D11_MAPPED_SUBRESOURCE nativeMapping{};
+	assert(SUCCEEDED(context->Map(nativeReadback.get(), 0, D3D11_MAP_READ, 0, &nativeMapping)));
+	assert(std::equal(nativeBytes.begin(), nativeBytes.end(), static_cast<const std::uint8_t*>(nativeMapping.pData)));
+	context->Unmap(nativeReadback.get(), 0);
+	nativeBinding = nullptr;
+	context->PSSetConstantBuffers(13, 1, &nativeBinding);
+
 	// The shipped green-channel variant reads the real RG8 writer output.
 	drawSkin(1, 0.8f, false, 173, 255);
 	context->OMSetDepthStencilState(nullptr, 0);
