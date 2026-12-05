@@ -1053,9 +1053,9 @@ int main(int a_argc, char** a_argv)
 	skinConstantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	winrt::com_ptr<ID3D11Buffer> skinConstants;
 	assert(SUCCEEDED(device->CreateBuffer(&skinConstantsDesc, nullptr, skinConstants.put())));
-	const auto drawReceiver = [&](UINT a_mode, bool a_certified, bool a_face, float a_nDotL, const std::array<float, 4>& a_expected, UINT a_abi = 0x534B4431, bool a_bindProfile = true) {
+	const auto drawReceiver = [&](UINT a_mode, bool a_certified, bool a_face, float a_nDotL, const std::array<float, 4>& a_expected, UINT a_abi = 0x534B4431, bool a_bindProfile = true, bool a_preview = false, bool a_class5 = true) {
 		values.mode = a_mode;
-		values.token = a_certified;
+		values.token = a_class5 ? 1 : 2;
 		values.face = a_face;
 		values.radiance = { 1, 1, 1, 0 };
 		values.visibility = a_nDotL;
@@ -1070,7 +1070,8 @@ int main(int a_argc, char** a_argv)
 			hard ? std::array{ 0.54f, 0.30f, 0.63f, 0.0f } : std::array{ 0.86f, 0.59f, 0.75f, 0.0f }
 		};
 		const auto association = CertifyFinalAssociation(a_certified, true, true);
-		auto constants = AuthorizeReceiver(request, association, request.extents);
+		auto constants = a_preview ? AuthorizeMaterialPreview(request, a_certified, request.extents) :
+		                             AuthorizeReceiver(request, association, request.extents);
 		if (a_abi != kReceiverAbi)
 			constants.abi = a_abi;
 		context->PSSetShader(receiver.get(), nullptr, 0);
@@ -1107,6 +1108,10 @@ int main(int a_argc, char** a_argv)
 	drawSkin(0, 0.9f, false, 173, 0);
 	context->OMSetDepthStencilState(nullptr, 0);
 	drawReceiver(3, true, false, 1.0f, nativeSkin);
+	drawReceiver(3, true, false, 1.0f, { 1.35f, 1.35f * 0.81f, 1.35f * 0.58f, 0.5f }, kReceiverAbi, true, true);
+	drawReceiver(3, true, false, 1.0f, nativeSkin, kReceiverAbi, true, true, false);
+	drawReceiver(3, false, false, 1.0f, nativeSkin, kReceiverAbi, true, true);
+	drawReceiver(3, true, true, 1.0f, nativeSkin, kReceiverAbi, true, true);
 	context->ClearDepthStencilView(ownershipDsv.get(), D3D11_CLEAR_DEPTH, 0, 0);
 
 	// Match the native D3D11.1 allocation, with an aligned nonzero range.

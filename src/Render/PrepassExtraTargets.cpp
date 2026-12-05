@@ -71,6 +71,11 @@ namespace cs::engine
 		thread_local unsigned t_skinLightingDepth = 0;
 		bool g_skinLightingLifecycle = false;
 		std::atomic_uint g_skinDrawStatus{ 0 };
+		struct SkinLightingRequest : skin_lighting::ReceiverConstants
+		{
+			skin_lighting::SelectionPolicy policy{};
+		};
+		std::atomic_uint64_t g_previewSubmission{};
 		using skin_lighting::BindingResult;
 		std::array<std::atomic_uint32_t, static_cast<std::size_t>(BindingResult::kCount)> g_skinResults{};
 		std::atomic<BindingResult> g_skinLast{ BindingResult::kNotRequested };
@@ -101,7 +106,7 @@ namespace cs::engine
 		}
 
 		thread_local NativeSkinRoute t_nativeSkin;
-		std::atomic<std::shared_ptr<const skin_lighting::ReceiverConstants>> g_skinLightingRequest;
+		std::atomic<std::shared_ptr<const SkinLightingRequest>> g_skinLightingRequest;
 
 		struct Entry
 		{
@@ -1100,7 +1105,7 @@ namespace cs::engine
 		return g_skinLightingLifecycle;
 	}
 
-	void SetSkinLightingRequest(const skin_lighting::ReceiverConstants& a_request)
+	void SetSkinLightingRequest(const skin_lighting::ReceiverConstants& a_request, skin_lighting::SelectionPolicy a_policy)
 	{
 		const auto inRange = [](float a_value, float a_min, float a_max) {
 			return std::isfinite(a_value) && a_value >= a_min && a_value <= a_max;
@@ -1114,7 +1119,8 @@ namespace cs::engine
 			g_skinLightingRequest.store(nullptr, std::memory_order_release);
 			return;
 		}
-		g_skinLightingRequest.store(std::make_shared<const skin_lighting::ReceiverConstants>(a_request), std::memory_order_release);
+		g_previewSubmission.store(0, std::memory_order_release);
+		g_skinLightingRequest.store(std::make_shared<const SkinLightingRequest>(SkinLightingRequest{ a_request, a_policy }), std::memory_order_release);
 	}
 
 	void BeginSkinDecalPhase() noexcept
@@ -1228,7 +1234,7 @@ namespace cs::engine
 		a_context->PSGetConstantBuffers(render::kSkinDirectionalConstantsSlot, 1, occupiedConstants.put());
 		a_context->PSGetShaderResources(render::kSkinFinalMarkersSlot, 1, occupiedMarkers.put());
 		// The observed native instance CB stays in the engine-owned slot.
-		// Only this view's witnessed buffer may be borrowed for Valid=0.
+		// Only this view's witnessed buffer may be borrowed.
 		const bool witnessedPrepassBuffer = occupiedConstants &&
 		                                    occupiedConstants.get() == t_skinView.producerB13.get();
 		if (occupiedConstants && !witnessedPrepassBuffer) {
@@ -1266,7 +1272,28 @@ namespace cs::engine
 		// post-prepass writer interval, including root-level instanced draws and clears.
 		t_skinView.finalAssociation = skin_lighting::CertifyFinalAssociation(
 			false, materialMatch && directDepthMatch && rasterMatch, false);
-		const auto values = skin_lighting::AuthorizeReceiver(*request, t_skinView.finalAssociation, {});
+		auto values = skin_lighting::AuthorizeReceiver(*request, t_skinView.finalAssociation, {});
+		if (request->policy == skin_lighting::SelectionPolicy::kFinalMaterialClassPreview) {
+			using RE::BSGraphics::RenderTargetID;
+			const auto* diffuse = ResolveRenderTarget(RenderTargetID::kDiffuseLight);
+			const auto* specular = ResolveRenderTarget(RenderTargetID::kDiffuseSpecular);
+			const auto* material = ResolveRenderTarget(RenderTargetID::kGBufferAmbient);
+			winrt::com_ptr<ID3D11ShaderResourceView> materialView;
+			a_context->PSGetShaderResources(2, 1, materialView.put());
+			if (!material || materialView.get() != reinterpret_cast<ID3D11ShaderResourceView*>(material->srView))
+				return NoteSkinResult(BindingResult::kMaterialMismatch);
+			if (!diffuse || !specular ||
+				accumulation.views[0].get() != reinterpret_cast<ID3D11RenderTargetView*>(diffuse->rtView) ||
+				accumulation.views[1].get() != reinterpret_cast<ID3D11RenderTargetView*>(specular->rtView))
+				return NoteSkinResult(BindingResult::kAccumulationMismatch);
+			if (a_ownsLiveSlots || a_record || !GetSceneDepthSRV() ||
+				consumer.resources[3].get() != face_transport::ShaderResourceIdentity(GetSceneDepthSRV(), textureDesc.Width, textureDesc.Height).get() ||
+				!face_transport::CompositeRasterMismatch(consumer.mapping, consumer.mapping, textureDesc.Width, textureDesc.Height).empty())
+				return NoteSkinResult(BindingResult::kRasterMismatch);
+			values = skin_lighting::AuthorizeMaterialPreview(*request, true,
+				{ textureDesc.Width, textureDesc.Height, static_cast<UINT>(consumer.mapping.viewport.Width),
+					static_cast<UINT>(consumer.mapping.viewport.Height) });
+		}
 		a_scope.emplace(a_context, shader, constants.get(), t_skinView.markers.get(), values);
 		NoteSkinResult(a_scope->Result());
 	}
@@ -1310,12 +1337,12 @@ namespace cs::engine
 		auto& route = t_nativeSkin;
 		if (!route.eligible || !route.flushed || route.depth != 1 || !a_context)
 			return;
-		// TriShape return is not an actual Draw witness. Use the candidate
-		// scope for disabled binding/restore while collecting association.
+		// TriShape return is not an actual Draw witness. Capture the scoped
+		// state to distinguish an authorized preview from disabled strict binding.
 		StageSkinLightingDraw(a_context, route.bindings, nullptr);
 		route.observed = route.bindings.has_value();
 		if (route.bindings && route.bindings->Bound())
-			route.annotation.emplace("F4SRF Skin receiver b13/t69 (Valid=0)", false);
+			route.annotation.emplace(route.bindings->PreviewMode() ? "F4SRF Material Class 5 Preview (Valid=1)" : "F4SRF Skin receiver b13/t69 (Valid=0)", false);
 	}
 
 	void EndNativeSkinReceiverRoute(bool a_normalReturn) noexcept
@@ -1328,6 +1355,8 @@ namespace cs::engine
 				g_skinDrawStatus.fetch_or(8u, std::memory_order_release);
 				g_skinReturned.fetch_add(1, std::memory_order_relaxed);
 				FinishSkinLightingDraw(route.bindings && route.bindings->Bound());
+				if (route.bindings && route.bindings->PreviewMode())
+					g_previewSubmission.store((static_cast<std::uint64_t>(t_skinView.frame) << 32) | route.bindings->PreviewMode(), std::memory_order_release);
 			}
 			RestoreNativeSkinScope(route);
 			route.eligible = false;
@@ -1342,7 +1371,11 @@ namespace cs::engine
 	SkinLightingDrawStatus GetSkinLightingDrawStatus() noexcept
 	{
 		const auto state = g_skinDrawStatus.load(std::memory_order_acquire);
-		return { (state & 1) != 0, (state & 2) != 0, 0, (state & 4) != 0, (state & 8) != 0 };
+		const auto preview = g_previewSubmission.load(std::memory_order_acquire);
+		const auto frame = GetFrameCount();
+		const auto submittedFrame = preview >> 32;
+		const auto mode = frame >= submittedFrame && frame - submittedFrame <= 1 ? static_cast<unsigned>(preview & 3) : 0;
+		return { (state & 1) != 0, (state & 2) != 0, mode, (state & 4) != 0, (state & 8) != 0 };
 	}
 
 	SkinLightingVeto GetSkinLightingVeto() noexcept
@@ -1914,7 +1947,7 @@ namespace cs::engine
 			if (!params.is_object())
 				return R"({"error":"Expected an object"})";
 			for (const auto& [key, value] : params.items())
-				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint")
+				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint" && key != "policy")
 					return R"({"error":"Unknown parameter"})";
 			if (!params.empty()) {
 				if (!params.contains("mode") || !params["mode"].is_number_integer())
@@ -1949,7 +1982,12 @@ namespace cs::engine
 				if (!read("ramp", request.ramp, 4) || !read("lightTint", request.lightTint, 3) ||
 					!read("shadowTint", request.shadowTint, 3))
 					return R"({"error":"Invalid ramp or tint"})";
-				SetSkinLightingRequest(request);
+				const auto policy = params.value("policy", std::string("strict"));
+				if (policy != "strict" && policy != "material5")
+					return R"({"error":"Expected policy strict or material5"})";
+				SetSkinLightingRequest(request, policy == "material5" ?
+													skin_lighting::SelectionPolicy::kFinalMaterialClassPreview :
+													skin_lighting::SelectionPolicy::kStrictSkinMarker);
 			}
 			const auto request = g_skinLightingRequest.load(std::memory_order_acquire);
 			const auto status = GetSkinLightingDrawStatus();
@@ -1968,7 +2006,8 @@ namespace cs::engine
 				{ "frame", GetFrameCount() }, { "requested", request ? request->mode : 0 },
 				{ "effective", status.effectiveMode }, { "shaderObserved", status.shaderObserved },
 				{ "bindingObserved", status.scopeBound }, { "nativeFlushObserved", status.nativeFlushObserved },
-				{ "writerVerified", false }, { "veto", static_cast<unsigned>(GetSkinLightingVeto()) }
+				{ "policy", request && request->policy == skin_lighting::SelectionPolicy::kFinalMaterialClassPreview ? "material5" : "strict" },
+				{ "previewAuthorized", status.effectiveMode >= 2 }, { "writerVerified", false }, { "veto", static_cast<unsigned>(GetSkinLightingVeto()) }
 			}.dump();
 			return response.c_str();
 		} catch (...) {

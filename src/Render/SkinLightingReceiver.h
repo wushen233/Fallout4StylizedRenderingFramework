@@ -12,6 +12,12 @@
 
 namespace cs::engine::skin_lighting
 {
+	enum class SelectionPolicy : std::uint8_t
+	{
+		kStrictSkinMarker,
+		kFinalMaterialClassPreview
+	};
+	inline constexpr std::uint32_t kMaterialPreviewAbi = 0x464D5031;
 	inline constexpr std::uint32_t kReceiverAbi = 0x534B4431;
 
 	struct alignas(16) ReceiverConstants
@@ -140,6 +146,15 @@ namespace cs::engine::skin_lighting
 		return a_request;
 	}
 
+	[[nodiscard]] constexpr ReceiverConstants AuthorizeMaterialPreview(ReceiverConstants a_request,
+		bool a_passVerified, std::array<std::uint32_t, 4> a_extents) noexcept
+	{
+		auto values = AuthorizeReceiver(a_request,
+			a_passVerified ? FinalAssociation::kEligible : FinalAssociation::kUnobserved, a_extents);
+		values.abi = values.valid ? kMaterialPreviewAbi : 0;
+		return values;
+	}
+
 	enum class BindingResult : std::uint8_t
 	{
 		kNotRequested,
@@ -264,6 +279,7 @@ namespace cs::engine::skin_lighting
 				return;
 			}
 			_context->UpdateSubresource(a_constants, 0, nullptr, &a_values, 0, 0);
+			_previewMode = a_values.valid && a_values.abi == kMaterialPreviewAbi ? a_values.mode : 0;
 			_result = BindingResult::kOpened;
 		}
 
@@ -285,6 +301,7 @@ namespace cs::engine::skin_lighting
 		[[nodiscard]] bool Bound() const noexcept { return _result == BindingResult::kOpened; }
 
 		[[nodiscard]] BindingResult Result() const noexcept { return _result; }
+		[[nodiscard]] unsigned PreviewMode() const noexcept { return _previewMode; }
 		[[nodiscard]] bool WillRestore() const noexcept { return static_cast<bool>(_context); }
 
 	private:
@@ -292,7 +309,7 @@ namespace cs::engine::skin_lighting
 		winrt::com_ptr<ID3D11Buffer> _constants;
 		winrt::com_ptr<ID3D11Buffer> _previousConstants;
 		winrt::com_ptr<ID3D11ShaderResourceView> _previousMarkers;
-		UINT _first{}, _count{};
+		UINT _first{}, _count{}, _previewMode{};
 		BindingResult _result = BindingResult::kInvalidArguments;
 	};
 }

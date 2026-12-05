@@ -136,7 +136,7 @@ SkinProducerTestOutput SkinProducerTestPS()
 float4 SkinDirectTestPS(float4 position : SV_Position) : SV_Target0
 {
 	const float3 native = float3(0.125, 0.25, 0.375);
-	return float4(CharacterSkinDirectionalDiffuse(native, position.xy, PrototypeFaceOwner != 0, 5.0 / 255.0,
+	return float4(CharacterSkinDirectionalDiffuse(native, position.xy, PrototypeFaceOwner != 0, PrototypeToken == 2 ? 1.0 : 5.0 / 255.0,
 					  PrototypeRadiance.rgb, PrototypeVisibility, PrototypeGeometryWeight),
 		0.5);
 }

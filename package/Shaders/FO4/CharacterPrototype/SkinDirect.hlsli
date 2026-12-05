@@ -23,14 +23,10 @@ CharacterSkinDirectSettings CharacterSkinDirectPreset(uint mode)
 	return settings;
 }
 
-// writerCertified must describe the complete published view and final
-// GBuffer winner. A Coverage-only RT7 publication cannot supply it.
-float3 CharacterSkinSelectDirect(float3 nativeDirect, uint mode, bool writerCertified,
-	bool faceOwnsDirect, float marker, float3 radiance, float nDotL, float nativeDiffuseWeight,
+float3 CharacterSkinApplyDirect(float3 nativeDirect, float3 radiance, float nDotL, float nativeDiffuseWeight,
 	CharacterSkinDirectSettings settings)
 {
-	if ((mode != 2 && mode != 3) || !writerCertified || faceOwnsDirect || marker != 1.0 ||
-		!isfinite(nDotL) || nDotL <= 0.001 || !isfinite(nativeDiffuseWeight) || nativeDiffuseWeight < 0.0 ||
+	if (!isfinite(nDotL) || nDotL <= 0.001 || !isfinite(nativeDiffuseWeight) || nativeDiffuseWeight < 0.0 ||
 		!all(isfinite(nativeDirect)) || !all(isfinite(radiance)) || any(radiance < 0.0))
 		return nativeDirect;
 	if (!all(isfinite(float4(settings.threshold, settings.softness, settings.intensity, settings.shadowFloor))) ||
@@ -43,6 +39,16 @@ float3 CharacterSkinSelectDirect(float3 nativeDirect, uint mode, bool writerCert
 	const float3 replacement = radiance * (geometryWeight * settings.intensity * lerp(saturate(settings.shadowFloor), 1.0, ramp)) * lerp(settings.shadowTint, settings.lightTint, ramp);
 	const float3 result = lerp(nativeDirect, replacement, smoothstep(0.001, 0.05, nDotL));
 	return all(isfinite(result)) ? result : nativeDirect;
+}
+
+// Strict selection requires a certified final marker.
+float3 CharacterSkinSelectDirect(float3 nativeDirect, uint mode, bool writerCertified,
+	bool faceOwnsDirect, float marker, float3 radiance, float nDotL, float nativeDiffuseWeight,
+	CharacterSkinDirectSettings settings)
+{
+	if ((mode != 2 && mode != 3) || !writerCertified || faceOwnsDirect || marker != 1.0)
+		return nativeDirect;
+	return CharacterSkinApplyDirect(nativeDirect, radiance, nDotL, nativeDiffuseWeight, settings);
 }
 
 #endif

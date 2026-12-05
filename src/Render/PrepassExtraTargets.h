@@ -54,7 +54,8 @@ namespace cs::engine
 	[[nodiscard]] SkinLightingVeto GetSkinLightingVeto() noexcept;
 
 	bool RegisterSkinLightingLifecycle() noexcept;
-	void SetSkinLightingRequest(const skin_lighting::ReceiverConstants&);
+	void SetSkinLightingRequest(const skin_lighting::ReceiverConstants&,
+		skin_lighting::SelectionPolicy = skin_lighting::SelectionPolicy::kStrictSkinMarker);
 	void BeginSkinDecalPhase() noexcept;
 	void EndSkinDecalPhase() noexcept;
 	void ObserveSkinDecalReplayBypass(ID3D11DeviceContext* a_context) noexcept;

@@ -526,6 +526,11 @@ namespace cs::features
 		if (_skinExperiment) {
 			constexpr std::array modes{ "Native", "Neutral", "Soft NPR", "Hard NPR" };
 			dmui::ui::Text("%s", "Experimental Skin NPR");
+			const bool previousPreview = _materialClassPreview;
+			if (dmui::ui::Button(_materialClassPreview ? "Selection: Material Class 5 Preview" : "Selection: Strict Skin Marker"))
+				_materialClassPreview = !_materialClassPreview;
+			if (_materialClassPreview)
+				dmui::ui::Text("%s", "Material Class 5 Preview may affect non-skin surfaces sharing the same material class.");
 			auto before = _skinLightingDraft;
 			for (std::uint32_t i = 0; i < modes.size(); ++i) {
 				if (i != 0)
@@ -556,9 +561,11 @@ namespace cs::features
 					std::ranges::copy(rgb, tint.begin());
 				}
 			}
-			if (before.mode != _skinLightingDraft.mode || before.ramp != _skinLightingDraft.ramp ||
+			if (previousPreview != _materialClassPreview || before.mode != _skinLightingDraft.mode || before.ramp != _skinLightingDraft.ramp ||
 				before.lightTint != _skinLightingDraft.lightTint || before.shadowTint != _skinLightingDraft.shadowTint)
-				engine::SetSkinLightingRequest(_skinLightingDraft);
+				engine::SetSkinLightingRequest(_skinLightingDraft, _materialClassPreview ?
+																	   engine::skin_lighting::SelectionPolicy::kFinalMaterialClassPreview :
+																	   engine::skin_lighting::SelectionPolicy::kStrictSkinMarker);
 			const auto veto = CanRun() ? engine::GetSkinLightingVeto() : engine::SkinLightingVeto::kProducerUnavailable;
 			const char* reason = veto == engine::SkinLightingVeto::kProducerUnavailable     ? "producer unavailable" :
 			                     veto == engine::SkinLightingVeto::kDecalBoundaryUnverified ? "decal boundary unverified" :

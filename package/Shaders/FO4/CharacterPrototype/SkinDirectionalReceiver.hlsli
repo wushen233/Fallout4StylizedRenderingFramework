@@ -29,13 +29,8 @@ float3 CharacterSkinDirectionalDiffuse(float3 nativeDirect, float2 position, boo
 	return CharacterSkinSelectDirect(nativeDirect, F4SRF_SKIN_REPLAY, true, false, marker,
 		radiance, nDotL, nativeDiffuseWeight, CharacterSkinDirectPreset(F4SRF_SKIN_REPLAY));
 #else
-	if (SkinReceiverValid != 1 || SkinReceiverAbi != 0x534B4431 || SkinReceiverMode < 2 || SkinReceiverMode > 3 || SkinReceiverReserved != 0 ||
+	if (SkinReceiverValid != 1 || (SkinReceiverAbi != 0x534B4431 && SkinReceiverAbi != 0x464D5031) || SkinReceiverMode < 2 || SkinReceiverMode > 3 || SkinReceiverReserved != 0 ||
 		any(position >= float2(SkinActiveExtent)) || any(SkinActiveExtent > SkinAllocation))
-		return nativeDirect;
-
-	uint2 dimensions;
-	SkinFinalMarkers.GetDimensions(dimensions.x, dimensions.y);
-	if (any(dimensions != SkinAllocation))
 		return nativeDirect;
 
 	CharacterSkinDirectSettings settings;
@@ -45,6 +40,14 @@ float3 CharacterSkinDirectionalDiffuse(float3 nativeDirect, float2 position, boo
 	settings.shadowFloor = SkinRamp.w;
 	settings.lightTint = SkinLightTint.xyz;
 	settings.shadowTint = SkinShadowTint.xyz;
+	if (SkinReceiverAbi == 0x464D5031)
+		return material == (5.0 / 255.0) ? CharacterSkinApplyDirect(nativeDirect, radiance, nDotL, nativeDiffuseWeight, settings) : nativeDirect;
+
+	uint2 dimensions;
+	SkinFinalMarkers.GetDimensions(dimensions.x, dimensions.y);
+	if (any(dimensions != SkinAllocation))
+		return nativeDirect;
+
 	return CharacterSkinSelectDirect(nativeDirect, SkinReceiverMode, true, false,
 		SkinFinalMarkers.Load(int3(uint2(position), 0)).g, radiance, nDotL, nativeDiffuseWeight, settings);
 #endif
