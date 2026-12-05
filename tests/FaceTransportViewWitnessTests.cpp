@@ -915,7 +915,11 @@ int main(int a_argc, char** a_argv)
 	winrt::com_ptr<ID3D11ShaderResourceView> skinSrv;
 	assert(SUCCEEDED(device->CreateTexture2D(&skinDesc, nullptr, skinTarget.put())));
 	assert(SUCCEEDED(device->CreateRenderTargetView(skinTarget.get(), nullptr, skinRtv.put())));
-	assert(SUCCEEDED(device->CreateShaderResourceView(skinTarget.get(), nullptr, skinSrv.put())));
+	D3D11_SHADER_RESOURCE_VIEW_DESC skinSrvDesc{};
+	skinSrvDesc.Format = DXGI_FORMAT_R8G8_UNORM;
+	skinSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+	skinSrvDesc.Texture2D.MipLevels = UINT32_MAX;
+	assert(SUCCEEDED(device->CreateShaderResourceView(skinTarget.get(), &skinSrvDesc, skinSrv.put())));
 	skinDesc.Usage = D3D11_USAGE_STAGING;
 	skinDesc.BindFlags = 0;
 	skinDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -1047,6 +1051,7 @@ int main(int a_argc, char** a_argv)
 			if (scope.Bound()) {
 				const ScopedReceiverBindings nested(context.get(), receiver.get(), skinConstants.get(), skinSrv.get(), constants);
 				assert(!nested.Bound());
+				assert(nested.Result() == BindingResult::kNestedBinding);
 			}
 			draw(a_expected, a_nDotL == 0.4f || a_nDotL == 0.23f);
 		}

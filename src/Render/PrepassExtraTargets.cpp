@@ -59,6 +59,7 @@ namespace cs::engine
 			ID3D11DeviceContext* context{};
 			ID3D11Device* device{};
 			winrt::com_ptr<ID3D11ShaderResourceView> markers;
+			winrt::com_ptr<ID3D11Buffer> producerB13;
 			face_transport::ViewWitness producer;
 			bool decalOpen{}, decalCompleted{}, nested{};
 			unsigned decalSubmissions{}, decalDepthStencilPreserving{};
@@ -68,6 +69,19 @@ namespace cs::engine
 		thread_local unsigned t_skinLightingDepth = 0;
 		bool g_skinLightingLifecycle = false;
 		std::atomic_uint g_skinDrawStatus{ 0 };
+		using skin_lighting::BindingResult;
+		std::array<std::atomic_uint32_t, static_cast<std::size_t>(BindingResult::kCount)> g_skinResults{};
+		std::atomic<BindingResult> g_skinLast{ BindingResult::kNotRequested };
+		std::atomic_uint32_t g_skinRestored{}, g_skinReturned{};
+		void NoteSkinResult(BindingResult a_result) noexcept
+		{
+			auto& count = g_skinResults[static_cast<std::size_t>(a_result)];
+			auto previous = count.load(std::memory_order_relaxed);
+			if (previous != UINT32_MAX)
+				count.compare_exchange_strong(previous, previous + 1, std::memory_order_relaxed);
+			g_skinLast.store(a_result, std::memory_order_release);
+		}
+
 		struct NativeSkinRoute
 		{
 			unsigned depth{};
@@ -75,6 +89,15 @@ namespace cs::engine
 			std::optional<skin_lighting::ScopedReceiverBindings> bindings;
 			std::optional<render::annotation::ScopedEvent> annotation;
 		};
+		void RestoreNativeSkinScope(NativeSkinRoute& a_route) noexcept
+		{
+			const bool restore = a_route.bindings && a_route.bindings->WillRestore();
+			a_route.annotation.reset();
+			a_route.bindings.reset();
+			if (restore)
+				g_skinRestored.fetch_add(1, std::memory_order_relaxed);
+		}
+
 		thread_local NativeSkinRoute t_nativeSkin;
 		std::atomic<std::shared_ptr<const skin_lighting::ReceiverConstants>> g_skinLightingRequest;
 
@@ -560,6 +583,8 @@ namespace cs::engine
 					t_skinView.context == a_context) {
 					const auto& desc = entry.texture->desc;
 					t_skinView.producer = face_transport::ReadProducerWitness(a_context, desc.Width, desc.Height, t_skinView.epoch);
+					// Witness only the first confirmed producer binding in this view.
+					a_context->PSGetConstantBuffers(render::kSkinDirectionalConstantsSlot, 1, t_skinView.producerB13.put());
 				}
 				for (auto* target : targets)
 					if (target)
@@ -641,7 +666,7 @@ namespace cs::engine
 				                     reinterpret_cast<std::uintptr_t>(context) == entry.prepassContextIdentity;
 				if (g_skinLightingLifecycle && current && !t_skinView.nested && t_skinView.phase == SkinPhase::kWriting &&
 					t_skinView.context == context && t_skinView.frame == entry.frameSerial &&
-					entry.target.experimentalFormat == DXGI_FORMAT_R8G8_UNORM) {
+					entry.texture->desc.Format == DXGI_FORMAT_R8G8_UNORM) {
 					t_skinView.phase = SkinPhase::kProducerComplete;
 					t_skinView.generation = entry.resourceGeneration;
 					t_skinView.markers.copy_from(entry.texture->srv.get());
@@ -1065,6 +1090,7 @@ namespace cs::engine
 			if (t_skinLightingDepth && --t_skinLightingDepth == 0) {
 				t_skinView.phase = SkinPhase::kRetired;
 				t_skinView.markers = nullptr;
+				t_skinView.producerB13 = nullptr;
 			}
 		},
 			HookPriority::EnclosingPost);
@@ -1129,20 +1155,22 @@ namespace cs::engine
 		if (t_skinView.phase != SkinPhase::kLighting || t_skinView.nested || t_skinLightingDepth != 1 ||
 			t_skinView.context != a_context || t_skinView.device != GetDevice() ||
 			t_skinView.frame != GetFrameCount() || !t_skinView.markers)
-			return;
+			return NoteSkinResult(BindingResult::kPublicationUnavailable);
 		const auto request = g_skinLightingRequest.load(std::memory_order_acquire);
 		if (!request || request->mode == 0)
-			return;
+			return NoteSkinResult(BindingResult::kNotRequested);
 		const auto current = std::ranges::find_if(g_entries, [](const Entry& entry) {
 			return entry.target.coveragePreview && entry.ready && entry.texture &&
 			       entry.device == t_skinView.device && entry.resourceGeneration == t_skinView.generation &&
 			       entry.frameSerial == t_skinView.frame && entry.texture->srv.get() == t_skinView.markers.get();
 		});
 		if (current == g_entries.end() || !current->owner->IsEnabled())
-			return;
+			return NoteSkinResult(BindingResult::kGenerationMismatch);
 		auto* shader = GetActualSkinReceiverShader(a_context);
-		if (!shader || (a_ownsLiveSlots && !a_ownsLiveSlots(a_context)))
-			return;
+		if (!shader)
+			return NoteSkinResult(BindingResult::kShaderMismatch);
+		if (a_ownsLiveSlots && !a_ownsLiveSlots(a_context))
+			return NoteSkinResult(BindingResult::kObserverUnavailable);
 		const auto& textureDesc = current->texture->desc;
 		const auto consumer = face_transport::ReadConsumerWitness(a_context, textureDesc.Width, textureDesc.Height, t_skinView.epoch);
 		const auto accumulation = face_transport::ReadAccumulationTargets(a_context, textureDesc.Width, textureDesc.Height);
@@ -1179,14 +1207,43 @@ namespace cs::engine
 			materialMatch, directDepthMatch,
 			rasterMatch, accumulationMatch, additiveBlend);
 		g_skinDrawStatus.fetch_or(a_ownsLiveSlots || a_record ? 1u : 5u, std::memory_order_release);
-		if (!materialMatch || !directDepthMatch || !rasterMatch || !accumulationMatch || !additiveBlend)
-			return;
+		if (!materialMatch)
+			return NoteSkinResult(BindingResult::kMaterialMismatch);
+		if (!directDepthMatch)
+			return NoteSkinResult(BindingResult::kDepthMismatch);
+		if (!rasterMatch)
+			return NoteSkinResult(BindingResult::kRasterMismatch);
+		if (!accumulationMatch)
+			return NoteSkinResult(BindingResult::kAccumulationMismatch);
+		if (!additiveBlend)
+			return NoteSkinResult(BindingResult::kBlendMismatch);
 		winrt::com_ptr<ID3D11Buffer> occupiedConstants;
 		winrt::com_ptr<ID3D11ShaderResourceView> occupiedMarkers;
 		a_context->PSGetConstantBuffers(render::kSkinDirectionalConstantsSlot, 1, occupiedConstants.put());
 		a_context->PSGetShaderResources(render::kSkinFinalMarkersSlot, 1, occupiedMarkers.put());
-		if (occupiedConstants || occupiedMarkers)
-			return;
+		// The observed native instance CB stays in the engine-owned slot.
+		// Only this view's witnessed buffer may be borrowed for Valid=0.
+		const bool witnessedPrepassBuffer = occupiedConstants &&
+		                                    occupiedConstants.get() == t_skinView.producerB13.get();
+		if (occupiedConstants && !witnessedPrepassBuffer) {
+			D3D11_BUFFER_DESC occupied{};
+			occupiedConstants->GetDesc(&occupied);
+			winrt::com_ptr<ID3D11DeviceContext1> extended;
+			winrt::com_ptr<ID3D11Buffer> ranged;
+			UINT first{}, count{};
+			if (SUCCEEDED(a_context->QueryInterface(IID_PPV_ARGS(extended.put()))))
+				extended->PSGetConstantBuffers1(render::kSkinDirectionalConstantsSlot, 1, ranged.put(), &first, &count);
+			CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "Skin b13 occupied: buffer={} bytes={} first={} count={} range_buffer_matches={}",
+				static_cast<void*>(occupiedConstants.get()), occupied.ByteWidth, first, count, ranged.get() == occupiedConstants.get());
+			return NoteSkinResult(BindingResult::kB13Occupied);
+		}
+		if (occupiedMarkers) {
+			D3D11_SHADER_RESOURCE_VIEW_DESC occupied{};
+			occupiedMarkers->GetDesc(&occupied);
+			CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "Skin t69 occupied: srv={} format={} dimension={}",
+				static_cast<void*>(occupiedMarkers.get()), static_cast<unsigned>(occupied.Format), static_cast<unsigned>(occupied.ViewDimension));
+			return NoteSkinResult(BindingResult::kT69Occupied);
+		}
 		thread_local winrt::com_ptr<ID3D11Buffer> constants;
 		winrt::com_ptr<ID3D11Device> bufferDevice;
 		if (constants)
@@ -1197,7 +1254,7 @@ namespace cs::engine
 			desc.ByteWidth = sizeof(skin_lighting::ReceiverConstants);
 			desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 			if (FAILED(t_skinView.device->CreateBuffer(&desc, nullptr, constants.put())))
-				return;
+				return NoteSkinResult(BindingResult::kAllocationFailed);
 		}
 		// COM interception here does not cover indirect, command-list, copy,
 		// resolve or clear operations. Submit only the disabled Receiver ABI.
@@ -1205,6 +1262,7 @@ namespace cs::engine
 		disabled.valid = 0;
 		disabled.abi = 0;
 		a_scope.emplace(a_context, shader, constants.get(), t_skinView.markers.get(), disabled);
+		NoteSkinResult(a_scope->Result());
 	}
 
 	void FinishSkinLightingDraw(bool a_bound) noexcept
@@ -1218,13 +1276,13 @@ namespace cs::engine
 		if (!g_skinLightingLifecycle)
 			return;
 		auto& route = t_nativeSkin;
-		route.bindings.reset();
-		route.annotation.reset();
+		RestoreNativeSkinScope(route);
 		if (++route.depth == 1) {
 			route.eligible = a_triShape && t_skinView.phase == SkinPhase::kLighting;
 			route.flushed = false;
 			route.observed = false;
 		} else {
+			NoteSkinResult(BindingResult::kNestedRoute);
 			route.eligible = false;
 		}
 	}
@@ -1235,8 +1293,8 @@ namespace cs::engine
 		if (!route.eligible)
 			return;
 		if (!a_graphics || std::exchange(route.flushed, true)) {
-			route.bindings.reset();
-			route.annotation.reset();
+			NoteSkinResult(BindingResult::kRepeatedFlush);
+			RestoreNativeSkinScope(route);
 			route.eligible = false;
 		}
 	}
@@ -1262,10 +1320,10 @@ namespace cs::engine
 		if (--route.depth == 0) {
 			if (route.eligible && route.observed && a_normalReturn) {
 				g_skinDrawStatus.fetch_or(8u, std::memory_order_release);
+				g_skinReturned.fetch_add(1, std::memory_order_relaxed);
 				FinishSkinLightingDraw(route.bindings && route.bindings->Bound());
 			}
-			route.bindings.reset();
-			route.annotation.reset();
+			RestoreNativeSkinScope(route);
 			route.eligible = false;
 		}
 	}
@@ -1890,7 +1948,16 @@ namespace cs::engine
 			const auto request = g_skinLightingRequest.load(std::memory_order_acquire);
 			const auto status = GetSkinLightingDrawStatus();
 			static thread_local std::string response;
+			constexpr std::array names{ "NotRequested", "PublicationUnavailable", "GenerationMismatch", "ShaderMismatch", "ObserverUnavailable", "MaterialMismatch", "DepthMismatch", "RasterMismatch", "AccumulationMismatch", "BlendMismatch", "B13Occupied", "T69Occupied", "AllocationFailed", "InvalidArguments", "InvalidBuffer", "InvalidSrv", "DeviceMismatch", "InvalidTexture", "ClassInstance", "Context1Unavailable", "NestedBinding", "ConstantReadbackMismatch", "MarkerReadbackMismatch", "Opened", "RepeatedFlush", "NestedRoute" };
+			static_assert(names.size() == g_skinResults.size());
+			Json counts = Json::object();
+			for (std::size_t i = 0; i < names.size(); ++i)
+				counts[names[i]] = g_skinResults[i].load(std::memory_order_relaxed);
 			response = Json{
+				{ "bindingLastResult", names[static_cast<std::size_t>(g_skinLast.load(std::memory_order_acquire))] },
+				{ "bindingResultCounts", std::move(counts) },
+				{ "nativeRestored", g_skinRestored.load(std::memory_order_relaxed) },
+				{ "nativeReturned", g_skinReturned.load(std::memory_order_relaxed) },
 				{ "build", CS_BUILD_DESCRIBE }, { "commit", CS_BUILD_GIT_SHA },
 				{ "frame", GetFrameCount() }, { "requested", request ? request->mode : 0 },
 				{ "effective", status.effectiveMode }, { "shaderObserved", status.shaderObserved },

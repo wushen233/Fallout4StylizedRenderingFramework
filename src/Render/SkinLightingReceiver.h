@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <d3d11_1.h>
+#include <limits>
 #include <utility>
 #include <winrt/base.h>
 
@@ -67,6 +68,37 @@ namespace cs::engine::skin_lighting
 		       !a_writer.depthWritable && !a_writer.stencilCanChange && !a_writer.materialClassWritable && !a_writer.markerWritable;
 	}
 
+	enum class BindingResult : std::uint8_t
+	{
+		kNotRequested,
+		kPublicationUnavailable,
+		kGenerationMismatch,
+		kShaderMismatch,
+		kObserverUnavailable,
+		kMaterialMismatch,
+		kDepthMismatch,
+		kRasterMismatch,
+		kAccumulationMismatch,
+		kBlendMismatch,
+		kB13Occupied,
+		kT69Occupied,
+		kAllocationFailed,
+		kInvalidArguments,
+		kInvalidBuffer,
+		kInvalidSrv,
+		kDeviceMismatch,
+		kInvalidTexture,
+		kClassInstance,
+		kContext1Unavailable,
+		kNestedBinding,
+		kConstantReadbackMismatch,
+		kMarkerReadbackMismatch,
+		kOpened,
+		kRepeatedFlush,
+		kNestedRoute,
+		kCount
+	};
+
 	// Use around an independently witnessed immediate native submission.
 	// The caller retains the publication and owns an exclusive constants buffer.
 	class ScopedReceiverBindings
@@ -83,40 +115,63 @@ namespace cs::engine::skin_lighting
 			a_constants->GetDesc(&buffer);
 			a_markers->GetDesc(&view);
 			if (buffer.ByteWidth != sizeof(ReceiverConstants) || buffer.Usage != D3D11_USAGE_DEFAULT ||
-				buffer.BindFlags != D3D11_BIND_CONSTANT_BUFFER || view.Format != DXGI_FORMAT_R8G8_UNORM ||
-				view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || view.Texture2D.MostDetailedMip != 0 ||
-				view.Texture2D.MipLevels != 1)
+				buffer.BindFlags != D3D11_BIND_CONSTANT_BUFFER) {
+				_result = BindingResult::kInvalidBuffer;
 				return;
+			}
+			if (view.Format != DXGI_FORMAT_R8G8_UNORM ||
+				view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || view.Texture2D.MostDetailedMip != 0 ||
+				(view.Texture2D.MipLevels != 1 && view.Texture2D.MipLevels != (std::numeric_limits<UINT>::max)())) {
+				_result = BindingResult::kInvalidSrv;
+				return;
+			}
 			winrt::com_ptr<ID3D11Device> contextDevice, constantsDevice, markersDevice;
 			a_context->GetDevice(contextDevice.put());
 			a_constants->GetDevice(constantsDevice.put());
 			a_markers->GetDevice(markersDevice.put());
-			if (!contextDevice || contextDevice.get() != constantsDevice.get() || contextDevice.get() != markersDevice.get())
+			if (!contextDevice || contextDevice.get() != constantsDevice.get() || contextDevice.get() != markersDevice.get()) {
+				_result = BindingResult::kDeviceMismatch;
 				return;
+			}
 			winrt::com_ptr<ID3D11Resource> resource;
 			a_markers->GetResource(resource.put());
 			const auto texture = resource.try_as<ID3D11Texture2D>();
-			if (!texture)
+			if (!texture) {
+				_result = BindingResult::kInvalidTexture;
 				return;
+			}
 			D3D11_TEXTURE2D_DESC textureDesc{};
 			texture->GetDesc(&textureDesc);
 			if (textureDesc.Format != DXGI_FORMAT_R8G8_UNORM || textureDesc.ArraySize != 1 ||
 				textureDesc.MipLevels != 1 || textureDesc.SampleDesc.Count != 1 ||
-				(a_values.valid && (textureDesc.Width != a_values.extents[0] || textureDesc.Height != a_values.extents[1])))
+				(a_values.valid && (textureDesc.Width != a_values.extents[0] || textureDesc.Height != a_values.extents[1]))) {
+				_result = BindingResult::kInvalidTexture;
 				return;
+			}
 			winrt::com_ptr<ID3D11PixelShader> actualShader;
-			UINT classCount = 0;
-			a_context->PSGetShader(actualShader.put(), nullptr, &classCount);
-			if (actualShader.get() != a_expectedShader || classCount != 0)
+			winrt::com_ptr<ID3D11ClassInstance> instance;
+			UINT classCount = 1;
+			a_context->PSGetShader(actualShader.put(), instance.put(), &classCount);
+			if (classCount != 0 || instance) {
+				_result = BindingResult::kClassInstance;
 				return;
+			}
+			if (actualShader.get() != a_expectedShader) {
+				_result = BindingResult::kShaderMismatch;
+				return;
+			}
 
 			winrt::com_ptr<ID3D11DeviceContext1> context;
-			if (FAILED(a_context->QueryInterface(IID_PPV_ARGS(context.put()))))
+			if (FAILED(a_context->QueryInterface(IID_PPV_ARGS(context.put())))) {
+				_result = BindingResult::kContext1Unavailable;
 				return;
+			}
 			context->PSGetConstantBuffers1(render::kSkinDirectionalConstantsSlot, 1, _previousConstants.put(), &_first, &_count);
 			context->PSGetShaderResources(render::kSkinFinalMarkersSlot, 1, _previousMarkers.put());
-			if (_previousConstants.get() == a_constants)
+			if (_previousConstants.get() == a_constants) {
+				_result = BindingResult::kNestedBinding;
 				return;
+			}
 
 			_context = std::move(context);
 			_constants.copy_from(a_constants);
@@ -128,10 +183,16 @@ namespace cs::engine::skin_lighting
 			winrt::com_ptr<ID3D11ShaderResourceView> actualMarkers;
 			_context->PSGetConstantBuffers(render::kSkinDirectionalConstantsSlot, 1, actualConstants.put());
 			_context->PSGetShaderResources(render::kSkinFinalMarkersSlot, 1, actualMarkers.put());
-			if (actualConstants.get() != a_constants || actualMarkers.get() != a_markers)
+			if (actualConstants.get() != a_constants) {
+				_result = BindingResult::kConstantReadbackMismatch;
 				return;
+			}
+			if (actualMarkers.get() != a_markers) {
+				_result = BindingResult::kMarkerReadbackMismatch;
+				return;
+			}
 			_context->UpdateSubresource(a_constants, 0, nullptr, &a_values, 0, 0);
-			_bound = true;
+			_result = BindingResult::kOpened;
 		}
 
 		ScopedReceiverBindings(const ScopedReceiverBindings&) = delete;
@@ -149,7 +210,10 @@ namespace cs::engine::skin_lighting
 			_context->PSSetShaderResources(render::kSkinFinalMarkersSlot, 1, &markers);
 		}
 
-		[[nodiscard]] bool Bound() const noexcept { return _bound; }
+		[[nodiscard]] bool Bound() const noexcept { return _result == BindingResult::kOpened; }
+
+		[[nodiscard]] BindingResult Result() const noexcept { return _result; }
+		[[nodiscard]] bool WillRestore() const noexcept { return static_cast<bool>(_context); }
 
 	private:
 		winrt::com_ptr<ID3D11DeviceContext1> _context;
@@ -157,6 +221,6 @@ namespace cs::engine::skin_lighting
 		winrt::com_ptr<ID3D11Buffer> _previousConstants;
 		winrt::com_ptr<ID3D11ShaderResourceView> _previousMarkers;
 		UINT _first{}, _count{};
-		bool _bound{};
+		BindingResult _result = BindingResult::kInvalidArguments;
 	};
 }
