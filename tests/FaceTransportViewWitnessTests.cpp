@@ -729,6 +729,20 @@ int main(int a_argc, char** a_argv)
 	context->PSSetShaderResources(74, 1, &boundLut);
 	context->PSSetSamplers(7, 1, &boundLutSampler);
 	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.5f, 0.2158605f, 0.0f, 0.375f }, 1, 1, 0, 0, true);
+	for (UINT y = 0; y < 32; ++y)
+		for (UINT x = 0; x < 1024; ++x)
+			lutPixels[y * 1024 + x] = 0xff000000u | (x % 32 >= 16 ? 0xffu : 0u) |
+			                          (y >= 16 ? 0xff00u : 0u) | (x / 32 >= 16 ? 0xff0000u : 0u);
+	winrt::com_ptr<ID3D11Texture2D> axisTexture;
+	winrt::com_ptr<ID3D11ShaderResourceView> axisView;
+	assert(SUCCEEDED(device->CreateTexture2D(&lutDesc, &lutData, axisTexture.put())));
+	assert(SUCCEEDED(device->CreateShaderResourceView(axisTexture.get(), nullptr, axisView.put())));
+	boundLut = axisView.get();
+	context->PSSetShaderResources(74, 1, &boundLut);
+	ambientDraw(adjusted, nullptr, nullptr, 5, std::array{ 1.0f, 0.0f, 0.0f, 0.375f }, 1, 0, 0, 1, true);
+	ambientDraw(adjusted, nullptr, nullptr, 5, std::array{ 0.0f, 1.0f, 1.0f, 0.375f }, 1, 1, 1, 0, true);
+	ambientDraw(adjusted, nullptr, nullptr, 5, std::array{ 1.5f, -0.5f, 1.5f, 0.375f }, 0.5f, -1, 2, 2, true);
+	ambientDraw(adjusted, nullptr, nullptr, 5, std::array{ 2.0f, -1.0f, 2.0f, 0.375f }, 0, -1, 2, 2, true);
 	boundLut = nullptr;
 	boundLutSampler = nullptr;
 	context->PSSetShaderResources(74, 1, &boundLut);
