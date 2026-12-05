@@ -1900,8 +1900,12 @@ namespace cs::engine
 		const auto request = g_skinAmbientRequest.load(std::memory_order_acquire);
 		if (!request || !request->enabled || !g_compositeInside)
 			return;
-		if (!IsActualSkinAmbientCompositeShader(a_context))
+		if (!IsActualSkinAmbientCompositeShader(a_context)) {
+			const char* expected = g_skinAmbientStatus.load(std::memory_order_relaxed);
+			if (std::string_view(expected) == "awaiting_view")
+				g_skinAmbientStatus.compare_exchange_strong(expected, "shader_rejected", std::memory_order_relaxed);
 			return;
+		}
 		const auto& view = t_skinComposite;
 		const auto reject = [](const char* a_result) { g_skinAmbientStatus.store(a_result, std::memory_order_relaxed); };
 		if (!view.epoch || view.request != request || view.frame != GetFrameCount() || view.context != a_context || view.device != GetDevice())
@@ -1933,7 +1937,8 @@ namespace cs::engine
 			!secondary || secondary.get() != identity(GetRenderTargetSRV(RT::kDiffuseSpecular)).get() ||
 			!nativeDepth || nativeDepth.get() != view.producer.resources[3].get() ||
 			!identity(canonical.get()) || canonical.get() != render::GetCanonicalSceneDepthSRV() ||
-			!identity(at(4).get()) || !identity(at(26).get()) || !identity(at(29).get()) || !at(27) || !at(28))
+			!identity(at(4).get()) || identity(at(4).get()).get() != identity(GetRenderTargetSRV(RT::kGBufferEmissive)).get() ||
+			!identity(at(26).get()) || !identity(at(29).get()) || !identity(at(27).get()) || !identity(at(28).get()))
 			return reject("resource_rejected");
 		const auto raster = face_transport::ReadRasterMapping(a_context);
 		if (!face_transport::CompositeRasterMismatch(view.producer.mapping, raster, view.width, view.height).empty())
@@ -2099,7 +2104,7 @@ namespace cs::engine
 	{
 		try {
 			wchar_t enabled[2]{};
-			if (GetEnvironmentVariableW(L"F4SRF_TEST_API", enabled, 2) != 1 || enabled[0] != L'1' || !g_skinLightingLifecycle)
+			if (GetEnvironmentVariableW(L"F4SRF_TEST_API", enabled, 2) != 1 || enabled[0] != L'1')
 				return R"({"error":"Skin test API is disabled"})";
 			using Json = nlohmann::json;
 			const auto params = Json::parse(a_params ? a_params : "{}");
@@ -2125,6 +2130,8 @@ namespace cs::engine
 				}
 				return profileResponse.c_str();
 			}
+			if (!g_skinLightingLifecycle)
+				return R"({"error":"Skin test API is disabled"})";
 			if (params.contains("ambient")) {
 				const auto& ambient = params["ambient"];
 				if (params.size() != 1 || !ambient.is_object() || !ambient.contains("enabled") || !ambient["enabled"].is_boolean())

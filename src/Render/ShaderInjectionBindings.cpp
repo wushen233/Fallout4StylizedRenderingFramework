@@ -795,6 +795,8 @@ namespace cs::engine
 			const auto* variant = bound->pixelVariant.get();
 			const util::ScopedValue scope{ t_activeVariant, variant };
 			DispatchTarget(*bound->published, a_context, variant->samplers.load(std::memory_order_relaxed));
+			if (!a_recordDraw && bound->target == ShaderInjectionTarget::kBsdfComposite)
+				BindSkinCompositeAmbient(a_context);
 			StageFaceSdfMainWitness(a_context);
 			StageFaceSdfShadowReceiver(a_context);
 		}
@@ -898,7 +900,6 @@ namespace cs::engine
 		if (!a_context || !bound || bound->target != ShaderInjectionTarget::kBsdfComposite)
 			return;
 		const util::ScopedValue scope{ t_activeVariant, bound->pixelVariant.get() };
-		BindSkinCompositeAmbient(a_context);
 		// The enclosing composite path only adds the Face receiver callback.
 		for (const auto& bind : bound->published->binds) {
 			if (bind.owner && bind.owner->GetName() == "FaceSDF" && bind.owner->IsEnabled() &&
@@ -906,6 +907,7 @@ namespace cs::engine
 				render::RunRenderCallback(bind.owner, "Face SDF composite", [&] { bind.callback(a_context); });
 			}
 		}
+		BindSkinCompositeAmbient(a_context);
 	}
 
 	static bool IsActualCompositeVariant(ID3D11DeviceContext* a_context, const char* a_define) noexcept
