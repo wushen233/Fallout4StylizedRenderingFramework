@@ -11,7 +11,7 @@ float3 CharacterHairDiffuseRamp(float3 nativeDiffuse, float material, bool enabl
 		!all(isfinite(tint)) || any(tint < 0.0) || any(tint > 1.0))
 		return nativeDiffuse;
 	const float weight = smoothstep(threshold - halfWidth, threshold + halfWidth, nativeHairIntensity);
-	return nativeDiffuse * lerp(tint, 1.0, weight);
+	return CharacterLightingColor(nativeDiffuse, tint, 1.0, weight, 1.0);
 }
 
 #endif

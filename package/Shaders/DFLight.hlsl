@@ -33,6 +33,7 @@
 #endif
 #if defined(F4SRF_SKIN_DIRECTIONAL_RECEIVER) && defined(OG) && defined(DIRECTIONAL) && defined(BSDFLIGHT_PS_DIRSPLITS2) && !defined(SHADOW_ONLY)
 #	include "FO4/CharacterPrototype/SkinDirect.hlsli"
+#	include "FO4/CharacterPrototype/CharacterColor.hlsli"
 #	include "FO4/CharacterPrototype/HairDirect.hlsli"
 #	include "FO4/CharacterPrototype/SkinDirectionalReceiver.hlsli"
 #	if defined(FACE_SDF)
@@ -46,6 +47,7 @@
 #endif
 // Explicit replay permutation. Runtime registration requires a separately authorized request.
 #if defined(F4SRF_HAIR_CLASS_PREVIEW) && defined(OG) && defined(DIRECTIONAL) && defined(BSDFLIGHT_PS_DIRSPLITS2) && defined(BLENDSPLIT) && !defined(AMBIENT) && !defined(SHADOW_ONLY)
+#	include "FO4/CharacterPrototype/CharacterColor.hlsli"
 #	include "FO4/CharacterPrototype/HairDirect.hlsli"
 #	define FO4_HAIR_CLASS_DIFFUSE(DIFFUSE) CharacterHairDiffuseRamp(DIFFUSE, matSample.w, true, brdfShadowMix, F4SRF_HAIR_THRESHOLD, F4SRF_HAIR_SOFTNESS, F4SRF_HAIR_SHADOW_TINT)
 #elif defined(F4SRF_SKIN_DIRECTIONAL_RECEIVER) && defined(OG) && defined(DIRECTIONAL) && defined(BSDFLIGHT_PS_DIRSPLITS2) && defined(BLENDSPLIT) && !defined(AMBIENT) && !defined(SHADOW_ONLY) && !defined(F4SRF_SKIN_REPLAY)

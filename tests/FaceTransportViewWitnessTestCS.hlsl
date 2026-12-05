@@ -143,6 +143,25 @@ SkinProducerTestOutput SkinProducerTestPS()
 	return output;
 }
 
+#include "../package/Shaders/FO4/CharacterPrototype/CharacterColor.hlsli"
+
+Texture2D<float4> TestCharacterLut : register(t74);
+SamplerState TestCharacterLutSampler : register(s7);
+
+float4 CharacterColorTestPS(float4 position : SV_Position) : SV_Target0
+{
+	const float3 base = float3(0.25, 0.5, 0.21404114);
+	if (TestSsgiEnabled == 2)
+		return float4(CharacterMaterialColor(base, 2, 1), 0.375);
+	if (TestSsgiEnabled == 3)
+		return float4(CharacterLightingColor(base, float3(0.5, 1, 1), 1, 0, 0.5), 0.375);
+	if (TestSsgiEnabled == 4)
+		return float4(CharacterMaterialColor(base, 1, 0), 0.375);
+	return float4(CharacterMaterialShadowColor(base, TestSsgiEnabled != 0, TestInverseWidth,
+					  TestCharacterLut, TestCharacterLutSampler),
+		0.375);
+}
+
 #include "../package/Shaders/FO4/CharacterPrototype/HairDirect.hlsli"
 #include "../package/Shaders/FO4/CharacterPrototype/SkinDirect.hlsli"
 #include "../package/Shaders/FO4/CharacterPrototype/SkinDirectionalReceiver.hlsli"

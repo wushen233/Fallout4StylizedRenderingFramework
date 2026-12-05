@@ -644,13 +644,13 @@ int main(int a_argc, char** a_argv)
 	context->PSSetConstantBuffers(8, 1, &ambientBuffer);
 	context->PSSetConstantBuffers(10, 1, &ssgiBuffer);
 	const auto ambientDraw = [&](AmbientConstants a_constants, ID3D11ShaderResourceView* a_face,
-								 ID3D11ShaderResourceView* a_matrix, UINT a_ssgi, const auto& a_expected, float a_inverseWidth = 1.0f, float a_inverseHeight = 1.0f, float a_pixelOffset = 0.0f, float a_material = 0.0f) {
+								 ID3D11ShaderResourceView* a_matrix, UINT a_ssgi, const auto& a_expected, float a_inverseWidth = 1.0f, float a_inverseHeight = 1.0f, float a_pixelOffset = 0.0f, float a_material = 0.0f, bool a_approximate = false) {
 		const std::array<UINT, 8> enabled{ a_ssgi, std::bit_cast<UINT>(a_inverseWidth), std::bit_cast<UINT>(a_inverseHeight), std::bit_cast<UINT>(a_pixelOffset), std::bit_cast<UINT>(a_material) };
 		context->UpdateSubresource(ssgiBuffer, 0, nullptr, enabled.data(), 0, 0);
 		context->UpdateSubresource(ambientBuffer, 0, nullptr, &a_constants, 0, 0);
 		context->PSSetShaderResources(66, 1, &a_face);
 		context->PSSetShaderResources(68, 1, &a_matrix);
-		draw(a_expected);
+		draw(a_expected, a_approximate);
 	};
 	const AmbientConstants adjusted{ { 0.5f, 1, 1, 1 }, 1, 0x46414332u, 1, 1, { 1, 1, 0, 0 } };
 	const std::array<float, 4> halfAmbient{ 0.125f, 0.25f, 0.375f, 0.375f };
@@ -693,6 +693,46 @@ int main(int a_argc, char** a_argv)
 	ambientDraw(adjusted, nullptr, nullptr, 1, unchangedLighting, 0.75f, 1, 0, hairClass);
 	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.0f, 0.0f, 0.0f, 0.375f }, 0.25f, 0, 0, hairClass);
 	context->PSSetShader(ambientPs.get(), nullptr, 0);
+
+	const auto colorCode = compileDrawStage("CharacterColorTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> colorPs;
+	assert(SUCCEEDED(device->CreatePixelShader(colorCode->GetBufferPointer(), colorCode->GetBufferSize(), nullptr, colorPs.put())));
+	context->PSSetShader(colorPs.get(), nullptr, 0);
+	constexpr std::array baseColor{ 0.25f, 0.5f, 0.21404114f, 0.375f };
+	ambientDraw(adjusted, nullptr, nullptr, 0, baseColor);
+	ambientDraw(adjusted, nullptr, nullptr, 1, baseColor, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 2, std::array{ 0.5f, 1.0f, 0.42808228f, 0.375f });
+	ambientDraw(adjusted, nullptr, nullptr, 3, std::array{ 0.0625f, 0.25f, 0.10702057f, 0.375f });
+	const float luma = baseColor[0] * 0.2126f + baseColor[1] * 0.7152f + baseColor[2] * 0.0722f;
+	ambientDraw(adjusted, nullptr, nullptr, 4, std::array{ luma, luma, luma, 0.375f }, 1, 1, 0, 0, true);
+
+	D3D11_TEXTURE2D_DESC lutDesc{ 1024, 32, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, { 1, 0 },
+		D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+	std::vector<UINT> lutPixels(1024 * 32);
+	for (UINT y = 0; y < 32; ++y)
+		for (UINT x = 0; x < 1024; ++x)
+			lutPixels[y * 1024 + x] = 0xff008000u | (x / 32 >= 16 ? 0xffu : 0u);
+	const D3D11_SUBRESOURCE_DATA lutData{ lutPixels.data(), 1024 * sizeof(UINT), 0 };
+	winrt::com_ptr<ID3D11Texture2D> lutTexture;
+	winrt::com_ptr<ID3D11ShaderResourceView> lutView;
+	assert(SUCCEEDED(device->CreateTexture2D(&lutDesc, &lutData, lutTexture.put())));
+	assert(SUCCEEDED(device->CreateShaderResourceView(lutTexture.get(), nullptr, lutView.put())));
+	D3D11_SAMPLER_DESC lutSamplerDesc{};
+	lutSamplerDesc.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+	lutSamplerDesc.AddressU = lutSamplerDesc.AddressV = lutSamplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+	lutSamplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+	lutSamplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+	winrt::com_ptr<ID3D11SamplerState> lutSampler;
+	assert(SUCCEEDED(device->CreateSamplerState(&lutSamplerDesc, lutSampler.put())));
+	auto* boundLut = lutView.get();
+	auto* boundLutSampler = lutSampler.get();
+	context->PSSetShaderResources(74, 1, &boundLut);
+	context->PSSetSamplers(7, 1, &boundLutSampler);
+	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.5f, 0.2158605f, 0.0f, 0.375f }, 1, 1, 0, 0, true);
+	boundLut = nullptr;
+	boundLutSampler = nullptr;
+	context->PSSetShaderResources(74, 1, &boundLut);
+	context->PSSetSamplers(7, 1, &boundLutSampler);
 
 	const auto ambientBindingCode = compileDrawStage("SkinAmbientBindingTestPS", "ps_5_0");
 	winrt::com_ptr<ID3D11PixelShader> ambientBindingPS;
