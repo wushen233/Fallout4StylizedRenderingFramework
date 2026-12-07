@@ -2331,6 +2331,12 @@ namespace cs::engine
 					return R"({"error":"Invalid Hair Ambient LUT strength"})";
 				SetHairAmbientLutSettings(input["enabled"].get<bool>(), strength);
 			}
+			if (params.contains("resetEyeNpr")) {
+				if (params.size() != 1 || !params["resetEyeNpr"].is_boolean() || params["resetEyeNpr"] != true)
+					return R"({"error":"Expected standalone resetEyeNpr=true"})";
+				if (!render::SetEyeMaterialColorSettings({}))
+					return R"({"error":"Eye NPR is unsupported on this runtime"})";
+			}
 			if (params.contains("eyeMaterial") || params.contains("hairMaterial")) {
 				const bool eye = params.contains("eyeMaterial");
 				const auto& input = params[eye ? "eyeMaterial" : "hairMaterial"];
@@ -2382,9 +2388,9 @@ namespace cs::engine
 				SetSkinAmbientSettings(ambient["enabled"].get<bool>(), intensity, tint, hairAmbient);
 			}
 			for (const auto& [key, value] : params.items())
-				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint" && key != "policy" && key != "ambient" && key != "hairAmbient" && key != "hair" && key != "hairMaterial" && key != "hairAmbientLut" && key != "resetAllHair" && key != "eyeMaterial")
+				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint" && key != "policy" && key != "ambient" && key != "hairAmbient" && key != "hair" && key != "hairMaterial" && key != "hairAmbientLut" && key != "resetAllHair" && key != "eyeMaterial" && key != "resetEyeNpr")
 					return R"({"error":"Unknown parameter"})";
-			if (!params.empty() && !params.contains("ambient") && !params.contains("hairAmbient") && !params.contains("hair") && !params.contains("hairMaterial") && !params.contains("hairAmbientLut") && !params.contains("resetAllHair") && !params.contains("eyeMaterial")) {
+			if (!params.empty() && !params.contains("ambient") && !params.contains("hairAmbient") && !params.contains("hair") && !params.contains("hairMaterial") && !params.contains("hairAmbientLut") && !params.contains("resetAllHair") && !params.contains("eyeMaterial") && !params.contains("resetEyeNpr")) {
 				if (!params.contains("mode") || !params["mode"].is_number_integer())
 					return R"({"error":"Expected integer mode 0-3"})";
 				const auto mode = params["mode"].get<std::int64_t>();
@@ -2436,7 +2442,8 @@ namespace cs::engine
 			const auto material = render::GetHairMaterialColorSettings();
 			const auto eye = render::GetEyeMaterialColorSettings();
 			response = Json{
-				{ "eyeMaterial", { { "enabled", eye.enabled }, { "brightness", eye.brightness }, { "saturation", eye.saturation }, { "tint", eye.tint } } },
+				{ "eyeMaterial", { { "enabled", eye.enabled }, { "requested", eye.enabled },
+									 { "runtimeSupported", render::IsCharacterMaterialColorSupported() }, { "applied", nullptr }, { "brightness", eye.brightness }, { "saturation", eye.saturation }, { "tint", eye.tint } } },
 				{ "hairMaterial", { { "enabled", material.enabled }, { "brightness", material.brightness },
 									  { "saturation", material.saturation }, { "tint", material.tint } } },
 				{ "hair", { { "enabled", hair.enabled }, { "mode", hair.mode }, { "threshold", hair.threshold }, { "softness", hair.softness }, { "tint", hair.tint }, { "legacy", hair.legacy }, { "chromatic", hair.chromatic }, { "scalar", hair.scalar }, { "separateScalar", hair.separateScalar }, { "scalarThreshold", hair.scalarThreshold }, { "scalarSoftness", hair.scalarSoftness }, { "specular", hair.specular }, { "influence", hair.influence }, { "diffuseStrength", hair.diffuseStrength }, { "specularStrength", hair.specularStrength }, { "specularWidth", hair.specularWidth }, { "lightTint", hair.lightTint }, { "specularTint", hair.specularTint }, { "requested", status.hairRequested }, { "authorized", status.hairAuthorized }, { "scopeReturned", status.hairScopeReturned } } },

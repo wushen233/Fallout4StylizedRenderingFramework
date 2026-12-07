@@ -134,6 +134,8 @@ namespace cs::features
 			if (section) {
 				const auto before = render::GetEyeMaterialColorSettings();
 				auto eye = before;
+				dmui::ui::Text("Runtime supported | Requested: %s | Applied: unverified", before.enabled ? "on" : "off");
+				dmui::ui::Text("%s", "Requires the Vanilla PBR Eye Prepass shader contribution.");
 				ui::EditSetting({ "eye-color-enable", { .label = "Eye Material Color" } }, eye.enabled, false);
 				ui::EditSetting({ "eye-color-brightness", { .label = "Brightness" } }, eye.brightness, 1.0f, settings::Range{ 0.0f, 2.0f });
 				ui::EditSetting({ "eye-color-saturation", { .label = "Saturation" } }, eye.saturation, 1.0f, settings::Range{ 0.0f, 1.0f });

@@ -145,6 +145,8 @@ SkinProducerTestOutput SkinProducerTestPS()
 
 #include "../package/Shaders/FO4/CharacterPrototype/CharacterColor.hlsli"
 
+#include "EyeMatCapPrototype.hlsli"
+
 Texture2D<float4> TestCharacterLut : register(t74);
 SamplerState TestCharacterLutSampler : register(s7);
 
@@ -157,7 +159,12 @@ float4 CharacterColorTestPS(float4 position : SV_Position) : SV_Target0
 		return float4(CharacterLightingColor(base, float3(0.5, 1, 1), 1, 0, 0.5), 0.375);
 	if (TestSsgiEnabled == 4)
 		return float4(CharacterMaterialColor(base, 1, 0), 0.375);
-	if (TestSsgiEnabled >= 7)
+	if (TestSsgiEnabled == 9) {
+		const float2 uv = EyeMatCapUV(float3(TestInverseWidth, TestInverseHeight, 1));
+		const float3 response = EyeMatCapAddback(base, float3(uv, 0.5), TestMaterial, TestPixelOffset, 1, float3(1, 0.5, 0));
+		return float4(response, 0.375);
+	}
+	if (TestSsgiEnabled == 7 || TestSsgiEnabled == 8)
 		return float4(CharacterEyeMaterialColor(base, TestSsgiEnabled == 7 ? 0x454D4331 : 0,
 						  TestInverseWidth, TestInverseHeight, float3(TestMaterial, 1, 1)),
 			0.375);

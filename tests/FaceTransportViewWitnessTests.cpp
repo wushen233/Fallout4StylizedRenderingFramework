@@ -716,6 +716,10 @@ int main(int a_argc, char** a_argv)
 	ambientDraw(adjusted, nullptr, nullptr, 7, std::array{ 0.125f, 0.5f, 0.21404114f, 0.375f }, 1, 1, 0, 0.5f);
 	ambientDraw(adjusted, nullptr, nullptr, 7, baseColor, 3, 1, 0, 0.5f);
 	ambientDraw(adjusted, nullptr, nullptr, 8, baseColor, 2, 0, 0, 0.5f);
+	ambientDraw(adjusted, nullptr, nullptr, 9, baseColor, 0, 0, 1, 0, true);
+	ambientDraw(adjusted, nullptr, nullptr, 9, baseColor, 0, 0, 0, 1, true);
+	ambientDraw(adjusted, nullptr, nullptr, 9, std::array{ 0.75f, 0.75f, 0.21404114f, 0.375f }, 0, 0, 1, 1, true);
+	ambientDraw(adjusted, nullptr, nullptr, 9, std::array{ 0.75f, 0.75f - 0.25f / std::sqrt(2.0f), 0.21404114f, 0.375f }, 0, 1, 1, 1, true);
 	D3D11_TEXTURE2D_DESC lutDesc{ 1024, 32, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, { 1, 0 },
 		D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
 	std::vector<UINT> lutPixels(1024 * 32);

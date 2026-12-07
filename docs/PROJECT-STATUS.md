@@ -198,8 +198,8 @@ production readiness remain open.
   isolated specular, backlight/indoor, GPU bindings and performance, Face
   exclusion, and strict identity remain separate acceptance items.
 - OG Eye Material Color is session-only and defaults off. Vanilla PBR must
-  contribute its Prepass permutation. The existing 254 producer is narrowed
-  to textured, non-combined, non-blended Eye, excluding Face, Skin, Hair,
+  contribute its Prepass permutation. The existing 254 producer retains its original gate. The Eye Color consumer
+  is limited to textured, non-combined, non-blended Eye, excluding Face, Skin, Hair,
   dismemberment, instancing, terrain, and special screen/depth paths.
   The transform edits evaluated Base RGB only, after native fade. It applies
   to the whole admitted draw surface. No iris, sclera, pupil or cornea mask
@@ -226,6 +226,25 @@ production readiness remain open.
   the actual material bindings before assigning an iris/sclera/cornea role.
   MatCap stays isolated until view coordinates, coverage, and specular
   contribution ownership are proven.
+
+## V4-49R1 Eye request and MatCap controls
+
+- The Eye 254 producer remains unchanged. Vanilla PBR shader contribution
+  controls producer availability; Eye Special Handling toggles the existing
+  consumer behavior. Eye Material Color has its own request and narrower
+  shader gate. Harness reports runtime support separately and returns null
+  for applied until a live draw proves consumption.
+- Harness accepts a standalone resetEyeNpr request. It uses the same Eye-only
+  settings setter as the UI reset. The isolated MatCap model projects a
+  view-space normal with positive X running right and positive Y running up
+  in the image. Its authored test response adds to a separate reflection term
+  gated by iris coverage and native visibility. WARP covers axis orientation,
+  tint, zero coverage and occlusion. No runtime MatCap resources are included.
+- Eye Direct Specular and Ambient await actual material attribution. Compare
+  the direct GGX/Phong output against the separate environment contribution
+  before choosing an insertion point. Class 254 alone does not grant the
+  Character Ambient receiver. Compare the custom eye and a stock NPC, and
+  record the pale eye area with Eye controls off before interpreting it.
 
 ## Historical V4-44 disposition
 
