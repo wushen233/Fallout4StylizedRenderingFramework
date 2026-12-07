@@ -3,6 +3,7 @@
 #include "FeatureShaderDeclarations.h"
 #include "Log.h"
 #include "ParallelFor.h"
+#include "Render/PrepassTechnique.h"
 #include "Render/ShaderFamilyDescriptor.h"
 #include "Render/ShaderVariantRecipe.h"
 #include "ShaderABIChecks.h"
@@ -86,6 +87,34 @@ namespace
 		for (auto& source : parsed.rows)
 			table.rows.push_back({ .source = std::move(source) });
 		return table;
+	}
+
+	void CheckEyeCorpusCoverage(const Table& a_table)
+	{
+		if (a_table.runtime != cs::engine::GameRuntime::kOG)
+			return;
+		using namespace cs::engine::prepass_technique;
+		std::size_t pixelRows = 0;
+		std::size_t eyeRows = 0;
+		std::vector<std::uint32_t> eyeEligible;
+		for (const auto& row : a_table.rows) {
+			if (row.source.targetName != "deferred_prepass" || row.source.stage != cs::engine::ShaderStage::kPixel)
+				continue;
+			++pixelRows;
+			const auto descriptor = row.source.descriptor;
+			if ((descriptor & kEye) == 0)
+				continue;
+			++eyeRows;
+			constexpr auto eyeColorReject =
+				kCombined | kDismemberment | kDismembermentMeatCuff | kBlend | kFace | kHair |
+				kSkinTint | kInstanced | kLandscape | kPipboyScreen | kMenuScreen;
+			if ((descriptor & kTexture) != 0 && (descriptor & eyeColorReject) == 0)
+				eyeEligible.push_back(descriptor);
+		}
+		CHECK_MSG(pixelRows == 468, "Unexpected Deferred Prepass coverage");
+		CHECK_MSG(eyeRows == 96, "Unexpected kEye technique coverage");
+		CHECK_MSG(eyeEligible.size() == 1 && eyeEligible.front() == 0x00000043U,
+			"The legacy EYE technique gate does not match the stock corpus");
 	}
 
 	void ResolveOwnership(std::vector<Row>& a_rows, const std::filesystem::path& a_shaderRoot)
@@ -336,6 +365,7 @@ int main(int a_argc, char** a_argv)
 		cs::sha1::Sha1InitOnce();
 		cs::sha256::Sha256InitOnce();
 		auto table = ReadRows(a_argv[2]);
+		CheckEyeCorpusCoverage(table);
 		auto& rows = table.rows;
 		const std::filesystem::path shaderRoot(a_argv[1]);
 		if (featuresOn) {

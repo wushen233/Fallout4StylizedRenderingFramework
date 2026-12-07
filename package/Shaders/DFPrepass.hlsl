@@ -147,6 +147,10 @@
 #		define F4SRF_EYE_MATERIAL_COLOR
 #		include "FO4/CharacterPrototype/CharacterColor.hlsli"
 #	endif
+#	if defined(OG) && defined(FO4CS_SUBSTRATE) && defined(VANILLA_PBR) && TEXTURE && !EYE && !COMBINED && !DISMEMBERMENT && !BLEND && !FACE && !HAIR && !SKIN_TINT && !INSTANCED && !LANDSCAPE && !PIPBOY_SCREEN && !MENU_SCREEN && !DEPTH_ONLY
+#		define F4SRF_NATIVE_EYE_MATERIAL_COLOR
+#		include "FO4/CharacterPrototype/CharacterColor.hlsli"
+#	endif
 #	if defined(FACE_SDF)
 #		include "FO4/FaceSDF/Prepass.hlsli"
 #	endif
@@ -274,7 +278,7 @@ cbuffer PerCall_CB2 : register(b2)
 	float4 EmissiveColor_row2;  // Scroll delta.
 #		define SpecularParam2_row0 EmissiveColor_row2
 #	else
-	float4 SpecularParam2_row0;  // Scroll delta.
+	float4 SpecularParam2_row0;  // xy scroll delta; zw carry the native-eye draw marker.
 #	endif
 #	if LANDSCAPE
 	float4 WetnessControl_Reflect;  // Landscape material gate.
@@ -1683,6 +1687,13 @@ struct PS_OUTPUT
 		output.albedo.xyz = CharacterEyeMaterialColor(output.albedo.xyz, FO4SharedData::EyeColorAbi,
 			FO4SharedData::EyeColorBrightness, FO4SharedData::EyeColorSaturation, FO4SharedData::EyeColorTint.rgb);
 #		endif
+#	elif defined(F4SRF_NATIVE_EYE_MATERIAL_COLOR)
+		// Generic stock eyes use the native LIGHTING material Eye feature rather than the EYE technique bit.
+		if (FO4SharedData::EyeColorAbi == 0x454D4331 &&
+			SpecularParam2_row0.z == 1.0 && SpecularParam2_row0.w == -1.0) {
+			output.albedo.xyz = CharacterEyeMaterialColor(output.albedo.xyz, FO4SharedData::EyeColorAbi,
+				FO4SharedData::EyeColorBrightness, FO4SharedData::EyeColorSaturation, FO4SharedData::EyeColorTint.rgb);
+		}
 #	endif
 
 #	if PREPASS_MOTION_VECTOR

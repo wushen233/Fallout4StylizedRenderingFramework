@@ -9,6 +9,7 @@
 #include "Render/Engine.h"
 #include "Render/FrameAnnotations.h"
 #include "Render/FrameProfiler.h"
+#include "Render/NativeEyeIdentity.h"
 #include "Render/NativeShaderFamily.h"
 #include "Render/PrepassTechnique.h"
 #include "Render/ShaderInjection.h"
@@ -30,6 +31,8 @@
 #include "RE/B/BSDFPrePassShader.h"
 #include "RE/B/BSGeometry.h"
 #include "RE/B/BSRenderPass.h"
+#include "RE/B/BSShaderMaterial.h"
+#include "RE/B/BSShaderProperty.h"
 #include "RE/B/BSSkyShader.h"
 
 namespace cs::engine
@@ -215,6 +218,9 @@ namespace cs::engine
 		std::array<CommandBufferObserver, 4> g_commandBufferObservers{};
 		std::size_t g_commandBufferObserverCount = 0;
 		bool g_prepassLaneActive = false;
+		bool g_prepassEyeIdentityActive = false;
+		std::once_flag g_prepassHooksOnce;
+		bool g_prepassHooksInstalled = false;
 		std::array<std::array<ClassifierCounts, kPrepassBakePaths>, kPrepassLaneComponents> g_classifierCounts;
 		std::atomic<std::uint64_t> g_laneBaked{ 0 };
 		std::atomic<std::uint64_t> g_laneUnavailable{ 0 };
@@ -248,8 +254,11 @@ namespace cs::engine
 			const RE::BSGraphics::PixelShader* pixel;
 			std::uint32_t descriptor;
 			std::array<float, kPrepassLaneComponents> lane;
-			std::int32_t offset;  // dword offset in the pixel cb2 constants; -1 when unresolved
+			std::int32_t offset;     // dword offset in the pixel cb2 constants; -1 when unresolved
+			std::int32_t eyeOffset;  // z word of the preceding SpecularParam2_row0
+			bool nativeEye;
 			bool writeLane;
+			bool writeEye;
 		};
 
 		thread_local PrepassLaneRequest* t_prepassLane = nullptr;
@@ -297,6 +306,9 @@ namespace cs::engine
 			PrepassBakePath a_path) noexcept
 		{
 			const auto* pixel = FindPrepassPixelShader(a_shader, a_pass->passEnum);
+			PrepassDrawContext draw(a_pass, a_path);
+			const auto offset = PrepassLaneOffset(pixel);
+			// Native eye identity occupies the unused z/w words immediately before the feature lane.
 			PrepassLaneRequest request{
 				.path = a_path,
 				.pass = a_pass,
@@ -304,10 +316,12 @@ namespace cs::engine
 				.pixel = pixel,
 				.descriptor = a_pass->passEnum,
 				.lane = {},
-				.offset = PrepassLaneOffset(pixel),
-				.writeLane = true
+				.offset = offset,
+				.eyeOffset = offset >= 2 ? offset - 2 : -1,
+				.nativeEye = g_prepassEyeIdentityActive && draw.IsNativeEyeMaterial(),
+				.writeLane = g_prepassLaneActive,
+				.writeEye = g_prepassEyeIdentityActive
 			};
-			PrepassDrawContext draw(a_pass, a_path);
 			for (std::size_t component = 0; component < kPrepassLaneComponents; ++component) {
 				const auto& [classifier, owner] = g_prepassClassifiers[component];
 				if (!classifier)
@@ -361,7 +375,8 @@ namespace cs::engine
 							observer.callback(a_pass, observer.context, a_begin);
 					}
 				};
-				if (!g_prepassLaneActive || !a_pass || (a_pass->passEnum & kPrepassLandscapeBit) != 0) {
+				if ((!g_prepassLaneActive && !g_prepassEyeIdentityActive) || !a_pass ||
+					(a_pass->passEnum & kPrepassLandscapeBit) != 0) {
 					observe(true);
 					struct EndObservers
 					{
@@ -391,9 +406,14 @@ namespace cs::engine
 			if (!request || request->path != PrepassBakePath::kImmediate)
 				return;
 			const bool fits = request->offset >= 0 && a_group && a_group->data;
-			if (fits)
+			if (fits && request->writeLane)
 				std::ranges::copy(request->lane, a_group->data + request->offset);
-			CountLane(fits, request->descriptor, request->offset);
+			if (fits && request->writeEye && request->eyeOffset >= 2) {
+				a_group->data[request->eyeOffset] = request->nativeEye ? native_eye::kMarkerZ : 0.0F;
+				a_group->data[request->eyeOffset + 1] = request->nativeEye ? native_eye::kMarkerW : 0.0F;
+			}
+			if (request->writeLane)
+				CountLane(fits, request->descriptor, request->offset);
 		}
 
 		struct PixelConstantMapHook
@@ -434,11 +454,13 @@ namespace cs::engine
 				RE::BSShader* a_self,
 				RE::BSRenderPass* a_pass)
 			{
-				if (!a_pass || ((!g_prepassLaneActive || (a_pass->passEnum & kPrepassLandscapeBit) != 0) && g_commandBufferObserverCount == 0))
+				const bool laneActive = g_prepassLaneActive || g_prepassEyeIdentityActive;
+				const bool identityActive = laneActive && a_pass && (a_pass->passEnum & kPrepassLandscapeBit) == 0;
+				if (!a_pass || (!identityActive && g_commandBufferObserverCount == 0))
 					return func(a_self, a_pass);
-				auto request = (g_prepassLaneActive && (a_pass->passEnum & kPrepassLandscapeBit) == 0) ?
+				auto request = identityActive ?
 				                   MakePrepassLaneRequest(a_self, a_pass, PrepassBakePath::kCommandBuffer) :
-				                   PrepassLaneRequest{ .path = PrepassBakePath::kCommandBuffer, .pass = a_pass, .shader = a_self, .pixel = nullptr, .descriptor = a_pass->passEnum, .lane = {}, .offset = -1, .writeLane = false };
+				                   PrepassLaneRequest{ .path = PrepassBakePath::kCommandBuffer, .pass = a_pass, .shader = a_self, .pixel = nullptr, .descriptor = a_pass->passEnum, .lane = {}, .offset = -1, .eyeOffset = -1, .nativeEye = false, .writeLane = false, .writeEye = false };
 				const util::ScopedValue scope{ t_prepassLane, &request };
 				return func(a_self, a_pass);
 			}
@@ -465,6 +487,13 @@ namespace cs::engine
 					if (fits)
 						std::ranges::copy(request->lane, a_param.pixelConstants + request->offset);
 					CountLane(fits, request->descriptor, request->offset);
+				}
+				if (matchingScope && request->writeEye && request->eyeOffset >= 2 && a_param.pixelConstants) {
+					const bool fits = static_cast<std::uint32_t>(request->eyeOffset + 1) < a_param.pixelRegisters * kPrepassLaneComponents;
+					if (fits) {
+						a_param.pixelConstants[request->eyeOffset] = request->nativeEye ? native_eye::kMarkerZ : 0.0F;
+						a_param.pixelConstants[request->eyeOffset + 1] = request->nativeEye ? native_eye::kMarkerW : 0.0F;
+					}
 				}
 				auto* record = func(a_self, a_param);
 				if (record)
@@ -519,6 +548,40 @@ namespace cs::engine
 			return g_prepassSetupHookInstalled;
 		}
 
+		bool EnsurePrepassHooks()
+		{
+			std::call_once(g_prepassHooksOnce, [] {
+				g_prepassHooksInstalled =
+					InstallPrepassSetupGeometryHook() &&
+					TryPatch(
+						"immediate pixel constants lane",
+						[] {
+							if (REX::FModule::IsRuntimeOG())
+								stl::detour_thunk<ConstantGroupFlushHook>(RE::ID::BSGraphics::Renderer::FlushConstantGroup);
+							else
+								stl::detour_thunk<PixelConstantMapHook>(RE::ID::BSGraphics::Renderer::GetShaderConstantGroupPS);
+						}) &&
+					InstallPrepassCommandBufferHooks();
+			});
+			return g_prepassHooksInstalled;
+		}
+
+	}
+
+	bool PrepassDrawContext::IsNativeEyeMaterial() noexcept
+	{
+		if (!_nativeEyeMaterial) {
+			const auto* property = pass ? pass->GetShaderProperty() : nullptr;
+			auto* material = property ? property->material : nullptr;
+			const bool eyeReflect =
+				property && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEyeReflect);
+			const auto feature =
+				material && material->GetType() == RE::BSShaderMaterial::Type::kLighting ?
+					static_cast<std::uint32_t>(material->GetFeature()) :
+					0xFFFFFFFFU;
+			_nativeEyeMaterial = native_eye::IsEyeMaterial(feature, eyeReflect);
+		}
+		return *_nativeEyeMaterial;
 	}
 
 	const RE::BSRenderPass* GetCurrentSkyPass() noexcept
@@ -528,22 +591,20 @@ namespace cs::engine
 
 	bool RegisterPrepassDrawClassifier(Feature& a_owner, PrepassLaneComponent a_component, PrepassDrawClassifier a_classifier)
 	{
-		static const bool installed =
-			InstallPrepassSetupGeometryHook() &&
-			TryPatch(
-				"immediate pixel constants lane",
-				[] {
-					if (REX::FModule::IsRuntimeOG())
-						stl::detour_thunk<ConstantGroupFlushHook>(RE::ID::BSGraphics::Renderer::FlushConstantGroup);
-					else
-						stl::detour_thunk<PixelConstantMapHook>(RE::ID::BSGraphics::Renderer::GetShaderConstantGroupPS);
-				}) &&
-			InstallPrepassCommandBufferHooks();
+		const bool installed = EnsurePrepassHooks();
 		auto& slot = g_prepassClassifiers[static_cast<std::size_t>(a_component)];
 		if (!installed || !a_classifier || slot.classify)
 			return false;
 		slot = { a_classifier, &a_owner };
 		g_prepassLaneActive = true;
+		return true;
+	}
+
+	bool EnablePrepassEyeIdentity() noexcept
+	{
+		if (!EnsurePrepassHooks())
+			return false;
+		g_prepassEyeIdentityActive = true;
 		return true;
 	}
 
@@ -609,6 +670,8 @@ namespace cs::engine
 	void InstallShaderSubclassHooks()
 	{
 		std::call_once(g_installOnce, [] {
+			if (REX::FModule::IsRuntimeOG() && !EnablePrepassEyeIdentity())
+				L->warn("Native eye identity transport unavailable; Generic Eye remains Native.");
 			TryPatch("BSShader archive loader observer", [] {
 				stl::detour_thunk<ReloadFromStreamHook>(RE::ID::BSShader::Load);
 			});

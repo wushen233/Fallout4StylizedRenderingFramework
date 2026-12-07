@@ -1,5 +1,6 @@
 #include "Render/CharacterPrototypeContract.h"
 #include "Render/FaceTransportViewWitness.h"
+#include "Render/NativeEyeIdentity.h"
 #include "Render/SkinLightingReceiver.h"
 
 #ifdef NDEBUG
@@ -46,6 +47,13 @@ namespace
 
 int main(int a_argc, char** a_argv)
 {
+	assert(cs::engine::native_eye::IsEyeMaterial(cs::engine::native_eye::kMaterialFeatureEye, false));
+	assert(cs::engine::native_eye::IsEyeMaterial(0, true));
+	assert(!cs::engine::native_eye::IsEyeMaterial(1, false));
+	assert(!cs::engine::native_eye::IsEyeMaterial(0xFFFFFFFFU, false));
+	assert(cs::engine::native_eye::kMarkerZ == 1.0F);
+	assert(cs::engine::native_eye::kMarkerW == -1.0F);
+
 	using cs::engine::face_transport::AccumulationWitness;
 	using cs::engine::face_transport::IsIndependentCascadeBlend;
 	D3D11_BLEND_DESC1 cascade{};

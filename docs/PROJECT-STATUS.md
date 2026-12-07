@@ -320,3 +320,19 @@ production readiness remain open.
 3. Complete the R8-disabled Native baseline and missing Hard/Ambient-only
    windows, then measure VRAM and available Directional timing.
 4. Keep Strict Skin NPR Native until the complete writer boundary is proven.
+
+## V4-51 Native Eye Identity
+
+- Stock RDC evidence shows that ordinary male and female eyes legitimately use
+  Generic DFPrepass. The technique `EYE` bit is not a universal Eye material
+  identity and must not be forced onto those assets.
+- Native material identity now resolves from the LIGHTING material's `kEye`
+  feature or the runtime `kEyeReflect` property flag. A draw-local marker in
+  the unused `SpecularParam2_row0.zw` words reaches Generic DFPrepass without
+  taking a feature-lane component or adding a resource.
+- The existing `EYE`/`COMBINED` path and Class 254 producer remain unchanged.
+  Eye Color adds a separate Generic Eye consumer gated by native material
+  identity, the existing b7 ABI, and the exact neutral bypass.
+- Stock corpus and marker decision tests were added. Runtime validation of
+  stock male/female, Shinano, EyeWhite exclusion, Neutral identity, and TRIEMF
+  compatibility remains pending.

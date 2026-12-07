@@ -74,11 +74,15 @@ namespace cs::engine
 			return *_inObjectLOD;
 		}
 
+		// Native eye material identity is independent of the prepass EYE technique bit.
+		[[nodiscard]] bool IsNativeEyeMaterial() noexcept;
+
 		RE::BSRenderPass* pass;
 		PrepassBakePath path;
 
 	private:
 		std::optional<bool> _inObjectLOD;
+		std::optional<bool> _nativeEyeMaterial;
 	};
 
 	// Present only inside the immediate SetupGeometry scope that also encloses its draw flush.
@@ -106,6 +110,8 @@ namespace cs::engine
 	// Load/OnPostPostLoad only; false if patching failed or the component is taken.
 	// Immediate draws skip a disabled owner; baked records always classify.
 	[[nodiscard]] bool RegisterPrepassDrawClassifier(Feature& a_owner, PrepassLaneComponent a_component, PrepassDrawClassifier a_classifier);
+	// Installs the draw-local native eye identity transport without taking a feature lane.
+	[[nodiscard]] bool EnablePrepassEyeIdentity() noexcept;
 	[[nodiscard]] PrepassLaneStats GetPrepassLaneStats() noexcept;
 	[[nodiscard]] PrepassClassifierStats GetPrepassClassifierStats(PrepassLaneComponent a_component, PrepassBakePath a_path) noexcept;
 
