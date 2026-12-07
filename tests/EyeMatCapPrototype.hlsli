@@ -1,7 +1,12 @@
 // Isolated model. A future producer must supply an independently verified iris mask.
-float2 EyeMatCapUV(float3 viewNormal)
+bool EyeMatCapUV(float3 viewNormal, out float2 uv)
 {
-	return normalize(viewNormal).xy * float2(0.5, -0.5) + 0.5;
+	uv = 0.5;
+	const float lengthSquared = dot(viewNormal, viewNormal);
+	if (!(lengthSquared > 0.0) || !isfinite(lengthSquared))
+		return false;
+	uv = viewNormal.xy * rsqrt(lengthSquared) * float2(0.5, -0.5) + 0.5;
+	return true;
 }
 
 float3 EyeMatCapAddback(float3 nativeReflection, float3 authoredHighlight, float irisCoverage,

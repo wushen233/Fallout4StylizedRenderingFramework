@@ -716,10 +716,6 @@ int main(int a_argc, char** a_argv)
 	ambientDraw(adjusted, nullptr, nullptr, 7, std::array{ 0.125f, 0.5f, 0.21404114f, 0.375f }, 1, 1, 0, 0.5f);
 	ambientDraw(adjusted, nullptr, nullptr, 7, baseColor, 3, 1, 0, 0.5f);
 	ambientDraw(adjusted, nullptr, nullptr, 8, baseColor, 2, 0, 0, 0.5f);
-	ambientDraw(adjusted, nullptr, nullptr, 9, baseColor, 0, 0, 1, 0, true);
-	ambientDraw(adjusted, nullptr, nullptr, 9, baseColor, 0, 0, 0, 1, true);
-	ambientDraw(adjusted, nullptr, nullptr, 9, std::array{ 0.75f, 0.75f, 0.21404114f, 0.375f }, 0, 0, 1, 1, true);
-	ambientDraw(adjusted, nullptr, nullptr, 9, std::array{ 0.75f, 0.75f - 0.25f / std::sqrt(2.0f), 0.21404114f, 0.375f }, 0, 1, 1, 1, true);
 	D3D11_TEXTURE2D_DESC lutDesc{ 1024, 32, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, { 1, 0 },
 		D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
 	std::vector<UINT> lutPixels(1024 * 32);
@@ -743,6 +739,28 @@ int main(int a_argc, char** a_argv)
 	context->PSSetShaderResources(74, 1, &boundLut);
 	context->PSSetSamplers(7, 1, &boundLutSampler);
 	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.5f, 0.2158605f, 0.0f, 0.375f }, 1, 1, 0, 0, true);
+	const auto matcapDesc = D3D11_TEXTURE2D_DESC{ 2, 2, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 },
+		D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+	const std::array<UINT, 4> matcapTexels{ 0xff000000u, 0xff0000ffu, 0xff00ff00u, 0xff00ffffu };
+	const D3D11_SUBRESOURCE_DATA matcapData{ matcapTexels.data(), 8, 0 };
+	winrt::com_ptr<ID3D11Texture2D> matcapTexture;
+	winrt::com_ptr<ID3D11ShaderResourceView> matcapView;
+	assert(SUCCEEDED(device->CreateTexture2D(&matcapDesc, &matcapData, matcapTexture.put())));
+	assert(SUCCEEDED(device->CreateShaderResourceView(matcapTexture.get(), nullptr, matcapView.put())));
+	auto* matcap = matcapView.get();
+	context->PSSetShaderResources(74, 1, &matcap);
+	ambientDraw(adjusted, nullptr, nullptr, 9, baseColor, 0, 0, 1, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 9, baseColor, 0, 0, 0, 1);
+	ambientDraw(adjusted, nullptr, nullptr, 10, baseColor, 0, 0, 1, 1);
+	ambientDraw(adjusted, nullptr, nullptr, 12, baseColor, 0, 0, 1, 1);
+	ambientDraw(adjusted, nullptr, nullptr, 9, baseColor, std::numeric_limits<float>::infinity(), 0, 1, 1);
+	ambientDraw(adjusted, nullptr, nullptr, 9, baseColor, std::numeric_limits<float>::quiet_NaN(), 0, 1, 1);
+	ambientDraw(adjusted, nullptr, nullptr, 11, std::array{ 0.25f, 0.625f, baseColor[2], 0.375f }, 0, 0, 0.5f, 0.5f, true);
+	ambientDraw(adjusted, nullptr, nullptr, 9, std::array{ 0.5f, 0.625f, baseColor[2], 0.375f }, 0, 0, 1, 1, true);
+	ambientDraw(adjusted, nullptr, nullptr, 9, std::array{ 0.5f, 0.5f, baseColor[2], 0.375f }, 0, 1, 1, 1, true);
+	ambientDraw(adjusted, nullptr, nullptr, 9, std::array{ 0.5f, 0.75f, baseColor[2], 0.375f }, 0, -1, 1, 1, true);
+	ambientDraw(adjusted, nullptr, nullptr, 9, std::array{ 0.75f, 0.625f, baseColor[2], 0.375f }, 2, 0, 1, 1, true);
+	ambientDraw(adjusted, nullptr, nullptr, 9, std::array{ 0.25f, 0.625f, baseColor[2], 0.375f }, -2, 0, 1, 1, true);
 	for (UINT y = 0; y < 32; ++y)
 		for (UINT x = 0; x < 1024; ++x)
 			lutPixels[y * 1024 + x] = 0xff000000u | (x % 32 >= 16 ? 0xffu : 0u) |

@@ -159,9 +159,15 @@ float4 CharacterColorTestPS(float4 position : SV_Position) : SV_Target0
 		return float4(CharacterLightingColor(base, float3(0.5, 1, 1), 1, 0, 0.5), 0.375);
 	if (TestSsgiEnabled == 4)
 		return float4(CharacterMaterialColor(base, 1, 0), 0.375);
-	if (TestSsgiEnabled == 9) {
-		const float2 uv = EyeMatCapUV(float3(TestInverseWidth, TestInverseHeight, 1));
-		const float3 response = EyeMatCapAddback(base, float3(uv, 0.5), TestMaterial, TestPixelOffset, 1, float3(1, 0.5, 0));
+	if (TestSsgiEnabled >= 9) {
+		float2 uv;
+		if (!EyeMatCapUV(float3(TestInverseWidth, TestInverseHeight, TestSsgiEnabled == 12 ? 0 : 1), uv))
+			return float4(base, 0.375);
+		const float3 highlight = TestCharacterLut.SampleLevel(TestCharacterLutSampler, uv, 0).rgb;
+		const float strength = TestSsgiEnabled == 10 ? 0.0 : TestSsgiEnabled == 11 ? 1.0 :
+		                                                                             0.5;
+		const float3 tint = TestSsgiEnabled == 11 ? float3(0, 1, 1) : float3(1, 0.5, 0);
+		const float3 response = EyeMatCapAddback(base, highlight, TestMaterial, TestPixelOffset, strength, tint);
 		return float4(response, 0.375);
 	}
 	if (TestSsgiEnabled == 7 || TestSsgiEnabled == 8)

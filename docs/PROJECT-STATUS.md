@@ -246,6 +246,26 @@ production readiness remain open.
   Character Ambient receiver. Compare the custom eye and a stock NPC, and
   record the pale eye area with Eye controls off before interpreting it.
 
+## V4-49R2 Eye draw attribution prerequisites
+
+- Standalone Eye material and reset calls retain the test-export opt-in and
+  OG settings validation without requiring the Skin lighting lifecycle.
+  Empty queries can inspect Eye requests before Skin initializes. Mixed
+  requests and unknown Eye fields are rejected before the Eye setter.
+- The isolated MatCap fixture samples an original 2×2 linear RGBA8 texture
+  through a D3D11 SRV and linear clamp sampler. WARP verifies both axis signs,
+  non-unit normals, zero/NaN/Inf rejection, strength endpoints, alternate
+  tint, partial iris coverage and visibility, and native reflection bypass.
+- The prior test profile enables Avatars Race - ENMS Test Assets. Its loose
+  Shinano eye NIF contains the shape string eye.eyeball and references
+  Materials/Avatars/shinano/eyes/Eye.bgsm. This is an asset lead. Resolving
+  the material provider and linking both eyes to actual Draws remains open.
+  No local asset contents, textures or captures are included in this commit.
+- The pale eye region has no confirmed cause. Record it with Eye NPR off and
+  discriminate Base RGB, native specular and environment reflection before
+  attributing the appearance. No 254-only Ambient, direct specular override,
+  Combined Eye expansion or runtime MatCap is authorized by these findings.
+
 ## Historical V4-44 disposition
 
 - Skin Ambient reuses the upstream Composite ambient reconstruction/addback,

@@ -2315,7 +2315,8 @@ namespace cs::engine
 				}
 				return profileResponse.c_str();
 			}
-			if (!g_skinLightingLifecycle)
+			const bool eyeRequest = params.contains("eyeMaterial") || params.contains("resetEyeNpr");
+			if (!g_skinLightingLifecycle && !eyeRequest && !params.empty())
 				return R"({"error":"Skin test API is disabled"})";
 			if (params.contains("resetAllHair")) {
 				if (params.size() != 1 || !params["resetAllHair"].is_boolean() || params["resetAllHair"] != true)
@@ -2342,6 +2343,11 @@ namespace cs::engine
 				const auto& input = params[eye ? "eyeMaterial" : "hairMaterial"];
 				if (params.size() != 1 || !input.is_object())
 					return R"({"error":"Expected standalone eyeMaterial or hairMaterial object"})";
+				if (eye) {
+					for (const auto& [key, value] : input.items())
+						if (key != "enabled" && key != "brightness" && key != "saturation" && key != "tint")
+							return R"({"error":"Unknown eyeMaterial parameter"})";
+				}
 				auto material = eye ? render::GetEyeMaterialColorSettings() : render::GetHairMaterialColorSettings();
 				material.enabled = input.value("enabled", material.enabled);
 				material.brightness = input.value("brightness", material.brightness);
