@@ -51,6 +51,16 @@ int main(int a_argc, char** a_argv)
 	assert(cs::engine::native_eye::IsEyeMaterial(0, true));
 	assert(!cs::engine::native_eye::IsEyeMaterial(1, false));
 	assert(!cs::engine::native_eye::IsEyeMaterial(0xFFFFFFFFU, false));
+	assert(!cs::engine::native_eye::IsEyeMaterial(0xFFFFFFFFU, true));
+	static_assert(cs::engine::native_eye::FitsBakedMarker(10, 3));
+	static_assert(!cs::engine::native_eye::FitsBakedMarker(10, 2));
+	static_assert(!cs::engine::native_eye::FitsBakedMarker(11, 3));
+	static_assert(!cs::engine::native_eye::FitsBakedMarker(-1, 6));
+	cs::engine::native_eye::ObservationBudget<int, 2> observations;
+	assert(observations.Admit(5));
+	assert(!observations.Admit(5));
+	assert(observations.Admit(6));
+	assert(!observations.Admit(7));
 	assert(cs::engine::native_eye::kMarkerZ == 1.0F);
 	assert(cs::engine::native_eye::kMarkerW == -1.0F);
 

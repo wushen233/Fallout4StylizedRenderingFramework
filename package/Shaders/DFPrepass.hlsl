@@ -147,10 +147,6 @@
 #		define F4SRF_EYE_MATERIAL_COLOR
 #		include "FO4/CharacterPrototype/CharacterColor.hlsli"
 #	endif
-#	if defined(OG) && defined(FO4CS_SUBSTRATE) && defined(VANILLA_PBR) && TEXTURE && !EYE && !COMBINED && !DISMEMBERMENT && !BLEND && !FACE && !HAIR && !SKIN_TINT && !INSTANCED && !LANDSCAPE && !PIPBOY_SCREEN && !MENU_SCREEN && !DEPTH_ONLY
-#		define F4SRF_NATIVE_EYE_MATERIAL_COLOR
-#		include "FO4/CharacterPrototype/CharacterColor.hlsli"
-#	endif
 #	if defined(FACE_SDF)
 #		include "FO4/FaceSDF/Prepass.hlsli"
 #	endif

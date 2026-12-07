@@ -299,6 +299,50 @@ namespace cs::engine
 			return found != shaders.end() ? *found : nullptr;
 		}
 
+		void ObserveNativeEyeRequest(
+			const RE::BSRenderPass* a_pass, const PrepassLaneRequest& a_request,
+			const void* a_record = nullptr, unsigned a_registers = 0) noexcept
+		{
+			static const bool enabled = [] {
+				wchar_t value[2]{};
+				return GetEnvironmentVariableW(L"F4SRF_OG_EYE_OBSERVE", value, 2) == 1 && value[0] == L'1';
+			}();
+			if (!enabled || !g_prepassEyeIdentityActive)
+				return;
+
+			const auto* property = a_pass->GetShaderProperty();
+			auto* material = property ? property->material : nullptr;
+			const bool flag = property && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEyeReflect);
+			const auto feature = material ? static_cast<std::uint32_t>(material->GetFeature()) : 0xFFFFFFFFU;
+			const auto* name = a_pass->geometry ? a_pass->geometry->name.c_str() : nullptr;
+			const std::string_view shape = name ? name : "";
+			const bool namedEye = shape.find("Eye") != shape.npos || shape.find("eye") != shape.npos;
+			const bool candidate = namedEye || flag || feature == native_eye::kMaterialFeatureEye;
+			const auto frame = GetFrameCount();
+			static const auto firstFrame = frame;
+			if (frame - firstFrame >= native_eye::kObservationFrames)
+				return;
+			const std::array key{ reinterpret_cast<std::uintptr_t>(a_pass->geometry),
+				reinterpret_cast<std::uintptr_t>(property), reinterpret_cast<std::uintptr_t>(material),
+				static_cast<std::uintptr_t>(a_request.descriptor), static_cast<std::uintptr_t>(a_request.path) };
+			static std::mutex mutex;
+			static native_eye::ObservationBudget<std::array<std::uintptr_t, 5>, 64> candidates;
+			static native_eye::ObservationBudget<std::array<std::uintptr_t, 5>, 32> controls;
+			{
+				const std::scoped_lock lock{ mutex };
+				if (!(candidate ? candidates.Admit(key) : controls.Admit(key)))
+					return;
+			}
+
+			L->info("Native Eye observe: frame={} path={} shape={} geometry={} pass={} property={} material={} type={} feature={:#x} flags={:#x} eye_reflect={} native_eye={} descriptor={:#x} normalized_id={:#x} pixel_id={:#x} material_flags_dword={} eye_offset={} writer_admitted={} record={} pixel_registers={}",
+				frame, static_cast<unsigned>(a_request.path), shape, static_cast<const void*>(a_pass->geometry), static_cast<const void*>(a_pass), static_cast<const void*>(property),
+				static_cast<const void*>(material), material ? static_cast<unsigned>(material->GetType()) : 0xFFFFFFFFU,
+				feature, property ? property->flags.underlying() : 0, flag, a_request.nativeEye, a_request.descriptor, RE::BSDFPrePassShader::GetPixelShaderID(a_request.descriptor),
+				a_request.pixel ? a_request.pixel->id : 0xFFFFFFFFU,
+				a_request.pixel ? static_cast<unsigned>(static_cast<std::uint8_t>(a_request.pixel->constantTable[kPrepassMaterialFlagsSlot])) : 0xFFU,
+				a_request.eyeOffset, a_request.writeEye, a_record, a_registers);
+		}
+
 		// Constants are not cleared between draws, so unused components are written 0.
 		[[nodiscard]] PrepassLaneRequest MakePrepassLaneRequest(
 			RE::BSShader* a_shader,
@@ -320,7 +364,7 @@ namespace cs::engine
 				.eyeOffset = offset >= 2 ? offset - 2 : -1,
 				.nativeEye = g_prepassEyeIdentityActive && draw.IsNativeEyeMaterial(),
 				.writeLane = g_prepassLaneActive,
-				.writeEye = g_prepassEyeIdentityActive
+				.writeEye = false  // No Stock PS layout has been certified for marker writes.
 			};
 			for (std::size_t component = 0; component < kPrepassLaneComponents; ++component) {
 				const auto& [classifier, owner] = g_prepassClassifiers[component];
@@ -336,6 +380,8 @@ namespace cs::engine
 				}
 				request.lane[component] = flagged ? 1.0f : 0.0f;
 			}
+			if (a_path == PrepassBakePath::kImmediate)
+				ObserveNativeEyeRequest(a_pass, request);
 			return request;
 		}
 
@@ -489,13 +535,15 @@ namespace cs::engine
 					CountLane(fits, request->descriptor, request->offset);
 				}
 				if (matchingScope && request->writeEye && request->eyeOffset >= 2 && a_param.pixelConstants) {
-					const bool fits = static_cast<std::uint32_t>(request->eyeOffset + 1) < a_param.pixelRegisters * kPrepassLaneComponents;
+					const bool fits = native_eye::FitsBakedMarker(request->eyeOffset, a_param.pixelRegisters);
 					if (fits) {
 						a_param.pixelConstants[request->eyeOffset] = request->nativeEye ? native_eye::kMarkerZ : 0.0F;
 						a_param.pixelConstants[request->eyeOffset + 1] = request->nativeEye ? native_eye::kMarkerW : 0.0F;
 					}
 				}
 				auto* record = func(a_self, a_param);
+				if (pass)
+					ObserveNativeEyeRequest(pass, *request, record, a_param.pixelRegisters);
 				if (record)
 					character_inspector::ObservePrepass(const_cast<RE::BSRenderPass*>(pass), true, record);
 				for (std::size_t i = 0; i < g_commandBufferObserverCount; ++i) {
