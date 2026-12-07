@@ -1688,12 +1688,12 @@ struct PS_OUTPUT
 			FO4SharedData::EyeColorBrightness, FO4SharedData::EyeColorSaturation, FO4SharedData::EyeColorTint.rgb);
 #		endif
 #	elif defined(F4SRF_NATIVE_EYE_MATERIAL_COLOR)
-		// Generic stock eyes use the native LIGHTING material Eye feature rather than the EYE technique bit.
-		if (FO4SharedData::EyeColorAbi == 0x454D4331 &&
-			SpecularParam2_row0.z == 1.0 && SpecularParam2_row0.w == -1.0) {
-			output.albedo.xyz = CharacterEyeMaterialColor(output.albedo.xyz, FO4SharedData::EyeColorAbi,
-				FO4SharedData::EyeColorBrightness, FO4SharedData::EyeColorSaturation, FO4SharedData::EyeColorTint.rgb);
-		}
+	// Generic stock eyes use the native LIGHTING material Eye feature rather than the EYE technique bit.
+	if (FO4SharedData::EyeColorAbi == 0x454D4331 &&
+		SpecularParam2_row0.z == 1.0 && SpecularParam2_row0.w == -1.0) {
+		output.albedo.xyz = CharacterEyeMaterialColor(output.albedo.xyz, FO4SharedData::EyeColorAbi,
+			FO4SharedData::EyeColorBrightness, FO4SharedData::EyeColorSaturation, FO4SharedData::EyeColorTint.rgb);
+	}
 #	endif
 
 #	if PREPASS_MOTION_VECTOR
