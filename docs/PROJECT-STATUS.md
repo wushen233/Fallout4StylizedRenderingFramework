@@ -192,6 +192,41 @@ production readiness remain open.
   iris/sclera split and preserve alpha/depth before considering a MatCap
   candidate. No production Eye hook was added at this checkpoint.
 
+## V4-49 Eye Material Color implementation
+
+- Accepted Hair checkpoint: dev.2261 daylight experimental evidence. Width,
+  isolated specular, backlight/indoor, GPU bindings and performance, Face
+  exclusion, and strict identity remain separate acceptance items.
+- OG Eye Material Color is session-only and defaults off. Vanilla PBR must
+  contribute its Prepass permutation. The existing 254 producer is narrowed
+  to textured, non-combined, non-blended Eye, excluding Face, Skin, Hair,
+  dismemberment, instancing, terrain, and special screen/depth paths.
+  The transform edits evaluated Base RGB only, after native fade. It applies
+  to the whole admitted draw surface. No iris, sclera, pupil or cornea mask
+  is inferred from class 254. Vanilla PBR's Eye Special Handling toggle gates
+  shading, while the shader contribution gates the class write.
+- Shared b7 keeps its 240-byte prefix and appends 32 bytes. Vanilla PBR UI
+  offers Neutral and Reset; the existing versioned test export accepts a
+  standalone eyeMaterial object. Eye settings and resets are separate from
+  Hair, Skin and Face.
+- Existing Eye GGX roughness, F0 0.027, smoothness and native reflection remain
+  the baseline. No new specular response, ambient contribution or MatCap is
+  active. SSS, Skylighting, SSGI, IBL, Dynamic Cubemaps, Extended Materials,
+  Screen Space Shadows, DFLight and DFComposite keep their existing paths.
+- Verified: representative OG Eye shader reflects the new fields, while AE,
+  OG blended and OG Combined Eye do not consume them. Representative OG stock
+  Eye DXBC matches the parent. WARP Draw/Readback verifies neutral output,
+  tint, alpha, invalid parameters and wrong ABI in the color fixture.
+  Actual engine depth preservation and four-material coexistence still need
+  runtime evidence.
+- Next OG test: compare Native, Neutral and non-neutral Eye Color at a fixed
+  eye close-up, with adjacent Face and eyelash controls. Use the active Eye
+  shader and GBuffer to establish whether the Owner custom model and a stock
+  NPC emit 254 with Vanilla PBR on/off. Match NIF geometry, BGSM/BGEM, UVs and
+  the actual material bindings before assigning an iris/sclera/cornea role.
+  MatCap stays isolated until view coordinates, coverage, and specular
+  contribution ownership are proven.
+
 ## Historical V4-44 disposition
 
 - Skin Ambient reuses the upstream Composite ambient reconstruction/addback,

@@ -649,7 +649,7 @@ namespace cs::features
 			dmui::ui::Text("Character Ambient CPU binding: %s", ambient.status);
 		}
 
-		if (render::IsHairMaterialColorSupported()) {
+		if (render::IsCharacterMaterialColorSupported()) {
 			dmui::ui::Text("%s", "Experimental Hair Material Color (non-blended Prepass)");
 			const auto before = render::GetHairMaterialColorSettings();
 			auto material = before;
@@ -663,7 +663,7 @@ namespace cs::features
 				render::SetHairMaterialColorSettings(material);
 		}
 
-		if (render::IsHairMaterialColorSupported() && dmui::ui::Button("Reset All Hair NPR"))
+		if (render::IsCharacterMaterialColorSupported() && dmui::ui::Button("Reset All Hair NPR"))
 			engine::ResetAllHairNprSettings();
 
 		settings::SettingsEdit edit{ *this };

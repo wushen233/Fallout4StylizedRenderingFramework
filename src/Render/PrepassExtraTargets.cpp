@@ -2331,16 +2331,17 @@ namespace cs::engine
 					return R"({"error":"Invalid Hair Ambient LUT strength"})";
 				SetHairAmbientLutSettings(input["enabled"].get<bool>(), strength);
 			}
-			if (params.contains("hairMaterial")) {
-				const auto& input = params["hairMaterial"];
+			if (params.contains("eyeMaterial") || params.contains("hairMaterial")) {
+				const bool eye = params.contains("eyeMaterial");
+				const auto& input = params[eye ? "eyeMaterial" : "hairMaterial"];
 				if (params.size() != 1 || !input.is_object())
-					return R"({"error":"Expected standalone hairMaterial object"})";
-				auto material = render::GetHairMaterialColorSettings();
+					return R"({"error":"Expected standalone eyeMaterial or hairMaterial object"})";
+				auto material = eye ? render::GetEyeMaterialColorSettings() : render::GetHairMaterialColorSettings();
 				material.enabled = input.value("enabled", material.enabled);
 				material.brightness = input.value("brightness", material.brightness);
 				material.saturation = input.value("saturation", material.saturation);
 				material.tint = input.value("tint", material.tint);
-				if (!render::SetHairMaterialColorSettings(material))
+				if (!(eye ? render::SetEyeMaterialColorSettings(material) : render::SetHairMaterialColorSettings(material)))
 					return R"({"error":"Unsupported runtime or invalid material color settings"})";
 			}
 			if (params.contains("hair")) {
@@ -2381,9 +2382,9 @@ namespace cs::engine
 				SetSkinAmbientSettings(ambient["enabled"].get<bool>(), intensity, tint, hairAmbient);
 			}
 			for (const auto& [key, value] : params.items())
-				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint" && key != "policy" && key != "ambient" && key != "hairAmbient" && key != "hair" && key != "hairMaterial" && key != "hairAmbientLut" && key != "resetAllHair")
+				if (key != "mode" && key != "ramp" && key != "lightTint" && key != "shadowTint" && key != "policy" && key != "ambient" && key != "hairAmbient" && key != "hair" && key != "hairMaterial" && key != "hairAmbientLut" && key != "resetAllHair" && key != "eyeMaterial")
 					return R"({"error":"Unknown parameter"})";
-			if (!params.empty() && !params.contains("ambient") && !params.contains("hairAmbient") && !params.contains("hair") && !params.contains("hairMaterial") && !params.contains("hairAmbientLut") && !params.contains("resetAllHair")) {
+			if (!params.empty() && !params.contains("ambient") && !params.contains("hairAmbient") && !params.contains("hair") && !params.contains("hairMaterial") && !params.contains("hairAmbientLut") && !params.contains("resetAllHair") && !params.contains("eyeMaterial")) {
 				if (!params.contains("mode") || !params["mode"].is_number_integer())
 					return R"({"error":"Expected integer mode 0-3"})";
 				const auto mode = params["mode"].get<std::int64_t>();
@@ -2433,7 +2434,9 @@ namespace cs::engine
 			const auto ambient = GetSkinAmbientSettings();
 			const auto hair = GetHairPreviewSettings();
 			const auto material = render::GetHairMaterialColorSettings();
+			const auto eye = render::GetEyeMaterialColorSettings();
 			response = Json{
+				{ "eyeMaterial", { { "enabled", eye.enabled }, { "brightness", eye.brightness }, { "saturation", eye.saturation }, { "tint", eye.tint } } },
 				{ "hairMaterial", { { "enabled", material.enabled }, { "brightness", material.brightness },
 									  { "saturation", material.saturation }, { "tint", material.tint } } },
 				{ "hair", { { "enabled", hair.enabled }, { "mode", hair.mode }, { "threshold", hair.threshold }, { "softness", hair.softness }, { "tint", hair.tint }, { "legacy", hair.legacy }, { "chromatic", hair.chromatic }, { "scalar", hair.scalar }, { "separateScalar", hair.separateScalar }, { "scalarThreshold", hair.scalarThreshold }, { "scalarSoftness", hair.scalarSoftness }, { "specular", hair.specular }, { "influence", hair.influence }, { "diffuseStrength", hair.diffuseStrength }, { "specularStrength", hair.specularStrength }, { "specularWidth", hair.specularWidth }, { "lightTint", hair.lightTint }, { "specularTint", hair.specularTint }, { "requested", status.hairRequested }, { "authorized", status.hairAuthorized }, { "scopeReturned", status.hairScopeReturned } } },

@@ -129,6 +129,23 @@ namespace cs::features
 			field.Choice(&Settings::splitMode, splitModes, { .help = "Choose which feature paths use the split-screen side; Reflections is the live environment." });
 			field(&Settings::SplitPosition);
 		}
+		if (render::IsCharacterMaterialColorSupported()) {
+			const ui::Section section{ "eye-npr", "Experimental Eye Material (whole opaque Eye surface)" };
+			if (section) {
+				const auto before = render::GetEyeMaterialColorSettings();
+				auto eye = before;
+				ui::EditSetting({ "eye-color-enable", { .label = "Eye Material Color" } }, eye.enabled, false);
+				ui::EditSetting({ "eye-color-brightness", { .label = "Brightness" } }, eye.brightness, 1.0f, settings::Range{ 0.0f, 2.0f });
+				ui::EditSetting({ "eye-color-saturation", { .label = "Saturation" } }, eye.saturation, 1.0f, settings::Range{ 0.0f, 1.0f });
+				ui::EditSetting({ "eye-color-tint", { .label = "Tint (linear RGB)" } }, eye.tint, settings::Float3{ 1, 1, 1 });
+				if (dmui::ui::Button("Eye Neutral"))
+					eye = { .enabled = true };
+				if (dmui::ui::Button("Reset Eye NPR"))
+					eye = {};
+				if (eye != before)
+					render::SetEyeMaterialColorSettings(eye);
+			}
+		}
 	}
 
 	std::span<const FeatureDebugView> VanillaPBR::GetDebugViews() const noexcept { return kDebugViews; }

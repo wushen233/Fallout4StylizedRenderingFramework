@@ -143,6 +143,10 @@
 #		define F4SRF_HAIR_MATERIAL_COLOR
 #		include "FO4/CharacterPrototype/CharacterColor.hlsli"
 #	endif
+#	if defined(OG) && defined(FO4CS_SUBSTRATE) && defined(VANILLA_PBR) && TEXTURE && EYE && !COMBINED && !DISMEMBERMENT && !BLEND && !FACE && !HAIR && !SKIN_TINT && !INSTANCED && !LANDSCAPE && !PIPBOY_SCREEN && !MENU_SCREEN && !DEPTH_ONLY
+#		define F4SRF_EYE_MATERIAL_COLOR
+#		include "FO4/CharacterPrototype/CharacterColor.hlsli"
+#	endif
 #	if defined(FACE_SDF)
 #		include "FO4/FaceSDF/Prepass.hlsli"
 #	endif
@@ -1675,6 +1679,10 @@ struct PS_OUTPUT
 #	if defined(VANILLA_PBR) && EYE && !BLEND && !PIPBOY_SCREEN && !SKIN_TINT && !HAIR && !FACE
 		// FO4: eyes share the default class; a spare class lets Vanilla PBR find them.
 		output.auxA.w = 254.0 / 255.0;
+#		ifdef F4SRF_EYE_MATERIAL_COLOR
+		output.albedo.xyz = CharacterEyeMaterialColor(output.albedo.xyz, FO4SharedData::EyeColorAbi,
+			FO4SharedData::EyeColorBrightness, FO4SharedData::EyeColorSaturation, FO4SharedData::EyeColorTint.rgb);
+#		endif
 #	endif
 
 #	if PREPASS_MOTION_VECTOR

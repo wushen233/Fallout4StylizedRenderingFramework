@@ -157,7 +157,11 @@ float4 CharacterColorTestPS(float4 position : SV_Position) : SV_Target0
 		return float4(CharacterLightingColor(base, float3(0.5, 1, 1), 1, 0, 0.5), 0.375);
 	if (TestSsgiEnabled == 4)
 		return float4(CharacterMaterialColor(base, 1, 0), 0.375);
-	if (TestSsgiEnabled >= 6)
+	if (TestSsgiEnabled >= 7)
+		return float4(CharacterEyeMaterialColor(base, TestSsgiEnabled == 7 ? 0x454D4331 : 0,
+						  TestInverseWidth, TestInverseHeight, float3(TestMaterial, 1, 1)),
+			0.375);
+	if (TestSsgiEnabled == 6)
 		return float4(CharacterHairMaterialColor(base, TestInverseWidth, TestInverseHeight,
 						  float3(TestMaterial, 1, 1)),
 			0.375);

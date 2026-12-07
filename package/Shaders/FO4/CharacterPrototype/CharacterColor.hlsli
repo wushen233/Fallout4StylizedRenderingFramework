@@ -20,6 +20,13 @@ float3 CharacterHairMaterialColor(float3 nativeColor, float brightness, float sa
 	return all(isfinite(color)) ? color : nativeColor;
 }
 
+float3 CharacterEyeMaterialColor(float3 nativeColor, uint abi, float brightness, float saturation, float3 tint)
+{
+	if (abi != 0x454D4331)
+		return nativeColor;
+	return CharacterHairMaterialColor(nativeColor, brightness, saturation, tint);
+}
+
 float3 CharacterLightingColor(float3 nativeLobe, float3 darkTint, float3 lightTint,
 	float chromaticWeight, float scalarResponse)
 {

@@ -159,7 +159,7 @@ namespace cs::render
 			return data;
 		}
 
-		std::atomic<std::shared_ptr<const HairMaterialColorSettings>> g_hairMaterialColor;
+		std::atomic<std::shared_ptr<const HairMaterialColorSettings>> g_hairMaterialColor, g_eyeMaterialColor;
 
 		void PackFeatures(SubstrateData& a_data)
 		{
@@ -198,11 +198,18 @@ namespace cs::render
 			std::ranges::copy(state.fo4.DirectionalAmbient, a_data.fo4.DirectionalAmbient);
 			FeatureManager::Get().WriteSharedDataAll(a_data.feature, a_data.fo4);
 			const auto hair = g_hairMaterialColor.load(std::memory_order_acquire);
-			if (hair && hair->enabled && IsHairMaterialColorSupported()) {
+			if (hair && hair->enabled && IsCharacterMaterialColorSupported()) {
 				a_data.fo4.HairColorAbi = 0x484D4331;
 				a_data.fo4.HairColorBrightness = hair->brightness;
 				a_data.fo4.HairColorSaturation = hair->saturation;
 				a_data.fo4.HairColorTint = { hair->tint[0], hair->tint[1], hair->tint[2], 0 };
+			}
+			const auto eye = g_eyeMaterialColor.load(std::memory_order_acquire);
+			if (eye && eye->enabled && IsCharacterMaterialColorSupported()) {
+				a_data.fo4.EyeColorAbi = 0x454D4331;
+				a_data.fo4.EyeColorBrightness = eye->brightness;
+				a_data.fo4.EyeColorSaturation = eye->saturation;
+				a_data.fo4.EyeColorTint = { eye->tint[0], eye->tint[1], eye->tint[2], 0 };
 			}
 		}
 
@@ -526,7 +533,7 @@ namespace cs::render
 		return target ? target->srv.get() : nullptr;
 	}
 
-	bool IsHairMaterialColorSupported() noexcept
+	bool IsCharacterMaterialColorSupported() noexcept
 	{
 		const auto version = REX::FModule::GetExecutingModule().GetFileVersion();
 		return version[0] == 1 && version[1] == 10 && version[2] == 163 && version[3] == 0;
@@ -538,14 +545,30 @@ namespace cs::render
 		return settings ? *settings : HairMaterialColorSettings{};
 	}
 
-	bool SetHairMaterialColorSettings(const HairMaterialColorSettings& a_settings)
+	static bool SetMaterialColorSettings(std::atomic<std::shared_ptr<const CharacterMaterialColorSettings>>& destination, const CharacterMaterialColorSettings& a_settings)
 	{
 		const auto inUnitRange = [](float value) { return value >= 0 && value <= 1; };
-		if (!IsHairMaterialColorSupported() || !(a_settings.brightness >= 0 && a_settings.brightness <= 2) ||
+		if (!IsCharacterMaterialColorSupported() || !(a_settings.brightness >= 0 && a_settings.brightness <= 2) ||
 			!inUnitRange(a_settings.saturation) || !std::ranges::all_of(a_settings.tint, inUnitRange))
 			return false;
-		g_hairMaterialColor.store(std::make_shared<const HairMaterialColorSettings>(a_settings), std::memory_order_release);
+		destination.store(std::make_shared<const CharacterMaterialColorSettings>(a_settings), std::memory_order_release);
 		return true;
+	}
+
+	bool SetHairMaterialColorSettings(const HairMaterialColorSettings& a_settings)
+	{
+		return SetMaterialColorSettings(g_hairMaterialColor, a_settings);
+	}
+
+	CharacterMaterialColorSettings GetEyeMaterialColorSettings() noexcept
+	{
+		const auto settings = g_eyeMaterialColor.load(std::memory_order_acquire);
+		return settings ? *settings : CharacterMaterialColorSettings{};
+	}
+
+	bool SetEyeMaterialColorSettings(const CharacterMaterialColorSettings& a_settings)
+	{
+		return SetMaterialColorSettings(g_eyeMaterialColor, a_settings);
 	}
 
 	void BindSharedData(
