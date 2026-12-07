@@ -266,6 +266,31 @@ production readiness remain open.
   attributing the appearance. No 254-only Ambient, direct specular override,
   Combined Eye expansion or runtime MatCap is authorized by these findings.
 
+## V4-50R1 corrected Shinano Eye draw
+
+- The dev.2265 Engine D3D11 capture from 2026-12-07 identifies the corrected
+  Eye_ shape at EID 19428. All 2,130 R16 indices match the original ordering,
+  as do all 456 half-float UV pairs. The 1920×1080 TriangleList draw covers
+  both eye probes. Bound t0/t1/t2 mip 0 compressed blocks exactly match
+  Eye_d.dds, head_n.dds and head_s.dds from the active race archive.
+- PS 9063 runs the generic textured alpha-tested DFPrepass path. Native Fade
+  feeds Base RGB and o3.w writes 1.0 (Class 255). The bound shader reflects
+  FO4SharedData as 272 bytes but its instructions only reference cb7[8]
+  and do not read the Eye fields at offsets 240–271. Eye Color did not
+  participate in this draw. Relaxing the Combined Eye exclusion would not
+  admit the captured generic shader. Base RTV and the matching Composite
+  input use R8G8B8A8 sRGB views of resource 618.
+- Declaration-only test copy is staged locally. It adds shape-local
+  ENMS.Profile=eye.eyeball. Parsed original fields compare equal apart from
+  the extra-data list; ordered vertex, UV, index, skin and material data are
+  preserved. Runtime Morph and declaration consumption remain unverified.
+- Next implementation boundary: carry explicit Eye identity to the exact
+  generic Prepass draw with fail-closed lifetime and preserve Alpha Test,
+  Fade, Depth, and native material outputs. Class 255 and asset names cannot
+  grant a global shader gate. A separate consumer identity is still needed
+  for lighting and reflections. No replacement shading or new candidate is
+  authorized by the current evidence alone.
+
 ## Historical V4-44 disposition
 
 - Skin Ambient reuses the upstream Composite ambient reconstruction/addback,
