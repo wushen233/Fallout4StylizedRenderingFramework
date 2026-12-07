@@ -56,6 +56,21 @@ int main(int a_argc, char** a_argv)
 	static_assert(!cs::engine::native_eye::FitsBakedMarker(10, 2));
 	static_assert(!cs::engine::native_eye::FitsBakedMarker(11, 3));
 	static_assert(!cs::engine::native_eye::FitsBakedMarker(-1, 6));
+	namespace eye = cs::engine::native_eye;
+	namespace enms = cs::engine::enms;
+	static_assert(eye::ResolveIdentity(0x10, false, 0, {}).colorAuthorized);
+	static_assert(!eye::ResolveIdentity(1, false, 0, {}).colorAuthorized);
+	static_assert(eye::ResolveIdentity(1, false, 1, enms::Resolve("eye.eyeball")).source == eye::IdentitySource::kExplicit);
+	static_assert(eye::ResolveIdentity(1, false, 1, enms::Resolve("eye.iris")).colorAuthorized);
+	static_assert(!eye::ResolveIdentity(1, false, 1, enms::Resolve("eye.cornea")).colorAuthorized);
+	static_assert(eye::ResolveIdentity(0x10, false, 1, enms::Resolve("eye.sclera")).source == eye::IdentitySource::kConflict);
+	static_assert(!eye::ResolveIdentity(0x10, false, 1, enms::Resolve("eye.lash")).colorAuthorized);
+	static_assert(!eye::ResolveIdentity(1, true, 1, enms::Resolve("eye.brow")).colorAuthorized);
+	static_assert(!eye::ResolveIdentity(0x10, false, 1, enms::Resolve("eye.unknown")).colorAuthorized);
+	static_assert(!eye::ResolveIdentity(0x10, false, 1, enms::Resolve("eye ")).colorAuthorized);
+	static_assert(!eye::ResolveIdentity(0x10, false, 2, enms::Resolve("eye.eyeball")).colorAuthorized);
+	static_assert(!eye::ResolveIdentity(0xFFFFFFFFU, true, 1, enms::Resolve("eye.eyeball")).colorAuthorized);
+
 	cs::engine::native_eye::ObservationBudget<int, 2> observations;
 	assert(observations.Admit(5));
 	assert(!observations.Admit(5));

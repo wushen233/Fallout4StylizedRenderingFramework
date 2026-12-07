@@ -34,6 +34,7 @@
 #include "RE/B/BSShaderMaterial.h"
 #include "RE/B/BSShaderProperty.h"
 #include "RE/B/BSSkyShader.h"
+#include "RE/N/NiStringExtraData.h"
 
 namespace cs::engine
 {
@@ -299,6 +300,33 @@ namespace cs::engine
 			return found != shaders.end() ? *found : nullptr;
 		}
 
+		native_eye::EyeIdentity ResolvePrepassEyeIdentity(const RE::BSRenderPass* a_pass) noexcept
+		{
+			const auto* property = a_pass ? a_pass->GetShaderProperty() : nullptr;
+			auto* material = property ? property->material : nullptr;
+			const auto feature = material && material->GetType() == RE::BSShaderMaterial::Type::kLighting ?
+			                         static_cast<std::uint32_t>(material->GetFeature()) :
+			                         0xFFFFFFFFU;
+			const bool eyeReflect = property && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEyeReflect);
+			unsigned count = 0;
+			enms::Declaration declaration{ enms::DeclarationStatus::kInvalid };
+			const auto* extras = a_pass && a_pass->geometry ? a_pass->geometry->extra : nullptr;
+			if (extras) {
+				static const RE::BSFixedString key{ "ENMS.Profile" };
+				const RE::BSAutoReadLock lock{ extras->lock };
+				for (const auto& item : extras->extra) {
+					if (!item || item->name != key)
+						continue;
+					if (++count > 1)
+						break;
+					const auto* value = netimmerse_cast<RE::NiStringExtraData*>(item.get());
+					if (value && value->GetValue().c_str())
+						declaration = enms::Resolve(value->GetValue().c_str());
+				}
+			}
+			return native_eye::ResolveIdentity(feature, eyeReflect, count, declaration);
+		}
+
 		void ObserveNativeEyeRequest(
 			const RE::BSRenderPass* a_pass, const PrepassLaneRequest& a_request,
 			const void* a_record = nullptr, unsigned a_registers = 0) noexcept
@@ -317,6 +345,7 @@ namespace cs::engine
 			const auto* name = a_pass->geometry ? a_pass->geometry->name.c_str() : nullptr;
 			const std::string_view shape = name ? name : "";
 			const bool namedEye = shape.find("Eye") != shape.npos || shape.find("eye") != shape.npos;
+			const bool namedCharacter = shape.find("Head") != shape.npos || shape.find("Hair") != shape.npos;
 			const bool candidate = namedEye || flag || feature == native_eye::kMaterialFeatureEye;
 			const auto frame = GetFrameCount();
 			static const auto firstFrame = frame;
@@ -328,16 +357,20 @@ namespace cs::engine
 			static std::mutex mutex;
 			static native_eye::ObservationBudget<std::array<std::uintptr_t, 5>, 64> candidates;
 			static native_eye::ObservationBudget<std::array<std::uintptr_t, 5>, 32> controls;
+			static native_eye::ObservationBudget<std::array<std::uintptr_t, 5>, 24> characters;
 			{
 				const std::scoped_lock lock{ mutex };
-				if (!(candidate ? candidates.Admit(key) : controls.Admit(key)))
+				if (!(candidate ? candidates.Admit(key) : namedCharacter ? characters.Admit(key) :
+																		   controls.Admit(key)))
 					return;
 			}
 
-			L->info("Native Eye observe: frame={} path={} shape={} geometry={} pass={} property={} material={} type={} feature={:#x} flags={:#x} eye_reflect={} native_eye={} descriptor={:#x} normalized_id={:#x} pixel_id={:#x} material_flags_dword={} eye_offset={} writer_admitted={} record={} pixel_registers={}",
+			const auto identity = ResolvePrepassEyeIdentity(a_pass);
+			L->info("Native Eye observe: frame={} path={} shape={} geometry={} pass={} property={} material={} type={} feature={:#x} flags={:#x} eye_reflect={} native_eye={} identity_source={} role={} explicit={} eye_color_identity={} descriptor={:#x} normalized_id={:#x} pixel_id={:#x} material_flags_dword={} eye_offset={} writer_admitted={} record={} pixel_registers={}",
 				frame, static_cast<unsigned>(a_request.path), shape, static_cast<const void*>(a_pass->geometry), static_cast<const void*>(a_pass), static_cast<const void*>(property),
 				static_cast<const void*>(material), material ? static_cast<unsigned>(material->GetType()) : 0xFFFFFFFFU,
-				feature, property ? property->flags.underlying() : 0, flag, a_request.nativeEye, a_request.descriptor, RE::BSDFPrePassShader::GetPixelShaderID(a_request.descriptor),
+				feature, property ? property->flags.underlying() : 0, flag, a_request.nativeEye, static_cast<unsigned>(identity.source),
+				static_cast<unsigned>(identity.role), identity.explicitDeclaration, identity.colorAuthorized, a_request.descriptor, RE::BSDFPrePassShader::GetPixelShaderID(a_request.descriptor),
 				a_request.pixel ? a_request.pixel->id : 0xFFFFFFFFU,
 				a_request.pixel ? static_cast<unsigned>(static_cast<std::uint8_t>(a_request.pixel->constantTable[kPrepassMaterialFlagsSlot])) : 0xFFU,
 				a_request.eyeOffset, a_request.writeEye, a_record, a_registers);

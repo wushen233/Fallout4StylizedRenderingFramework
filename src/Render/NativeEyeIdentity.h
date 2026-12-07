@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Render/EnmsMaterialDeclaration.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -46,4 +48,48 @@ namespace cs::engine::native_eye
 	{
 		return a_feature != 0xFFFFFFFFU && (a_eyeReflect || a_feature == kMaterialFeatureEye);
 	}
+	enum class IdentitySource
+	{
+		kUnknown,
+		kNative,
+		kExplicit,
+		kInvalid,
+		kConflict
+	};
+
+	struct EyeIdentity
+	{
+		IdentitySource source = IdentitySource::kUnknown;
+		enms::MaterialRole role = enms::MaterialRole::kNone;
+		bool nativeEvidence = false;
+		bool explicitDeclaration = false;
+		bool colorAuthorized = false;
+	};
+
+	[[nodiscard]] constexpr EyeIdentity ResolveIdentity(std::uint32_t a_feature, bool a_eyeReflect,
+		unsigned a_declarationCount, enms::Declaration a_declaration) noexcept
+	{
+		EyeIdentity result{};
+		result.explicitDeclaration = a_declarationCount != 0;
+		result.nativeEvidence = IsEyeMaterial(a_feature, a_eyeReflect);
+		if (a_feature == 0xFFFFFFFFU || a_declarationCount > 1 ||
+			(result.explicitDeclaration && a_declaration.status != enms::DeclarationStatus::kMatched)) {
+			result.source = IdentitySource::kInvalid;
+			return result;
+		}
+		if (result.explicitDeclaration) {
+			result.role = a_declaration.role;
+			result.colorAuthorized = result.role == enms::MaterialRole::kEyeEyeball ||
+			                         result.role == enms::MaterialRole::kEyeIris;
+			result.source = result.nativeEvidence && !result.colorAuthorized ? IdentitySource::kConflict :
+			                result.nativeEvidence                            ? IdentitySource::kNative :
+			                                                                   IdentitySource::kExplicit;
+		} else if (result.nativeEvidence) {
+			result.source = IdentitySource::kNative;
+			result.role = enms::MaterialRole::kEyeEyeball;
+			result.colorAuthorized = true;
+		}
+		return result;
+	}
+
 }
