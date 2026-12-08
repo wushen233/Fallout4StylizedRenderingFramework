@@ -1000,14 +1000,16 @@ namespace cs::engine
 			return "ClassInstanceMismatch";
 		if (a_generic.get() != reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader))
 			return "ActualGenericPSMismatch";
+		const char* rejection = nullptr;
 		try {
 			a_eye = AcquireReadySemanticEyeVariant({ *bound->family, ShaderStage::kPixel, bound->pixelId,
-				NativePixelForcesEarlyDepthStencil(bound->native.pixel) });
+													   NativePixelForcesEarlyDepthStencil(bound->native.pixel) },
+				rejection);
 		} catch (...) {
 			return "MSSVariantAcquireFailed";
 		}
-		return !a_eye ? "MSSVariantUnavailable" : a_eye.get() == a_generic.get() ? "MSSVariantAliasedGeneric" :
-		                                                                           nullptr;
+		return !a_eye ? rejection : a_eye.get() == a_generic.get() ? "MSSVariantAliasedGeneric" :
+		                                                             nullptr;
 	}
 
 	ID3D11PixelShader* GetActualSkinReceiverShader(ID3D11DeviceContext* a_context) noexcept

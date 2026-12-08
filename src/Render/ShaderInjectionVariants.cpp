@@ -421,7 +421,7 @@ namespace cs::engine
 		std::ignore = FindOrPrepareNativeVariant(a_plan, a_target, key);
 	}
 
-	winrt::com_ptr<ID3D11PixelShader> injection::AcquireReadySemanticEyeVariant(const NativeVariantKey& a_generic)
+	winrt::com_ptr<ID3D11PixelShader> injection::AcquireReadySemanticEyeVariant(const NativeVariantKey& a_generic, const char*& a_rejection)
 	{
 		auto key = a_generic;
 		key.semanticEyeDraw = true;
@@ -430,13 +430,34 @@ namespace cs::engine
 		{
 			const std::scoped_lock lock(service.nativeVariantMutex);
 			const auto it = service.nativeVariants.find(key);
-			if (it == service.nativeVariants.end())
+			if (it == service.nativeVariants.end()) {
+				a_rejection = "MSSVariantKeyMissing";
 				return {};
+			}
 			variant = it->second;
 		}
 		const std::scoped_lock lock(variant->mutex);
-		if (!variant->compilation || variant->compilation->GetState() != ShaderVariantCompilationState::kReady)
+		if (!variant->compilation) {
+			a_rejection = variant->settled.load(std::memory_order_acquire) ? "MSSVariantRequestFailed" : "MSSVariantPending";
 			return {};
+		}
+		const auto state = variant->compilation->GetState();
+		if (state == ShaderVariantCompilationState::kFailed) {
+			a_rejection = "MSSVariantCompileFailed";
+			if (!variant->failureObserved.exchange(true, std::memory_order_relaxed))
+				L->error("MSS Eye PS {:#x} compilation failed: {}", key.descriptor, variant->compilation->GetError());
+			return {};
+		}
+		if (state == ShaderVariantCompilationState::kPending) {
+			a_rejection = "MSSVariantPending";
+			if (!variant->pendingObserved.exchange(true, std::memory_order_relaxed)) {
+				const auto plan = service.published.load(std::memory_order_acquire);
+				if (plan && plan->compilationCache)
+					plan->compilationCache->Demand(variant->compilation);
+			}
+			return {};
+		}
+		a_rejection = "MSSVariantAcquireFailed";
 		return variant->compilation->Acquire().try_as<ID3D11PixelShader>();
 	}
 
