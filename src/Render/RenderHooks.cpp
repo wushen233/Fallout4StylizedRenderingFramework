@@ -718,7 +718,8 @@ namespace cs::engine
 			return nullptr;
 		}
 
-		void TraceSemanticEyeSelector(const char* a_result, unsigned a_previousRoute)
+		void TraceSemanticEyeSelector(const char* a_result, unsigned a_previousRoute, const void* a_record = nullptr,
+			std::size_t a_slot = 0, unsigned a_ordinal = 0)
 		{
 			const auto settings = render::GetEyeMaterialColorSettings();
 			struct Trace
@@ -741,9 +742,10 @@ namespace cs::engine
 				return;
 			--trace.remaining;
 			trace.last = a_result;
-			L->info("Semantic Eye selector: revision={} enabled={} brightness={} saturation={} tint={},{},{} previous_route={} result={}",
+			L->info("Semantic Eye selector: revision={} enabled={} brightness={} saturation={} tint={},{},{} previous_route={} result={} actual_record_witness={} record={} slot={} ordinal={}",
 				trace.revision, settings.enabled, settings.brightness, settings.saturation,
-				settings.tint[0], settings.tint[1], settings.tint[2], a_previousRoute, a_result);
+				settings.tint[0], settings.tint[1], settings.tint[2], a_previousRoute, a_result,
+				a_record != nullptr, a_record, a_slot, a_ordinal);
 		}
 
 		thread_local unsigned t_semanticPreviousRoute = 0;
@@ -751,19 +753,21 @@ namespace cs::engine
 		class ScopedSemanticEyeShader
 		{
 		public:
-			void Bind(ID3D11DeviceContext* a_context, const void* a_nativePixel) noexcept
+			void Bind(ID3D11DeviceContext* a_context, const void* a_nativePixel, const void* a_record = nullptr,
+				std::size_t a_slot = 0, unsigned a_ordinal = 0) noexcept
 			{
 				if (_context)
 					return;
 				if (const auto* rejection = AcquireSemanticEyeDrawShaders(a_context, a_nativePixel, _generic, _eye)) {
-					TraceSemanticEyeSelector(rejection, t_semanticPreviousRoute);
+					TraceSemanticEyeSelector(rejection, t_semanticPreviousRoute, a_record, a_slot, a_ordinal);
 					return;
 				}
 				_context = a_context;
 				_context->PSSetShader(_eye.get(), nullptr, 0);
 				winrt::com_ptr<ID3D11PixelShader> actual;
 				_context->PSGetShader(actual.put(), nullptr, nullptr);
-				TraceSemanticEyeSelector(actual.get() == _eye.get() ? "Bound" : "BindFailed", t_semanticPreviousRoute);
+				TraceSemanticEyeSelector(actual.get() == _eye.get() ? "Bound" : "BindFailed", t_semanticPreviousRoute,
+					a_record, a_slot, a_ordinal);
 				if (!_boundLogged.exchange(true, std::memory_order_relaxed))
 					L->info("Semantic Eye variant: bound={} published_b7=true", actual.get() == _eye.get());
 			}
@@ -874,7 +878,7 @@ namespace cs::engine
 							a_record, a_slot, actualSlot, mapping->nativePixel);
 					}
 					if (SemanticDynamicEyeEnabled() && render::GetEyeMaterialColorSettings().enabled)
-						semanticEye.Bind(a_context, mapping->nativePixel);
+						semanticEye.Bind(a_context, mapping->nativePixel, a_record, a_slot, actualSlot);
 					else
 						TraceSemanticEyeSelector(SemanticDynamicEyeEnabled() ? "Disabled" : "DynamicDisabled", static_cast<unsigned>(DrawRoute::kCommandBuffer));
 				}

@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <d3d11.h>
@@ -193,6 +194,39 @@ namespace cs::engine
 				effective->defines.emplace("F4SRF_MSS_EYE_DRAW", "1");
 				if (native_eye::UsesAdditionalAlphaMask(a_key.descriptor))
 					effective->defines.emplace("F4SRF_MSS_EYE_ADDITIONAL_ALPHA_MASK", "1");
+
+				static std::atomic_uint detailSamples{ 0 };
+				if (detailSamples.fetch_add(1, std::memory_order_relaxed) < 8) {
+					const auto enabled = [&](std::string_view a_name) {
+						const auto it = effective->defines.find(a_name);
+						return it != effective->defines.end() && it->second != "0";
+					};
+					L->info(
+						"MSS Eye semantic defines: descriptor={:#010x} draw={} admitted_permutation={} "
+						"vanilla_pbr={} texture={} skinned={} alpha_test={} additional_alpha_mask={} "
+						"eye={} blend={} face={} hair={} skin_tint={} combined={} instanced={} "
+						"landscape={} dismemberment={} depth_only={} menu_screen={} pipboy_screen={}",
+						a_key.descriptor,
+						enabled("F4SRF_MSS_EYE_DRAW"),
+						enabled("F4SRF_MSS_EYE_ADDITIONAL_ALPHA_MASK"),
+						enabled("VANILLA_PBR"),
+						enabled("TEXTURE"),
+						enabled("SKINNED"),
+						enabled("ALPHA_TEST"),
+						enabled("ADDITIONAL_ALPHA_MASK"),
+						enabled("EYE"),
+						enabled("BLEND"),
+						enabled("FACE"),
+						enabled("HAIR"),
+						enabled("SKIN_TINT"),
+						enabled("COMBINED"),
+						enabled("INSTANCED"),
+						enabled("LANDSCAPE"),
+						enabled("DISMEMBERMENT"),
+						enabled("DEPTH_ONLY"),
+						enabled("MENU_SCREEN"),
+						enabled("PIPBOY_SCREEN"));
+				}
 			}
 
 			ShaderVariantCompilationRequest request;

@@ -293,3 +293,25 @@ and fully visible frames.
 Local evidence: `v452-r2v-runtime.json`, `v452-r2v-live.log`, per-case
 logs and PNG bursts, and `v452-r2v-eye-detail.png` in the V4-52 evidence
 directory.
+
+## R3 Command Buffer Eye Color
+
+CI 48119348422 produced dev.2284 (artifact 16196087599) from
+f273403b44ddfc32462f418acb9647fa5a33cfa3. In the isolated OG QASmoke
+session, Myrna's authorized record replayed with actual record and slot
+witnesses and a matching fingerprint. Color requests logged MSS Bind and
+Generic Restore. Off logged Disabled and Reset returned the defaults.
+Both fully visible actors still showed stock eye color. The game exited
+normally. The bounded witness log did not tie each capture to a replay
+draw, and the RenderDoc attempts did not produce an RDC.
+
+The follow-up corrects a compile gate. Replay PS 0x6/0x7 lack both native
+alpha flags used by the old gate, so their semantic variants omitted the
+Eye Color consumer. The MSS permutation define now admits the consumer
+without enabling the native Additional Alpha Mask path. Runtime binding
+still requires the existing Eye authorization and exact replay witness.
+Bounded logs include the effective defines and record/slot on bind.
+
+Local incremental plugin build passed. The local test matrix was stopped
+due to CPU load. Stable visual acceptance and replay exclusion remain open.
+The dev.2276 and dev.2281 rollback baselines remain available.
