@@ -608,6 +608,84 @@ namespace cs::engine
 			ScopedPixelShaderInjectionBindings _bindings;
 		};
 
+		bool VerifiedDynamicEyeTail(std::uintptr_t a_entry, std::uintptr_t a_source, ID3D11DeviceContext* a_context) noexcept
+		{
+			if (a_source != a_entry + 0x7E || a_context != GetImmediateContext() || GetModuleHandleW(L"renderdoc.dll"))
+				return false;
+			MEMORY_BASIC_INFORMATION code{};
+			const auto* suffix = reinterpret_cast<const std::uint8_t*>(a_entry + 5);
+			constexpr std::size_t suffixBytes = 0x148 - 5;
+			if (VirtualQuery(suffix, &code, sizeof(code)) != sizeof(code) || code.State != MEM_COMMIT ||
+				code.Type != MEM_IMAGE || code.Protect != PAGE_EXECUTE_READ ||
+				reinterpret_cast<std::uintptr_t>(code.BaseAddress) + code.RegionSize < a_entry + 0x148)
+				return false;
+			std::uint64_t hash = 14695981039346656037ull;
+			for (std::size_t i = 0; i < suffixBytes; ++i)
+				hash = (hash ^ suffix[i]) * 1099511628211ull;
+			if (hash != 0xF1C04BD1155ABB6Bull)
+				return false;
+			// The verified tail performs IASetIndexBuffer, IASetVertexBuffers, and DrawIndexed.
+			// Require the unwrapped system implementations for all three.
+			const auto module = GetModuleHandleW(L"d3d11.dll");
+			const auto* table = *reinterpret_cast<const void* const* const*>(a_context);
+			if (!module || !table)
+				return false;
+			MEMORY_BASIC_INFORMATION slots{};
+			if (VirtualQuery(table, &slots, sizeof(slots)) != sizeof(slots) || slots.State != MEM_COMMIT ||
+				(slots.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0 ||
+				reinterpret_cast<std::uintptr_t>(slots.BaseAddress) + slots.RegionSize < reinterpret_cast<std::uintptr_t>(table + 20))
+				return false;
+			for (const auto index : { 12, 18, 19 }) {
+				MEMORY_BASIC_INFORMATION target{};
+				if (VirtualQuery(table[index], &target, sizeof(target)) != sizeof(target) || target.AllocationBase != module ||
+					target.State != MEM_COMMIT || target.Type != MEM_IMAGE || target.Protect != PAGE_EXECUTE_READ)
+					return false;
+			}
+			return true;
+		}
+
+		class ScopedSemanticEyeShader
+		{
+		public:
+			void Bind(ID3D11DeviceContext* a_context, const void* a_nativePixel) noexcept
+			{
+				if (_context || !AcquireSemanticEyeDrawShaders(a_context, a_nativePixel, _generic, _eye))
+					return;
+				_context = a_context;
+				_context->PSSetShader(_eye.get(), nullptr, 0);
+				winrt::com_ptr<ID3D11PixelShader> actual;
+				_context->PSGetShader(actual.put(), nullptr, nullptr);
+				if (!_boundLogged.exchange(true, std::memory_order_relaxed))
+					L->info("Semantic Eye variant: bound={} published_b7=true", actual.get() == _eye.get());
+			}
+
+			~ScopedSemanticEyeShader()
+			{
+				if (!_context)
+					return;
+				winrt::com_ptr<ID3D11PixelShader> actual;
+				winrt::com_ptr<ID3D11ClassInstance> instance;
+				UINT count = 1;
+				_context->PSGetShader(actual.put(), instance.put(), &count);
+				if (actual.get() != _eye.get() || count || instance)
+					return;
+				_context->PSSetShader(_generic.get(), nullptr, 0);
+				if (!_restoreLogged.exchange(true, std::memory_order_relaxed)) {
+					actual = nullptr;
+					_context->PSGetShader(actual.put(), nullptr, nullptr);
+					L->info("Semantic Eye variant: restored={}", actual.get() == _generic.get());
+				}
+			}
+
+		private:
+			static inline std::atomic_bool _boundLogged{};
+			static inline std::atomic_bool _restoreLogged{};
+			ID3D11DeviceContext* _context = nullptr;
+			winrt::com_ptr<ID3D11PixelShader> _generic;
+			winrt::com_ptr<ID3D11PixelShader> _eye;
+		};
+
+		thread_local ScopedSemanticEyeShader* t_semanticEyeShader = nullptr;
 		thread_local const RE::BSRenderPass* t_semanticDynamicWitness = nullptr;
 
 		template <DrawRoute Route, auto Draw, class = decltype(Draw)>
@@ -625,6 +703,7 @@ namespace cs::engine
 					scope.FinishNativeDraw();
 					character_inspector::ObserveReplayCompletion(t_commandBufferReplayDrawState.records, t_commandBufferReplayDrawState.ordinal, t_commandBufferReplayDrawState.overflow);
 				} else {
+					const bool outermost = t_drawRoute == DrawRoute::kNone;
 					DrawRouteScope scope(Route);
 					const RE::BSRenderPass* semanticPass = nullptr;
 					if constexpr (Route == DrawRoute::kTriShape || Route == DrawRoute::kTriShapeIndexed || Route == DrawRoute::kTriShapeLargeIndices || Route == DrawRoute::kDynamicTriShape) {
@@ -636,8 +715,12 @@ namespace cs::engine
 								semanticPass = MatchSemanticPassWitness(geometry, state->frameCount);
 						}
 					}
-					const util::ScopedValue semanticScope{ t_semanticDynamicWitness, semanticPass };
-					func(a_this, a_args...);
+					{
+						const util::ScopedValue semanticScope{ t_semanticDynamicWitness, semanticPass };
+						ScopedSemanticEyeShader eye;
+						const util::ScopedValue eyeScope{ t_semanticEyeShader, semanticPass && outermost ? &eye : nullptr };
+						func(a_this, a_args...);
+					}
 					scope.FinishNativeDraw();
 				}
 			}
@@ -728,9 +811,15 @@ namespace cs::engine
 						const auto entry = RE::ID::BSGraphics::Renderer::DrawDynamicTriShape.address();
 						winrt::com_ptr<ID3D11PixelShader> shader;
 						context->PSGetShader(shader.put(), nullptr, nullptr);
-						L->info("Semantic pass flush: pass={} source={:#x} expected_final={} context={} ps={}",
-							static_cast<const void*>(t_semanticDynamicWitness), source, source == entry + 0x7E,
-							static_cast<void*>(context), static_cast<void*>(shader.get()));
+						static std::atomic_uint flushSamples{ 0 };
+						if (flushSamples.load(std::memory_order_relaxed) < 24 && flushSamples.fetch_add(1, std::memory_order_relaxed) < 24)
+							L->info("Semantic pass flush: pass={} source={:#x} expected_final={} context={} ps={}",
+								static_cast<const void*>(t_semanticDynamicWitness), source, source == entry + 0x7E,
+								static_cast<void*>(context), static_cast<void*>(shader.get()));
+						if (t_semanticEyeShader && SemanticDynamicEyeEnabled() && render::GetEyeMaterialColorSettings().enabled && VerifiedDynamicEyeTail(entry, source, context)) {
+							if (const auto* nativePixel = ConsumeSemanticDynamicEye(t_semanticDynamicWitness, context))
+								t_semanticEyeShader->Bind(context, nativePixel);
+						}
 					}
 					if (terrain)
 						terrain->EndFlush();

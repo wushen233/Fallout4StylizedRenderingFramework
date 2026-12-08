@@ -88,6 +88,9 @@ namespace cs::engine
 	[[nodiscard]] RE::BSRenderPass* GetCurrentImmediatePrepassPass() noexcept;
 	void ObserveSemanticRendererRoute(const void* a_renderer, unsigned a_frame, unsigned a_route) noexcept;
 	[[nodiscard]] const RE::BSRenderPass* MatchSemanticPassWitness(const void* a_renderer, unsigned a_frame) noexcept;
+	[[nodiscard]] bool SemanticDynamicEyeEnabled() noexcept;
+	[[nodiscard]] const void* ConsumeSemanticDynamicEye(const RE::BSRenderPass* a_pass, const void* a_context) noexcept;
+
 	using PrepassImmediateDrawCallback = void (*)(RE::BSRenderPass*, void*, bool) noexcept;
 	[[nodiscard]] bool RegisterPrepassImmediateDrawCallback(Feature& a_owner, PrepassImmediateDrawCallback a_callback, void* a_context) noexcept;
 	using PrepassCommandBufferCallback = void (*)(RE::BSRenderPass*, std::byte*, void*, bool) noexcept;

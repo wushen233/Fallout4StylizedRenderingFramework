@@ -411,6 +411,35 @@ namespace cs::engine
 	template RE::BSGraphics::ComputeShader* injection::AcquireNativeReplacementWrapper<RE::BSGraphics::ComputeShader, ID3D11ComputeShader>(
 		const PublishedPlan&, const PublishedTarget&, const NativeVariantKey&, RE::BSGraphics::ComputeShader*, AcquireOutcome*);
 
+	void injection::PrepareSemanticEyeVariant(const PublishedPlan& a_plan, const PublishedTarget& a_target, const NativeVariantKey& a_generic)
+	{
+		if (a_plan.runtime != GameRuntime::kOG || a_generic.family.target != ShaderInjectionTarget::kDeferredPrepass ||
+			a_generic.stage != ShaderStage::kPixel || a_generic.descriptor != 0x106)
+			return;
+		auto key = a_generic;
+		key.semanticEyeDraw = true;
+		std::ignore = FindOrPrepareNativeVariant(a_plan, a_target, key);
+	}
+
+	winrt::com_ptr<ID3D11PixelShader> injection::AcquireReadySemanticEyeVariant(const NativeVariantKey& a_generic)
+	{
+		auto key = a_generic;
+		key.semanticEyeDraw = true;
+		auto& service = GetService();
+		std::shared_ptr<NativeVariant> variant;
+		{
+			const std::scoped_lock lock(service.nativeVariantMutex);
+			const auto it = service.nativeVariants.find(key);
+			if (it == service.nativeVariants.end())
+				return {};
+			variant = it->second;
+		}
+		const std::scoped_lock lock(variant->mutex);
+		if (!variant->compilation || variant->compilation->GetState() != ShaderVariantCompilationState::kReady)
+			return {};
+		return variant->compilation->Acquire().try_as<ID3D11PixelShader>();
+	}
+
 	bool PrepareShaderInjectionVariants(std::span<const ShaderFamilyDescriptor> a_variants,
 		std::string& a_error)
 	{

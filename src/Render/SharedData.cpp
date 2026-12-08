@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstring>
 #include <d3d11.h>
+#include <d3d11_1.h>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -569,6 +570,28 @@ namespace cs::render
 	bool SetEyeMaterialColorSettings(const CharacterMaterialColorSettings& a_settings)
 	{
 		return SetMaterialColorSettings(g_eyeMaterialColor, a_settings);
+	}
+
+	bool HasPublishedEyeColorBuffer(ID3D11DeviceContext* a_context) noexcept
+	{
+		const auto& state = GetSubstrateState();
+		const auto* graphics = engine::GetGraphicsState();
+		if (!a_context || !graphics || !state.ready.load(std::memory_order_acquire) ||
+			state.lastFrame.load(std::memory_order_relaxed) != graphics->frameCount || state.fo4.EyeColorAbi != 0x454D4331)
+			return false;
+		winrt::com_ptr<ID3D11Buffer> bound;
+		a_context->PSGetConstantBuffers(kFO4SharedDataSlot, 1, bound.put());
+		if (!bound || bound.get() != state.buffers[kFO4SharedDataSlot - kFrameDataSlot].get())
+			return false;
+		winrt::com_ptr<ID3D11DeviceContext1> context1;
+		if (SUCCEEDED(a_context->QueryInterface(__uuidof(ID3D11DeviceContext1), context1.put_void()))) {
+			UINT first = 0;
+			UINT count = 0;
+			winrt::com_ptr<ID3D11Buffer> ranged;
+			context1->PSGetConstantBuffers1(kFO4SharedDataSlot, 1, ranged.put(), &first, &count);
+			return ranged.get() == bound.get() && first == 0 && count >= sizeof(FO4SharedDataCB) / 16;
+		}
+		return true;
 	}
 
 	void BindSharedData(

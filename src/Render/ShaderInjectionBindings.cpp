@@ -12,6 +12,7 @@
 #include "Render/RendererContext.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjectionInternal.h"
+#include "Render/ShaderSubclassHooks.h"
 #include "Render/SharedData.h"
 #include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
@@ -519,13 +520,13 @@ namespace cs::engine
 					notePending(vertex);
 				}
 				if (native.pixel && native.pixel->id == a_entry.pixelId) {
+					const NativeVariantKey pixelKey{ family, ShaderStage::kPixel, a_entry.pixelId, NativePixelForcesEarlyDepthStencil(native.pixel) };
+					if (SemanticDynamicEyeEnabled())
+						PrepareSemanticEyeVariant(*a_plan, *target, pixelKey);
 					++a_entry.matches;
 					if (auto* replacement =
 							AcquireNativeReplacementWrapper<RE::BSGraphics::PixelShader, ID3D11PixelShader>(
-								*a_plan, *target,
-								NativeVariantKey{ family, ShaderStage::kPixel, a_entry.pixelId,
-									NativePixelForcesEarlyDepthStencil(native.pixel) },
-								native.pixel, &pixel)) {
+								*a_plan, *target, pixelKey, native.pixel, &pixel)) {
 						a_entry.replaced.pixel = replacement;
 					}
 					notePending(pixel);
@@ -970,6 +971,28 @@ namespace cs::engine
 		existingSampler = nullptr;
 		a_context->PSGetSamplers(samplerSlot, 1, existingSampler.put());
 		return texture.get() == a_lut && existingSampler.get() == sampler;
+	}
+
+	bool AcquireSemanticEyeDrawShaders(ID3D11DeviceContext* a_context, const void* a_nativePixel,
+		winrt::com_ptr<ID3D11PixelShader>& a_generic, winrt::com_ptr<ID3D11PixelShader>& a_eye) noexcept
+	{
+		const auto* bound = FindBoundPixelBinding();
+		if (!a_context || !a_nativePixel || !bound || bound->target != ShaderInjectionTarget::kDeferredPrepass ||
+			bound->pixelId != 0x106 || bound->native.pixel != a_nativePixel || !bound->replaced.pixel ||
+			!bound->pixelVariant->effectiveDefines.contains("VANILLA_PBR") || !render::HasPublishedEyeColorBuffer(a_context))
+			return false;
+		winrt::com_ptr<ID3D11ClassInstance> instance;
+		UINT count = 1;
+		a_context->PSGetShader(a_generic.put(), instance.put(), &count);
+		if (count || instance || a_generic.get() != reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader))
+			return false;
+		try {
+			a_eye = AcquireReadySemanticEyeVariant({ *bound->family, ShaderStage::kPixel, bound->pixelId,
+				NativePixelForcesEarlyDepthStencil(bound->native.pixel) });
+		} catch (...) {
+			return false;
+		}
+		return a_eye && a_eye.get() != a_generic.get();
 	}
 
 	ID3D11PixelShader* GetActualSkinReceiverShader(ID3D11DeviceContext* a_context) noexcept

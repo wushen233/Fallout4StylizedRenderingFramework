@@ -505,12 +505,28 @@ namespace cs::engine
 			return enabled;
 		}
 
+		bool EnableSemanticDynamicEye() noexcept
+		{
+			static const bool enabled = [] {
+				wchar_t value[2]{};
+				return REX::FModule::IsRuntimeOG() && GetEnvironmentVariableW(L"F4SRF_OG_EYE_DYNAMIC", value, 2) == 1 && value[0] == L'1';
+			}();
+			return enabled;
+		}
+
 		struct SemanticPassWitness
 		{
 			const RE::BSRenderPass* pass = nullptr;
 			const void* renderer = nullptr;
 			unsigned frame = 0;
 			unsigned routes = 0;
+			const void* geometry = nullptr;
+			const void* property = nullptr;
+			const void* material = nullptr;
+			const void* nativePixel = nullptr;
+			const void* context = nullptr;
+			bool consumed = false;
+			bool log = false;
 		};
 
 		thread_local SemanticPassWitness t_semanticPassWitness;
@@ -523,7 +539,7 @@ namespace cs::engine
 			static void thunk(RE::BSShader* a_self, RE::BSRenderPass* a_pass)
 			{
 				const auto witness = std::exchange(t_semanticPassWitness, {});
-				if (witness.pass && witness.frame == GetFrameCount())
+				if (witness.log && witness.pass && witness.frame == GetFrameCount())
 					L->info("Semantic pass restore: frame={} setup_pass={} restore_pass={} routes={} match={}",
 						witness.frame, static_cast<const void*>(witness.pass), static_cast<const void*>(a_pass),
 						witness.routes, witness.pass == a_pass);
@@ -543,11 +559,10 @@ namespace cs::engine
 				RE::BSRenderPass* a_pass)
 			{
 				const bool nested = t_immediatePrepassPass != nullptr;
-				if (t_semanticPassWitness.pass) {
+				const auto previous = std::exchange(t_semanticPassWitness, {});
+				if (previous.log && previous.pass)
 					L->info("Semantic pass invalidated by Setup: frame={} setup_pass={} routes={}",
-						t_semanticPassWitness.frame, static_cast<const void*>(t_semanticPassWitness.pass), t_semanticPassWitness.routes);
-					t_semanticPassWitness = {};
-				}
+						previous.frame, static_cast<const void*>(previous.pass), previous.routes);
 				const util::ScopedValue passScope{ t_immediatePrepassPass, a_pass };
 				character_inspector::ObservePrepass(a_pass, false);
 				const auto observe = [&](bool a_begin) {
@@ -577,14 +592,18 @@ namespace cs::engine
 					~EndObservers() { callback(false); }
 				} end{ observe };
 				func(a_self, a_pass);
-				if (ObserveSemanticPassLifetime() && !nested &&
-					g_semanticPassSamples.load(std::memory_order_relaxed) < 24 &&
+				const bool observePass = ObserveSemanticPassLifetime() && g_semanticPassSamples.load(std::memory_order_relaxed) < 24;
+				if (!nested && (observePass || EnableSemanticDynamicEye()) &&
 					request.pixel && request.pixel->id == 0x106 && GetPrepassEyeIdentity(request).colorAuthorized) {
 					const auto* geometry = a_pass->GetGeometry();
-					if (geometry && geometry->rendererData && g_semanticPassSamples.fetch_add(1, std::memory_order_relaxed) < 24) {
-						t_semanticPassWitness = { a_pass, geometry->rendererData, GetFrameCount(), 0 };
-						L->info("Semantic pass setup returned: frame={} pass={} renderer={}",
-							t_semanticPassWitness.frame, static_cast<const void*>(a_pass), t_semanticPassWitness.renderer);
+					const auto* property = a_pass->GetShaderProperty();
+					const auto* renderer = RE::BSGraphics::GetRendererData();
+					if (geometry && geometry->rendererData && property && property->material && renderer && renderer->context) {
+						const bool log = observePass && g_semanticPassSamples.fetch_add(1, std::memory_order_relaxed) < 24;
+						t_semanticPassWitness = { .pass = a_pass, .renderer = geometry->rendererData, .frame = GetFrameCount(), .geometry = geometry, .property = property, .material = property->material, .nativePixel = request.pixel, .context = renderer->context, .log = log };
+						if (log)
+							L->info("Semantic pass setup returned: frame={} pass={} renderer={}",
+								t_semanticPassWitness.frame, static_cast<const void*>(a_pass), t_semanticPassWitness.renderer);
 					}
 				}
 			}
@@ -739,7 +758,7 @@ namespace cs::engine
 					"BSDFPrePassShader SetupGeometry",
 					[] {
 						stl::write_vfunc<RE::BSDFPrePassShader, PrepassSetupGeometryHook>();
-						if (ObserveSemanticPassLifetime())
+						if (ObserveSemanticPassLifetime() || EnableSemanticDynamicEye())
 							stl::write_vfunc<RE::BSDFPrePassShader, PrepassRestoreGeometryHook>();
 					});
 			});
@@ -772,10 +791,30 @@ namespace cs::engine
 		return witness.frame == a_frame && witness.renderer == a_renderer ? witness.pass : nullptr;
 	}
 
+	bool SemanticDynamicEyeEnabled() noexcept
+	{
+		return EnableSemanticDynamicEye();
+	}
+
+	const void* ConsumeSemanticDynamicEye(const RE::BSRenderPass* a_pass, const void* a_context) noexcept
+	{
+		auto& witness = t_semanticPassWitness;
+		if (!EnableSemanticDynamicEye() || !a_pass || witness.pass != a_pass || witness.consumed ||
+			witness.frame != GetFrameCount() || !a_context || witness.context != a_context)
+			return nullptr;
+		witness.consumed = true;
+		const auto* geometry = a_pass->GetGeometry();
+		const auto* property = a_pass->GetShaderProperty();
+		if (geometry != witness.geometry || property != witness.property || !geometry || !property ||
+			geometry->rendererData != witness.renderer || property->material != witness.material)
+			return nullptr;
+		return witness.nativePixel;
+	}
+
 	void ObserveSemanticRendererRoute(const void* a_renderer, unsigned a_frame, unsigned a_route) noexcept
 	{
 		auto& witness = t_semanticPassWitness;
-		if (MatchSemanticPassWitness(a_renderer, a_frame) && witness.routes < 2) {
+		if (witness.log && MatchSemanticPassWitness(a_renderer, a_frame) && witness.routes < 2) {
 			++witness.routes;
 			L->info("Semantic pass route: frame={} pass={} route={} ordinal={}",
 				a_frame, static_cast<const void*>(witness.pass), a_route, witness.routes);

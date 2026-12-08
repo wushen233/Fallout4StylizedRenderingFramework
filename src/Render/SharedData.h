@@ -58,6 +58,7 @@ namespace cs::render
 	// startup thread only
 	void EnsureSharedDataUpdateInstalled();
 
+	[[nodiscard]] bool HasPublishedEyeColorBuffer(ID3D11DeviceContext* a_context) noexcept;
 	void BindSharedData(
 		ID3D11DeviceContext* a_context,
 		engine::ShaderStage a_stage) noexcept;

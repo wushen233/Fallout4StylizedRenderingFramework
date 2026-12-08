@@ -175,6 +175,9 @@ namespace cs::engine::injection
 		static_assert(std::atomic<util::ShaderSamplerUse>::is_always_lock_free);
 	};
 
+	void PrepareSemanticEyeVariant(const PublishedPlan& a_plan, const PublishedTarget& a_target, const NativeVariantKey& a_generic);
+	[[nodiscard]] winrt::com_ptr<ID3D11PixelShader> AcquireReadySemanticEyeVariant(const NativeVariantKey& a_generic);
+
 	struct NativeReplacementWrapperKey
 	{
 		const void* nativeWrapper = nullptr;
