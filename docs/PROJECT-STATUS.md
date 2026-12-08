@@ -336,3 +336,37 @@ production readiness remain open.
 - Stock corpus and marker decision tests were added. Runtime validation of
   stock male/female, Shinano, EyeWhite exclusion, Neutral identity, and TRIEMF
   compatibility remains pending.
+
+## V4-51R12F Static Eye Color and Vanilla Eye handoff
+
+- Accepted first working static Eye Color baseline: dev.2276, source HEAD
+  `afb34f1d0ab2eae78f4d71e475ffbbcb9902afa2`, CI 48041389930 SUCCESS,
+  artifact 16159932489. Recovered OG evidence covers Off, Neutral, Green,
+  Magenta, Brightness 0.35, Saturation 0, Reset, MSS Pending-to-Bound,
+  Generic restore and `published_b7=true`. Independent numeric GPU readback
+  remains UNKNOWN.
+- Bounded A/B on the isolated OG profile and same save passed with RenderDoc
+  absent: A had the dynamic Eye environment unset and Off; B used
+  `F4SRF_OG_EYE_DYNAMIC=1`, started Off, then ran Green, Magenta and Reset.
+  Both reached the save, waited through stable frame windows, showed no
+  `0x887a0005`, and exited normally. The earlier device removal began during
+  an Effect pixel-shader creation before any Eye request, with RenderDoc
+  present in the crash stack. This configuration association does not prove
+  RenderDoc caused the failure.
+- R12 is **PARTIAL ACCEPTANCE** pending actual Dogmeat Command Buffer/shared
+  Generic-PS exclusion and an unrelated Dynamic Draw sharing that Generic PS.
+  The one placed Dogmeat reference remained unloaded (`loaded=false`,
+  `graphs=0`) and produced no observed Draw. EyeWhite, Eyelash, Eyebrow and
+  Face observations in the Shinano scene were not Eye-authorized. Morph and
+  TRIEyeMovementFramework compatibility are **DEFERRED**, not failed.
+- Vanilla male/female stock NIF, `Eyes.BGSM`, textures, selector flags and
+  static hashes are inventoried in the local handoff evidence. No stock
+  HeadPart-to-runtime Geometry association or actual renderer route is
+  established yet. Next: build the unmodified stock male/female runtime
+  baseline, record HeadPart ownership, native material feature/flags, PS and
+  Immediate/Command Buffer route, then reuse MSS resolution, Semantic Pass
+  Lifetime, Shader Variant Cache and the existing Eye Color algorithm. Do not
+  add Eye Specular, Reflection, NPR Highlight or MatCap implementation at this
+  handoff step. Keep Shinano-specific UV and Morph behavior deferred.
+- Full evidence and machine restoration notes:
+  `E:/Workspaces/FO4/analysis/ShinanoNativeAssetNormalization/evidence/v451-rdc/V4-51R12-CURRENT-STATE.md`.
