@@ -75,14 +75,12 @@ namespace cs::engine
 		}
 
 		// Native eye material identity is independent of the prepass EYE technique bit.
-		[[nodiscard]] bool IsNativeEyeMaterial() noexcept;
 
 		RE::BSRenderPass* pass;
 		PrepassBakePath path;
 
 	private:
 		std::optional<bool> _inObjectLOD;
-		std::optional<bool> _nativeEyeMaterial;
 	};
 
 	// Present only inside the immediate SetupGeometry scope that also encloses its draw flush.

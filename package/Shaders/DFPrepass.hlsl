@@ -147,6 +147,10 @@
 #		define F4SRF_EYE_MATERIAL_COLOR
 #		include "FO4/CharacterPrototype/CharacterColor.hlsli"
 #	endif
+#	if defined(F4SRF_MSS_EYE_DRAW) && defined(OG) && defined(FO4CS_SUBSTRATE) && defined(VANILLA_PBR) && TEXTURE && SKINNED && ALPHA_TEST && !EYE && !BLEND && !FACE && !HAIR && !SKIN_TINT && !COMBINED && !INSTANCED && !LANDSCAPE && !DISMEMBERMENT && !DEPTH_ONLY && !MENU_SCREEN && !PIPBOY_SCREEN
+#		define F4SRF_MSS_EYE_COLOR
+#		include "FO4/CharacterPrototype/CharacterColor.hlsli"
+#	endif
 #	if defined(FACE_SDF)
 #		include "FO4/FaceSDF/Prepass.hlsli"
 #	endif
@@ -1683,13 +1687,9 @@ struct PS_OUTPUT
 		output.albedo.xyz = CharacterEyeMaterialColor(output.albedo.xyz, FO4SharedData::EyeColorAbi,
 			FO4SharedData::EyeColorBrightness, FO4SharedData::EyeColorSaturation, FO4SharedData::EyeColorTint.rgb);
 #		endif
-#	elif defined(F4SRF_NATIVE_EYE_MATERIAL_COLOR)
-	// Generic stock eyes use the native LIGHTING material Eye feature rather than the EYE technique bit.
-	if (FO4SharedData::EyeColorAbi == 0x454D4331 &&
-		SpecularParam2_row0.z == 1.0 && SpecularParam2_row0.w == -1.0) {
-		output.albedo.xyz = CharacterEyeMaterialColor(output.albedo.xyz, FO4SharedData::EyeColorAbi,
-			FO4SharedData::EyeColorBrightness, FO4SharedData::EyeColorSaturation, FO4SharedData::EyeColorTint.rgb);
-	}
+#	elif defined(F4SRF_MSS_EYE_COLOR)
+	output.albedo.xyz = CharacterEyeMaterialColor(output.albedo.xyz, FO4SharedData::EyeColorAbi,
+		FO4SharedData::EyeColorBrightness, FO4SharedData::EyeColorSaturation, FO4SharedData::EyeColorTint.rgb);
 #	endif
 
 #	if PREPASS_MOTION_VECTOR

@@ -257,7 +257,7 @@ namespace cs::engine
 			std::array<float, kPrepassLaneComponents> lane;
 			std::int32_t offset;     // dword offset in the pixel cb2 constants; -1 when unresolved
 			std::int32_t eyeOffset;  // z word of the preceding SpecularParam2_row0
-			bool nativeEye;
+			mutable std::optional<native_eye::EyeIdentity> eyeIdentity;
 			bool writeLane;
 			bool writeEye;
 		};
@@ -327,6 +327,13 @@ namespace cs::engine
 			return native_eye::ResolveIdentity(feature, eyeReflect, count, declaration);
 		}
 
+		const native_eye::EyeIdentity& GetPrepassEyeIdentity(const PrepassLaneRequest& a_request) noexcept
+		{
+			if (!a_request.eyeIdentity)
+				a_request.eyeIdentity.emplace(ResolvePrepassEyeIdentity(a_request.pass));
+			return *a_request.eyeIdentity;
+		}
+
 		void ObserveNativeEyeRequest(
 			const RE::BSRenderPass* a_pass, const PrepassLaneRequest& a_request,
 			const void* a_record = nullptr, unsigned a_registers = 0) noexcept
@@ -365,11 +372,11 @@ namespace cs::engine
 					return;
 			}
 
-			const auto identity = ResolvePrepassEyeIdentity(a_pass);
+			const auto& identity = GetPrepassEyeIdentity(a_request);
 			L->info("Native Eye observe: frame={} path={} shape={} geometry={} pass={} property={} material={} type={} feature={:#x} flags={:#x} eye_reflect={} native_eye={} identity_source={} role={} explicit={} eye_color_identity={} descriptor={:#x} normalized_id={:#x} pixel_id={:#x} material_flags_dword={} eye_offset={} writer_admitted={} record={} pixel_registers={}",
 				frame, static_cast<unsigned>(a_request.path), shape, static_cast<const void*>(a_pass->geometry), static_cast<const void*>(a_pass), static_cast<const void*>(property),
 				static_cast<const void*>(material), material ? static_cast<unsigned>(material->GetType()) : 0xFFFFFFFFU,
-				feature, property ? property->flags.underlying() : 0, flag, a_request.nativeEye, static_cast<unsigned>(identity.source),
+				feature, property ? property->flags.underlying() : 0, flag, identity.nativeEvidence, static_cast<unsigned>(identity.source),
 				static_cast<unsigned>(identity.role), identity.explicitDeclaration, identity.colorAuthorized, a_request.descriptor, RE::BSDFPrePassShader::GetPixelShaderID(a_request.descriptor),
 				a_request.pixel ? a_request.pixel->id : 0xFFFFFFFFU,
 				a_request.pixel ? static_cast<unsigned>(static_cast<std::uint8_t>(a_request.pixel->constantTable[kPrepassMaterialFlagsSlot])) : 0xFFU,
@@ -395,7 +402,7 @@ namespace cs::engine
 				.lane = {},
 				.offset = offset,
 				.eyeOffset = offset >= 2 ? offset - 2 : -1,
-				.nativeEye = g_prepassEyeIdentityActive && draw.IsNativeEyeMaterial(),
+				.eyeIdentity = {},
 				.writeLane = g_prepassLaneActive,
 				.writeEye = false  // No Stock PS layout has been certified for marker writes.
 			};
@@ -488,8 +495,8 @@ namespace cs::engine
 			if (fits && request->writeLane)
 				std::ranges::copy(request->lane, a_group->data + request->offset);
 			if (fits && request->writeEye && request->eyeOffset >= 2) {
-				a_group->data[request->eyeOffset] = request->nativeEye ? native_eye::kMarkerZ : 0.0F;
-				a_group->data[request->eyeOffset + 1] = request->nativeEye ? native_eye::kMarkerW : 0.0F;
+				a_group->data[request->eyeOffset] = GetPrepassEyeIdentity(*request).colorAuthorized ? native_eye::kMarkerZ : 0.0F;
+				a_group->data[request->eyeOffset + 1] = GetPrepassEyeIdentity(*request).colorAuthorized ? native_eye::kMarkerW : 0.0F;
 			}
 			if (request->writeLane)
 				CountLane(fits, request->descriptor, request->offset);
@@ -539,7 +546,7 @@ namespace cs::engine
 					return func(a_self, a_pass);
 				auto request = identityActive ?
 				                   MakePrepassLaneRequest(a_self, a_pass, PrepassBakePath::kCommandBuffer) :
-				                   PrepassLaneRequest{ .path = PrepassBakePath::kCommandBuffer, .pass = a_pass, .shader = a_self, .pixel = nullptr, .descriptor = a_pass->passEnum, .lane = {}, .offset = -1, .eyeOffset = -1, .nativeEye = false, .writeLane = false, .writeEye = false };
+				                   PrepassLaneRequest{ .path = PrepassBakePath::kCommandBuffer, .pass = a_pass, .shader = a_self, .pixel = nullptr, .descriptor = a_pass->passEnum, .lane = {}, .offset = -1, .eyeOffset = -1, .eyeIdentity = {}, .writeLane = false, .writeEye = false };
 				const util::ScopedValue scope{ t_prepassLane, &request };
 				return func(a_self, a_pass);
 			}
@@ -570,8 +577,8 @@ namespace cs::engine
 				if (matchingScope && request->writeEye && request->eyeOffset >= 2 && a_param.pixelConstants) {
 					const bool fits = native_eye::FitsBakedMarker(request->eyeOffset, a_param.pixelRegisters);
 					if (fits) {
-						a_param.pixelConstants[request->eyeOffset] = request->nativeEye ? native_eye::kMarkerZ : 0.0F;
-						a_param.pixelConstants[request->eyeOffset + 1] = request->nativeEye ? native_eye::kMarkerW : 0.0F;
+						a_param.pixelConstants[request->eyeOffset] = GetPrepassEyeIdentity(*request).colorAuthorized ? native_eye::kMarkerZ : 0.0F;
+						a_param.pixelConstants[request->eyeOffset + 1] = GetPrepassEyeIdentity(*request).colorAuthorized ? native_eye::kMarkerW : 0.0F;
 					}
 				}
 				auto* record = func(a_self, a_param);
@@ -647,22 +654,6 @@ namespace cs::engine
 			return g_prepassHooksInstalled;
 		}
 
-	}
-
-	bool PrepassDrawContext::IsNativeEyeMaterial() noexcept
-	{
-		if (!_nativeEyeMaterial) {
-			const auto* property = pass ? pass->GetShaderProperty() : nullptr;
-			auto* material = property ? property->material : nullptr;
-			const bool eyeReflect =
-				property && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEyeReflect);
-			const auto feature =
-				material && material->GetType() == RE::BSShaderMaterial::Type::kLighting ?
-					static_cast<std::uint32_t>(material->GetFeature()) :
-					0xFFFFFFFFU;
-			_nativeEyeMaterial = native_eye::IsEyeMaterial(feature, eyeReflect);
-		}
-		return *_nativeEyeMaterial;
 	}
 
 	const RE::BSRenderPass* GetCurrentSkyPass() noexcept

@@ -1,6 +1,7 @@
 #include "Render/CharacterPrototypeContract.h"
 #include "Render/FaceTransportViewWitness.h"
 #include "Render/NativeEyeIdentity.h"
+#include "Render/SemanticDrawAuthorization.h"
 #include "Render/SkinLightingReceiver.h"
 
 #ifdef NDEBUG
@@ -70,6 +71,23 @@ int main(int a_argc, char** a_argv)
 	static_assert(!eye::ResolveIdentity(0x10, false, 1, enms::Resolve("eye ")).colorAuthorized);
 	static_assert(!eye::ResolveIdentity(0x10, false, 2, enms::Resolve("eye.eyeball")).colorAuthorized);
 	static_assert(!eye::ResolveIdentity(0xFFFFFFFFU, true, 1, enms::Resolve("eye.eyeball")).colorAuthorized);
+
+	static_assert([] {
+		using namespace cs::engine;
+		const SemanticDrawWitness target{ 1, 2, 3, 4, 5, 6, 7, 0x106, 1 };
+		const SemanticDrawAuthorization request{ target, enms::MaterialRole::kEyeEyeball, true };
+		SemanticDrawScope scope{ request, true, false };
+		if (!scope.Consume(target) || scope.Consume(target))
+			return false;
+		SemanticDrawScope nested{ request, true, true };
+		SemanticDrawScope replay{ request, false, false };
+		if (nested.Consume(target) || replay.Consume(target))
+			return false;
+		auto other = target;
+		++other.frame;
+		SemanticDrawScope expired{ request, true, false };
+		return !expired.Consume(other) && !expired.Consume(target);
+	}());
 
 	cs::engine::native_eye::ObservationBudget<int, 2> observations;
 	assert(observations.Admit(5));
