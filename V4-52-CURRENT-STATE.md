@@ -162,3 +162,47 @@ Command Buffer rows report bake evidence. Replay submission remains unverified.
 The diagnostic uses the existing prepass hooks and does not grant Eye Color
 permission, extend descriptor admission, or change the CharacterInspector Shoes
 registry. The dev.2276 runtime candidate is the rollback baseline.
+
+## R2 live evidence and declared Immediate variant
+
+CI 48088090423 passed for diagnostic commit
+`abac95c7f5f20ba6c620acca2539c7aa0ea2accb`. Artifact 16182895328 is dev.2279.
+The verified archive SHA-256 is
+`6a3916ffa65f8e1eab8fb189b81fd170f0d52a676e7f86a333decc2c32cf4447`.
+The verified deployed DLL SHA-256 is
+`83313f52a0ef259cb5a56ae489467713fa26e2a938c768b4d4b8b596f72e1d8b`.
+The overlay is enabled only in the isolated Vanilla Eye profile. dev.2276
+remains available for rollback. The session used OG 1.10.163.0, QASmoke,
+Dynamic Selector off and no RenderDoc. The game exited normally.
+
+- Myrna ref `FF001031` loaded and was visible. The effective Eyes HDPT
+  `0014EC28` and the owner-resolved geometry both reported the exact identifier
+  `FemaleEyesHumanBrown`. The primary geometry had lighting feature `0x1`,
+  flags `0x8190400283`, and `kEyeReflect=false`. NativeEyeIdentity denied
+  Eye Color. Immediate descriptor `0x0100101E` normalized to PS
+  `0x01000006`, observed on renderer route 5 (DrawDynamicTriShape).
+  The same geometry baked descriptor `0x101E` with PS `0x6`. Actual replay
+  of that baked record remains unverified.
+- Moe ref `FF001059` loaded and was visible. The arm captured the effective
+  Eyes HDPT `000209F4`. It captured bake rows for Wet and Lashes and no
+  attributable primary eye prepass row. Male primary feature, flags, shader
+  and route remain unknown. Check the sampling filter and preexisting baked
+  record lifetime before another run.
+- Wet and Lashes reported no Eye Color identity. Selector-off observation
+  does not establish exclusion with a dedicated Eye variant bound.
+- The first run reached both actors but skipped the arm because the local
+  runner read the wrong level of the Harness ref object. The corrected run
+  captured both screenshots and arm responses. Evidence remains local as
+  `v452-r2-runtime-first.json`, `v452-r2-runtime.json`, `v452-r2-live.log`,
+  and `v452-r2-{Myrna,Moe}.png`.
+
+The follow-up source adds an exact `0x01000006` Immediate MSS variant for
+valid explicit ENMS Eye declarations. The shader allows the observed
+additional alpha mask permutation while retaining the existing Eye transform,
+b7 admission and scoped Generic restore. The original `0x106` path retains
+its existing identity rules. This does not grant stock automatic identity,
+enable a Command Buffer replacement, or declare any actor asset.
+Green/Magenta, Off/Reset and Generic restore for both vanilla actors remain
+unverified. A declaration-only test would need to tag the actual instantiated
+FaceGen geometry. Tagging a model file alone does not prove that the NPC
+uses that geometry at runtime.

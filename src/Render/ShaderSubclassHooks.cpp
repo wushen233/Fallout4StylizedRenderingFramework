@@ -631,7 +631,7 @@ namespace cs::engine
 				func(a_self, a_pass);
 				const bool observePass = ObserveSemanticPassLifetime() && g_semanticPassSamples.load(std::memory_order_relaxed) < 24;
 				if (!nested && (observePass || EnableSemanticDynamicEye()) &&
-					request.pixel && request.pixel->id == 0x106 && GetPrepassEyeIdentity(request).colorAuthorized) {
+					request.pixel && native_eye::AuthorizesImmediateColor(request.pixel->id, GetPrepassEyeIdentity(request))) {
 					const auto* geometry = a_pass->GetGeometry();
 					const auto* property = a_pass->GetShaderProperty();
 					const auto* renderer = RE::BSGraphics::GetRendererData();

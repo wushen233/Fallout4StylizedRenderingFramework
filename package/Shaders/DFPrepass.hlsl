@@ -147,7 +147,7 @@
 #		define F4SRF_EYE_MATERIAL_COLOR
 #		include "FO4/CharacterPrototype/CharacterColor.hlsli"
 #	endif
-#	if defined(F4SRF_MSS_EYE_DRAW) && defined(OG) && defined(FO4CS_SUBSTRATE) && defined(VANILLA_PBR) && TEXTURE && SKINNED && ALPHA_TEST && !EYE && !BLEND && !FACE && !HAIR && !SKIN_TINT && !COMBINED && !INSTANCED && !LANDSCAPE && !DISMEMBERMENT && !DEPTH_ONLY && !MENU_SCREEN && !PIPBOY_SCREEN
+#	if defined(F4SRF_MSS_EYE_DRAW) && defined(OG) && defined(FO4CS_SUBSTRATE) && defined(VANILLA_PBR) && TEXTURE && SKINNED && (ALPHA_TEST || (defined(F4SRF_MSS_EYE_ADDITIONAL_ALPHA_MASK) && ADDITIONAL_ALPHA_MASK)) && !EYE && !BLEND && !FACE && !HAIR && !SKIN_TINT && !COMBINED && !INSTANCED && !LANDSCAPE && !DISMEMBERMENT && !DEPTH_ONLY && !MENU_SCREEN && !PIPBOY_SCREEN
 #		define F4SRF_MSS_EYE_COLOR
 #		include "FO4/CharacterPrototype/CharacterColor.hlsli"
 #	endif

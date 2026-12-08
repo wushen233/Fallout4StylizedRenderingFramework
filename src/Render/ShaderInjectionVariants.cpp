@@ -1,4 +1,5 @@
 #include "RE/B/BSComputeShader.h"
+#include "Render/NativeEyeIdentity.h"
 #include "Render/ShaderInjection.h"
 
 #include "Log.h"
@@ -188,8 +189,11 @@ namespace cs::engine
 				return candidate;
 			}
 
-			if (a_key.semanticEyeDraw)
+			if (a_key.semanticEyeDraw) {
 				effective->defines.emplace("F4SRF_MSS_EYE_DRAW", "1");
+				if (a_key.descriptor == native_eye::kDeclaredVanillaImmediatePixel)
+					effective->defines.emplace("F4SRF_MSS_EYE_ADDITIONAL_ALPHA_MASK", "1");
+			}
 
 			ShaderVariantCompilationRequest request;
 			request.device = a_plan.device;
@@ -414,7 +418,7 @@ namespace cs::engine
 	void injection::PrepareSemanticEyeVariant(const PublishedPlan& a_plan, const PublishedTarget& a_target, const NativeVariantKey& a_generic)
 	{
 		if (a_plan.runtime != GameRuntime::kOG || a_generic.family.target != ShaderInjectionTarget::kDeferredPrepass ||
-			a_generic.stage != ShaderStage::kPixel || a_generic.descriptor != 0x106)
+			a_generic.stage != ShaderStage::kPixel || !native_eye::SupportsImmediatePixel(a_generic.descriptor))
 			return;
 		auto key = a_generic;
 		key.semanticEyeDraw = true;
@@ -593,7 +597,7 @@ namespace cs::engine
 					if (!a_compute)
 						prewarm(a_key);
 					if (a_key.family.target == ShaderInjectionTarget::kDeferredPrepass &&
-						a_key.stage == ShaderStage::kPixel && a_key.descriptor == 0x106 &&
+						a_key.stage == ShaderStage::kPixel && native_eye::SupportsImmediatePixel(a_key.descriptor) &&
 						plan->runtime == GameRuntime::kOG) {
 						auto eyeKey = a_key;
 						eyeKey.semanticEyeDraw = true;

@@ -1,3 +1,4 @@
+#include "Render/NativeEyeIdentity.h"
 #include "Render/ShaderInjection.h"
 
 #include "Log.h"
@@ -983,7 +984,7 @@ namespace cs::engine
 		const auto* bound = FindBoundPixelBinding();
 		if (!bound)
 			return "EngineShadowMismatch";
-		if (bound->target != ShaderInjectionTarget::kDeferredPrepass || bound->pixelId != 0x106)
+		if (bound->target != ShaderInjectionTarget::kDeferredPrepass || !native_eye::SupportsImmediatePixel(bound->pixelId))
 			return "WrongShaderFamilyOrID";
 		if (bound->native.pixel != a_nativePixel)
 			return "NativePixelMismatch";
