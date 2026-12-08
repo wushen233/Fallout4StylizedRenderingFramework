@@ -1,4 +1,5 @@
 #include "Render/RenderHooks.h"
+#include "FaceSdfCommandBuffer.h"
 #include "Render/OGReplaySlots.h"
 #include <chrono>
 
@@ -28,13 +29,17 @@
 #include <atomic>
 #include <cassert>
 #include <cstdint>
+#include <cstring>
 #include <exception>
+#include <initializer_list>
 #include <intrin.h>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <winrt/base.h>
@@ -339,6 +344,71 @@ namespace cs::engine
 			bool overflow = false;
 		};
 		thread_local CommandBufferReplayDrawState t_commandBufferReplayDrawState{};
+
+		struct CommandBufferEyeIdentity
+		{
+			const void* nativePixel{};
+			features::face_sdf::CommandRecordFingerprint fingerprint{};
+			std::uint8_t slot{ 0xFF };
+		};
+
+		constexpr std::size_t kCommandBufferEyeCapacity = 2048;
+		std::mutex g_commandBufferEyeMutex;
+		std::unordered_map<std::uintptr_t, CommandBufferEyeIdentity> g_commandBufferEyeRecords;
+
+		void PublishCommandBufferEyeRecord(
+			const void* a_record,
+			const void* a_nativePixel) noexcept
+		{
+			if (!a_record)
+				return;
+			const auto key = reinterpret_cast<std::uintptr_t>(a_record);
+			const std::scoped_lock lock{ g_commandBufferEyeMutex };
+			const auto existing = g_commandBufferEyeRecords.find(key);
+			if (!a_nativePixel) {
+				if (existing != g_commandBufferEyeRecords.end())
+					g_commandBufferEyeRecords.erase(existing);
+				return;
+			}
+			if (existing == g_commandBufferEyeRecords.end() && g_commandBufferEyeRecords.size() >= kCommandBufferEyeCapacity)
+				return;
+
+			std::array<std::byte, og_replay::kMaxRecordBytes> bytes{};
+			std::memcpy(bytes.data(), a_record, og_replay::kHeaderBytes);
+			const auto slotCount = std::to_integer<unsigned>(bytes[4]);
+			const auto recordBytes = std::max(og_replay::kHeaderBytes, std::size_t{ 0x3C } + 4 * slotCount);
+			if (slotCount > og_replay::kMaxSlots || recordBytes > bytes.size()) {
+				if (existing != g_commandBufferEyeRecords.end())
+					g_commandBufferEyeRecords.erase(existing);
+				return;
+			}
+			std::memcpy(bytes.data(), a_record, recordBytes);
+			og_replay::Record parsed;
+			const auto fingerprint = features::face_sdf::DescribeCommandRecord(static_cast<const std::byte*>(a_record));
+			if (!fingerprint || !og_replay::Parse(bytes, parsed) || parsed.drawCount != 1) {
+				if (existing != g_commandBufferEyeRecords.end())
+					g_commandBufferEyeRecords.erase(existing);
+				return;
+			}
+			g_commandBufferEyeRecords[key] = { .nativePixel = a_nativePixel, .fingerprint = *fingerprint, .slot = parsed.draws[0].index };
+		}
+
+		[[nodiscard]] std::optional<CommandBufferEyeIdentity> ResolveCommandBufferEyeRecord(
+			const void* a_record,
+			std::size_t a_slot) noexcept
+		{
+			if (!a_record)
+				return std::nullopt;
+			const auto fingerprint = features::face_sdf::DescribeCommandRecord(static_cast<const std::byte*>(a_record));
+			if (!fingerprint)
+				return std::nullopt;
+			const std::scoped_lock lock{ g_commandBufferEyeMutex };
+			const auto found = g_commandBufferEyeRecords.find(reinterpret_cast<std::uintptr_t>(a_record));
+			if (found == g_commandBufferEyeRecords.end() || found->second.fingerprint != *fingerprint ||
+				found->second.slot != a_slot)
+				return std::nullopt;
+			return found->second;
+		}
 
 		og_replay::Sampling g_replaySlotSampling;
 		std::atomic<ULONGLONG> g_replaySlotDeadline{};
@@ -772,11 +842,16 @@ namespace cs::engine
 			static inline bool installed = false;
 		};
 
-		// Replaces a record's context draw; its bindings are final at this point.
 		template <auto Draw, class... Args>
-		void STDMETHODCALLTYPE CommandBufferRecordDraw(ID3D11DeviceContext* a_context, Args... a_args)
+		void CommandBufferRecordDrawCore(
+			ID3D11DeviceContext* a_context,
+			const void* a_record,
+			std::size_t a_slot,
+			Args... a_args)
 		{
 			const DrawRouteScope scope(DrawRoute::kCommandBufferRecord);
+			ScopedSemanticEyeShader semanticEye;
+			const auto actualSlot = t_commandBufferReplayDrawState.ordinal;
 			if (t_commandBufferReplayDrawState.active) {
 				if (t_commandBufferReplayDrawState.ordinal == std::numeric_limits<std::uint32_t>::max())
 					t_commandBufferReplayDrawState.overflow = true;
@@ -790,6 +865,19 @@ namespace cs::engine
 				DispatchInjectionsForBoundPixelShader(a_context, true, true);
 			t_colorInvalidationRequest = previousRequest;
 			if (t_commandBufferReplayDrawState.active) {
+				const auto mapping = ResolveCommandBufferEyeRecord(a_record, a_slot);
+				if (mapping && a_slot == actualSlot) {
+					static std::atomic_uint witnessSamples{ 0 };
+					if (witnessSamples.load(std::memory_order_relaxed) < 12 &&
+						witnessSamples.fetch_add(1, std::memory_order_relaxed) < 12) {
+						L->info("Command buffer Eye record: actual_record_witness=true actual_slot_witness=true record={} slot={} ordinal={} fingerprint_matched=true native_pixel={}",
+							a_record, a_slot, actualSlot, mapping->nativePixel);
+					}
+					if (SemanticDynamicEyeEnabled() && render::GetEyeMaterialColorSettings().enabled)
+						semanticEye.Bind(a_context, mapping->nativePixel);
+					else
+						TraceSemanticEyeSelector(SemanticDynamicEyeEnabled() ? "Disabled" : "DynamicDisabled", static_cast<unsigned>(DrawRoute::kCommandBuffer));
+				}
 				const auto* state = GetGraphicsState();
 				const auto args = std::forward_as_tuple(a_args...);
 				constexpr bool indexed = std::is_same_v<decltype(Draw), decltype(&ID3D11DeviceContext::DrawIndexed)>;
@@ -816,6 +904,40 @@ namespace cs::engine
 				if (!executed)
 					NotifyParallaxFaceTransportUnsupportedWriter(face_transport::WriterVetoReason::kTerrainExecutionRejected);
 			}
+		}
+
+		template <auto Draw, class... Args>
+		void CommandBufferRecordDrawNoWitness(ID3D11DeviceContext* a_context, Args... a_args)
+		{
+			CommandBufferRecordDrawCore<Draw>(a_context, nullptr, 0, a_args...);
+		}
+
+		void CommandBufferDrawIndexedWitness(
+			ID3D11DeviceContext* a_context,
+			UINT a_count,
+			UINT a_start,
+			INT a_base,
+			const void* a_record,
+			std::uintptr_t a_slot,
+			std::uintptr_t a_indexed)
+		{
+			CommandBufferRecordDrawCore<&ID3D11DeviceContext::DrawIndexed>(
+				a_context, a_record, a_slot, a_count, a_start, a_base);
+			std::ignore = a_indexed;
+		}
+
+		void CommandBufferDrawWitness(
+			ID3D11DeviceContext* a_context,
+			UINT a_count,
+			UINT a_start,
+			INT,
+			const void* a_record,
+			std::uintptr_t a_slot,
+			std::uintptr_t a_indexed)
+		{
+			CommandBufferRecordDrawCore<&ID3D11DeviceContext::Draw>(
+				a_context, a_record, a_slot, a_count, a_start);
+			std::ignore = a_indexed;
 		}
 
 		struct SetDirtyStates_Hook
@@ -1412,23 +1534,63 @@ namespace cs::engine
 				g_drawFlushInstalled, RE::ID::BSGraphics::SetDirtyStates, "BSGraphics::SetDirtyStates");
 		}
 
+		std::uintptr_t MakeCommandBufferDrawWitnessStub(void* a_handler, bool a_indexed) noexcept
+		{
+			auto* code = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+			if (!code)
+				return 0;
+			std::size_t size = 0;
+			const auto emit = [&](std::initializer_list<std::uint8_t> a_bytes) {
+				for (auto byte : a_bytes)
+					code[size++] = byte;
+			};
+			emit({ 0x48, 0x83, 0xEC, 0x38 });
+			emit({ 0x4C, 0x89, 0x7C, 0x24, 0x20 });
+			emit({ 0x48, 0x89, 0x5C, 0x24, 0x28 });
+			if (!a_indexed)
+				emit({ 0x45, 0x31, 0xC9 });
+			emit({ 0x48, 0xC7, 0x44, 0x24, 0x30, static_cast<std::uint8_t>(a_indexed ? 0x01 : 0x00), 0x00, 0x00, 0x00 });
+			emit({ 0x48, 0xB8 });
+			const auto target = reinterpret_cast<std::uint64_t>(a_handler);
+			for (std::size_t i = 0; i < sizeof(target); ++i)
+				code[size++] = static_cast<std::uint8_t>(target >> (i * 8));
+			emit({ 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x38, 0xC3 });
+			DWORD previousProtection{};
+			if (!VirtualProtect(code, size, PAGE_EXECUTE_READ, &previousProtection)) {
+				VirtualFree(code, 0, MEM_RELEASE);
+				return 0;
+			}
+			FlushInstructionCache(GetCurrentProcess(), code, size);
+			return reinterpret_cast<std::uintptr_t>(code);
+		}
+
 		bool InstallCommandBufferRecordDraws()
 		{
 			static bool installed = false;
 			using Context = ID3D11DeviceContext;
+			static std::uintptr_t indexedWitness = 0;
+			static std::uintptr_t witness = 0;
+			indexedWitness = indexedWitness ? indexedWitness :
+			                                  MakeCommandBufferDrawWitnessStub(
+												  reinterpret_cast<void*>(&CommandBufferDrawIndexedWitness), true);
+			witness = witness ? witness :
+			                    MakeCommandBufferDrawWitnessStub(
+									reinterpret_cast<void*>(&CommandBufferDrawWitness), false);
+			if (!indexedWitness || !witness)
+				return false;
 			const std::array redirects{
 				ContextCallRedirect{
 					.anchor = { .name = "ProcessCommandBuffer -> ID3D11DeviceContext::DrawIndexed",
 						.function = RE::ID::BSGraphics::Renderer::ProcessCommandBuffer,
 						.offset = { 0x919, 0x8F3, 0x8F3 },
 						.target = { 0x60 } },
-					.thunk = reinterpret_cast<std::uintptr_t>(&CommandBufferRecordDraw<&Context::DrawIndexed, UINT, UINT, INT>) },
+					.thunk = indexedWitness },
 				ContextCallRedirect{
 					.anchor = { .name = "ProcessCommandBuffer -> ID3D11DeviceContext::Draw",
 						.function = RE::ID::BSGraphics::Renderer::ProcessCommandBuffer,
 						.offset = { 0x96F, 0x943, 0x943 },
 						.target = { 0x68 } },
-					.thunk = reinterpret_cast<std::uintptr_t>(&CommandBufferRecordDraw<&Context::Draw, UINT, UINT>) }
+					.thunk = witness }
 			};
 			return EnsureInstalled(installed, "command-buffer record draws", [&] {
 				const auto result = RedirectContextCalls(redirects);
@@ -1575,6 +1737,11 @@ namespace cs::engine
 			t_commandBufferReplayDrawState.ordinal == 0)
 			return std::nullopt;
 		return t_commandBufferReplayDrawState.ordinal - 1;
+	}
+
+	void UpdateCommandBufferEyeRecord(const void* a_record, const void* a_nativePixel) noexcept
+	{
+		PublishCommandBufferEyeRecord(a_record, a_nativePixel);
 	}
 
 	CS_DEFINE_RENDER_HOOK(RegisterPreShadowLightRender, g_preShadowLightRender[static_cast<std::size_t>(a_kind)], ShadowLightKind a_kind, )

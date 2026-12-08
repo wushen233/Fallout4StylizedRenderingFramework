@@ -80,6 +80,9 @@ namespace cs::engine
 		Feature& a_owner, CommandBufferReplayRecordsCallback a_callback, void* a_context) noexcept;
 	// Zero-based ordinal of the Draw/DrawIndexed currently being replayed.
 	[[nodiscard]] std::optional<std::uint32_t> GetCurrentCommandBufferReplayDrawOrdinal() noexcept;
+	// Publishes an authorized Eye pass for the immutable command-buffer record built from it.
+	// A null pixel revokes any prior association at the same record address.
+	void UpdateCommandBufferEyeRecord(const void* a_record, const void* a_nativePixel) noexcept;
 
 	enum class ShadowLightKind : std::uint8_t
 	{

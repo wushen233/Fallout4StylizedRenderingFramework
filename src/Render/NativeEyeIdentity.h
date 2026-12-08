@@ -16,9 +16,22 @@ namespace cs::engine::native_eye
 		// Observed stock female and male additional-alpha-mask draws.
 		return a_pixel == 0x01000006 || a_pixel == 0x01000007;
 	}
+	[[nodiscard]] constexpr bool IsDeclaredVanillaCommandBufferPixel(std::uint32_t a_pixel) noexcept
+	{
+		// Command-buffer records normalize the observed Additional Alpha Mask draws.
+		return a_pixel == 0x6 || a_pixel == 0x7;
+	}
 	[[nodiscard]] constexpr bool SupportsImmediatePixel(std::uint32_t a_pixel) noexcept
 	{
 		return a_pixel == 0x106 || IsDeclaredVanillaImmediatePixel(a_pixel);
+	}
+	[[nodiscard]] constexpr bool SupportsSemanticEyePixel(std::uint32_t a_pixel) noexcept
+	{
+		return SupportsImmediatePixel(a_pixel) || IsDeclaredVanillaCommandBufferPixel(a_pixel);
+	}
+	[[nodiscard]] constexpr bool UsesAdditionalAlphaMask(std::uint32_t a_pixel) noexcept
+	{
+		return a_pixel == 0x01000006 || a_pixel == 0x01000007 || IsDeclaredVanillaCommandBufferPixel(a_pixel);
 	}
 
 	inline constexpr float kMarkerZ = 1.0F;
@@ -80,6 +93,11 @@ namespace cs::engine::native_eye
 	{
 		return SupportsImmediatePixel(a_pixel) && a_identity.colorAuthorized &&
 		       (!IsDeclaredVanillaImmediatePixel(a_pixel) || a_identity.explicitDeclaration);
+	}
+
+	[[nodiscard]] constexpr bool AuthorizesCommandBufferColor(std::uint32_t a_pixel, EyeIdentity a_identity) noexcept
+	{
+		return IsDeclaredVanillaCommandBufferPixel(a_pixel) && a_identity.colorAuthorized && a_identity.explicitDeclaration;
 	}
 
 	[[nodiscard]] constexpr EyeIdentity ResolveIdentity(std::uint32_t a_feature, bool a_eyeReflect,

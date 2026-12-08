@@ -13,6 +13,7 @@
 #include "Render/NativeEyeIdentity.h"
 #include "Render/NativeShaderFamily.h"
 #include "Render/PrepassTechnique.h"
+#include "Render/RenderHooks.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SkyReflectionCube.h"
 #include "Telemetry/Telemetry.h"
@@ -744,6 +745,13 @@ namespace cs::engine
 					}
 				}
 				auto* record = func(a_self, a_param);
+				if (record) {
+					const void* pixel = nullptr;
+					if (request && matchingScope && request->pixel &&
+						native_eye::AuthorizesCommandBufferColor(request->pixel->id, GetPrepassEyeIdentity(*request)))
+						pixel = request->pixel;
+					UpdateCommandBufferEyeRecord(record, pixel);
+				}
 				if (pass)
 					ObserveNativeEyeRequest(pass, *request, record, a_param.pixelRegisters);
 				if (record)

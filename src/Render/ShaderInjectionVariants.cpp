@@ -191,7 +191,7 @@ namespace cs::engine
 
 			if (a_key.semanticEyeDraw) {
 				effective->defines.emplace("F4SRF_MSS_EYE_DRAW", "1");
-				if (native_eye::IsDeclaredVanillaImmediatePixel(a_key.descriptor))
+				if (native_eye::UsesAdditionalAlphaMask(a_key.descriptor))
 					effective->defines.emplace("F4SRF_MSS_EYE_ADDITIONAL_ALPHA_MASK", "1");
 			}
 
@@ -418,7 +418,7 @@ namespace cs::engine
 	void injection::PrepareSemanticEyeVariant(const PublishedPlan& a_plan, const PublishedTarget& a_target, const NativeVariantKey& a_generic)
 	{
 		if (a_plan.runtime != GameRuntime::kOG || a_generic.family.target != ShaderInjectionTarget::kDeferredPrepass ||
-			a_generic.stage != ShaderStage::kPixel || !native_eye::SupportsImmediatePixel(a_generic.descriptor))
+			a_generic.stage != ShaderStage::kPixel || !native_eye::SupportsSemanticEyePixel(a_generic.descriptor))
 			return;
 		auto key = a_generic;
 		key.semanticEyeDraw = true;
@@ -597,7 +597,7 @@ namespace cs::engine
 					if (!a_compute)
 						prewarm(a_key);
 					if (a_key.family.target == ShaderInjectionTarget::kDeferredPrepass &&
-						a_key.stage == ShaderStage::kPixel && native_eye::SupportsImmediatePixel(a_key.descriptor) &&
+						a_key.stage == ShaderStage::kPixel && native_eye::SupportsSemanticEyePixel(a_key.descriptor) &&
 						plan->runtime == GameRuntime::kOG) {
 						auto eyeKey = a_key;
 						eyeKey.semanticEyeDraw = true;
