@@ -248,3 +248,48 @@ dev.2276 remains available for rollback.
 
 Local evidence: `v452-r2f-rebuild-live.log`, `v452-r2f-live.log`,
 `v452-r2f-runtime.json` and the per-case logs in the V4-52 evidence directory.
+
+## R2 visual acceptance on dev.2281
+
+CI 48100605219 succeeded for `6f14a8e7cc49371e3e71b3617aec73a676be4452`.
+Artifact 16188640035 was verified and deployed to the isolated Vanilla Eye
+profile. Deployed DLL SHA-256:
+`1b9e69612b428fb22e7b75c2e5471cd35875b37b37b1aadd1156e45221f5fb0b`.
+Both declaration-only FaceGen overlays were active. Moe's original extra-data
+references were preserved and one ENMS declaration was appended to the exact
+primary eye shape. Reload verification found no other original block field
+or unparsed remainder changes. dev.2276 remains available for rollback.
+
+Both actors ran in one OG QASmoke session with Dynamic Selector enabled and
+RenderDoc absent. The game exited normally. For each actor the camera stayed
+fixed across Green, Magenta, Off and Reset. Capture bursts sampled both fade-in
+and fully visible frames.
+
+- Moe showed visibly green and magenta eyes in the earliest fade-in frames.
+  His `0x01000007` Immediate draws recorded Bound and Restored for both
+  requests. Fully visible frames showed stock eye color while the color
+  request remained active. Off recorded Disabled and Reset returned disabled
+  defaults. Both fully visible Off and Reset sequences showed stock color.
+- Myrna's `0x01000006` Green request encountered Pending during the short
+  Immediate window in this run. dev.2280 previously recorded Green Bind and
+  Restore. Magenta bound and restored in this run. Its first captured frame
+  lacked visible eyes and later visible frames were stock. Female visual
+  acceptance remains open.
+- The visible male response proves that the compiled male color consumer
+  can affect final eye pixels and that the parameters reached it. Across the
+  live log b7 publication and Generic PS restoration were observed and no
+  restore failure or ownership loss was logged. Diagnostic output is capped.
+- The identified transition is between the early Immediate binding and
+  the fully visible stock-color frames. For example the female Green window
+  started at frame 5236 with Pending and the same geometry baked PS `0x6`
+  at frame 5242. For Moe the target baked PS `0x7` after the early
+  Immediate draw. The capture and log comparison does not identify a replay
+  submission for those records or establish that replay overwrote the color.
+  A record-to-submission witness would resolve that specific gap.
+- Stable visual acceptance remains partial for both actors. Automatic
+  identity authorization and the follow-up parameter and negative controls
+  remain pending until the stable color output is verified.
+
+Local evidence: `v452-r2v-runtime.json`, `v452-r2v-live.log`, per-case
+logs and PNG bursts, and `v452-r2v-eye-detail.png` in the V4-52 evidence
+directory.
