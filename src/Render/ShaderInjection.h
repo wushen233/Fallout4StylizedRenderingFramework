@@ -173,7 +173,7 @@ namespace cs::engine
 		bool _targetsCaptured = false;
 	};
 	[[nodiscard]] ShaderStage GetActiveShaderInjectionStage() noexcept;
-	[[nodiscard]] bool AcquireSemanticEyeDrawShaders(ID3D11DeviceContext* a_context, const void* a_nativePixel,
+	[[nodiscard]] const char* AcquireSemanticEyeDrawShaders(ID3D11DeviceContext* a_context, const void* a_nativePixel,
 		winrt::com_ptr<ID3D11PixelShader>& a_generic, winrt::com_ptr<ID3D11PixelShader>& a_eye) noexcept;
 
 	using ScopedPixelShaderInjectionBindings = ScopedShaderInjectionBindings;

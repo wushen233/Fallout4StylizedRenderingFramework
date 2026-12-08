@@ -796,19 +796,39 @@ namespace cs::engine
 		return EnableSemanticDynamicEye();
 	}
 
-	const void* ConsumeSemanticDynamicEye(const RE::BSRenderPass* a_pass, const void* a_context) noexcept
+	const void* ConsumeSemanticDynamicEye(const RE::BSRenderPass* a_pass, const void* a_context, const char*& a_rejection) noexcept
 	{
 		auto& witness = t_semanticPassWitness;
-		if (!EnableSemanticDynamicEye() || !a_pass || witness.pass != a_pass || witness.consumed ||
-			witness.frame != GetFrameCount() || !a_context || witness.context != a_context)
-			return nullptr;
-		witness.consumed = true;
-		const auto* geometry = a_pass->GetGeometry();
-		const auto* property = a_pass->GetShaderProperty();
-		if (geometry != witness.geometry || property != witness.property || !geometry || !property ||
-			geometry->rendererData != witness.renderer || property->material != witness.material)
-			return nullptr;
-		return witness.nativePixel;
+		if (!EnableSemanticDynamicEye())
+			a_rejection = "Disabled";
+		else if (!a_pass || !witness.pass)
+			a_rejection = "PassMissing";
+		else if (witness.pass != a_pass)
+			a_rejection = "PassMismatch";
+		else if (witness.consumed)
+			a_rejection = "AlreadyConsumed";
+		else if (witness.frame != GetFrameCount())
+			a_rejection = "FrameMismatch";
+		else if (!a_context || witness.context != a_context)
+			a_rejection = "PassContextMismatch";
+		else {
+			witness.consumed = true;
+			const auto* geometry = a_pass->GetGeometry();
+			const auto* property = a_pass->GetShaderProperty();
+			if (!geometry || geometry != witness.geometry)
+				a_rejection = "GeometryMismatch";
+			else if (!property || property != witness.property)
+				a_rejection = "PropertyMismatch";
+			else if (geometry->rendererData != witness.renderer)
+				a_rejection = "RendererDataMismatch";
+			else if (property->material != witness.material)
+				a_rejection = "MaterialMismatch";
+			else if (!witness.nativePixel)
+				a_rejection = "NativePixelMissing";
+			else
+				return witness.nativePixel;
+		}
+		return nullptr;
 	}
 
 	void ObserveSemanticRendererRoute(const void* a_renderer, unsigned a_frame, unsigned a_route) noexcept

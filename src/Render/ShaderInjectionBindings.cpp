@@ -973,26 +973,41 @@ namespace cs::engine
 		return texture.get() == a_lut && existingSampler.get() == sampler;
 	}
 
-	bool AcquireSemanticEyeDrawShaders(ID3D11DeviceContext* a_context, const void* a_nativePixel,
+	const char* AcquireSemanticEyeDrawShaders(ID3D11DeviceContext* a_context, const void* a_nativePixel,
 		winrt::com_ptr<ID3D11PixelShader>& a_generic, winrt::com_ptr<ID3D11PixelShader>& a_eye) noexcept
 	{
+		if (!a_context || !a_nativePixel)
+			return "MissingBindingInput";
+		if (!t_bound || !t_bound->pixelVariant)
+			return "BoundBindingMissing";
 		const auto* bound = FindBoundPixelBinding();
-		if (!a_context || !a_nativePixel || !bound || bound->target != ShaderInjectionTarget::kDeferredPrepass ||
-			bound->pixelId != 0x106 || bound->native.pixel != a_nativePixel || !bound->replaced.pixel ||
-			!bound->pixelVariant->effectiveDefines.contains("VANILLA_PBR") || !render::HasPublishedEyeColorBuffer(a_context))
-			return false;
+		if (!bound)
+			return "EngineShadowMismatch";
+		if (bound->target != ShaderInjectionTarget::kDeferredPrepass || bound->pixelId != 0x106)
+			return "WrongShaderFamilyOrID";
+		if (bound->native.pixel != a_nativePixel)
+			return "NativePixelMismatch";
+		if (!bound->replaced.pixel)
+			return "GenericReplacementMissing";
+		if (!bound->pixelVariant->effectiveDefines.contains("VANILLA_PBR"))
+			return "MissingVanillaPBRDefine";
+		if (const auto* rejection = render::EyeColorBufferRejection(a_context))
+			return rejection;
 		winrt::com_ptr<ID3D11ClassInstance> instance;
 		UINT count = 1;
 		a_context->PSGetShader(a_generic.put(), instance.put(), &count);
-		if (count || instance || a_generic.get() != reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader))
-			return false;
+		if (count || instance)
+			return "ClassInstanceMismatch";
+		if (a_generic.get() != reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader))
+			return "ActualGenericPSMismatch";
 		try {
 			a_eye = AcquireReadySemanticEyeVariant({ *bound->family, ShaderStage::kPixel, bound->pixelId,
 				NativePixelForcesEarlyDepthStencil(bound->native.pixel) });
 		} catch (...) {
-			return false;
+			return "MSSVariantAcquireFailed";
 		}
-		return a_eye && a_eye.get() != a_generic.get();
+		return !a_eye ? "MSSVariantUnavailable" : a_eye.get() == a_generic.get() ? "MSSVariantAliasedGeneric" :
+		                                                                           nullptr;
 	}
 
 	ID3D11PixelShader* GetActualSkinReceiverShader(ID3D11DeviceContext* a_context) noexcept
