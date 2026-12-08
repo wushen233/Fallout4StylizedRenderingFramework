@@ -866,7 +866,7 @@ namespace cs::engine
 			t_colorInvalidationRequest = previousRequest;
 			if (t_commandBufferReplayDrawState.active) {
 				const auto mapping = ResolveCommandBufferEyeRecord(a_record, a_slot);
-				if (mapping && a_slot == actualSlot) {
+				if (mapping) {
 					static std::atomic_uint witnessSamples{ 0 };
 					if (witnessSamples.load(std::memory_order_relaxed) < 12 &&
 						witnessSamples.fetch_add(1, std::memory_order_relaxed) < 12) {
