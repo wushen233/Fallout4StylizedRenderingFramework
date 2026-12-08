@@ -108,6 +108,7 @@ namespace cs::engine::injection
 		ShaderStage stage = ShaderStage::kPixel;
 		std::uint32_t descriptor = 0;
 		bool forceEarlyDepthStencil = false;
+		bool semanticEyeDraw = false;
 
 		static NativeVariantKey From(const ShaderFamilyDescriptor& a_descriptor)
 		{
@@ -148,6 +149,7 @@ namespace cs::engine::injection
 			value = value * 131U + std::hash<std::string>{}(family.nativeClassName);
 			value = value * 131U + std::hash<std::string>{}(family.nativeSourceGroup);
 			value = value * 131U + a_key.forceEarlyDepthStencil;
+			value = value * 131U + a_key.semanticEyeDraw;
 			for (const auto& [name, macroValue] : family.nativeMacros) {
 				value = value * 131U + std::hash<std::string>{}(name);
 				value = value * 131U + std::hash<std::string>{}(macroValue);

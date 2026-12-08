@@ -496,6 +496,43 @@ namespace cs::engine
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		bool ObserveSemanticPassLifetime() noexcept
+		{
+			static const bool enabled = [] {
+				wchar_t value[2]{};
+				return REX::FModule::IsRuntimeOG() && GetEnvironmentVariableW(L"F4SRF_OG_EYE_OBSERVE", value, 2) == 1 && value[0] == L'1';
+			}();
+			return enabled;
+		}
+
+		struct SemanticPassWitness
+		{
+			const RE::BSRenderPass* pass = nullptr;
+			const void* renderer = nullptr;
+			unsigned frame = 0;
+			unsigned routes = 0;
+		};
+
+		thread_local SemanticPassWitness t_semanticPassWitness;
+		std::atomic_uint g_semanticPassSamples{ 0 };
+
+		struct PrepassRestoreGeometryHook
+		{
+			static constexpr std::size_t size = 0x08;
+
+			static void thunk(RE::BSShader* a_self, RE::BSRenderPass* a_pass)
+			{
+				const auto witness = std::exchange(t_semanticPassWitness, {});
+				if (witness.pass && witness.frame == GetFrameCount())
+					L->info("Semantic pass restore: frame={} setup_pass={} restore_pass={} routes={} match={}",
+						witness.frame, static_cast<const void*>(witness.pass), static_cast<const void*>(a_pass),
+						witness.routes, witness.pass == a_pass);
+				func(a_self, a_pass);
+			}
+
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		// Immediate draws fill cb2 inside SetupGeometry: write the lane at the map on NG/AE, at the pre-unmap flush on OG (each inlines the other).
 		struct PrepassSetupGeometryHook
 		{
@@ -505,6 +542,12 @@ namespace cs::engine
 				RE::BSShader* a_self,
 				RE::BSRenderPass* a_pass)
 			{
+				const bool nested = t_immediatePrepassPass != nullptr;
+				if (t_semanticPassWitness.pass) {
+					L->info("Semantic pass invalidated by Setup: frame={} setup_pass={} routes={}",
+						t_semanticPassWitness.frame, static_cast<const void*>(t_semanticPassWitness.pass), t_semanticPassWitness.routes);
+					t_semanticPassWitness = {};
+				}
 				const util::ScopedValue passScope{ t_immediatePrepassPass, a_pass };
 				character_inspector::ObservePrepass(a_pass, false);
 				const auto observe = [&](bool a_begin) {
@@ -534,6 +577,16 @@ namespace cs::engine
 					~EndObservers() { callback(false); }
 				} end{ observe };
 				func(a_self, a_pass);
+				if (ObserveSemanticPassLifetime() && !nested &&
+					g_semanticPassSamples.load(std::memory_order_relaxed) < 24 &&
+					request.pixel && request.pixel->id == 0x106 && GetPrepassEyeIdentity(request).colorAuthorized) {
+					const auto* geometry = a_pass->GetGeometry();
+					if (geometry && geometry->rendererData && g_semanticPassSamples.fetch_add(1, std::memory_order_relaxed) < 24) {
+						t_semanticPassWitness = { a_pass, geometry->rendererData, GetFrameCount(), 0 };
+						L->info("Semantic pass setup returned: frame={} pass={} renderer={}",
+							t_semanticPassWitness.frame, static_cast<const void*>(a_pass), t_semanticPassWitness.renderer);
+					}
+				}
 			}
 
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -684,7 +737,11 @@ namespace cs::engine
 			std::call_once(g_prepassSetupHookOnce, [] {
 				g_prepassSetupHookInstalled = TryPatch(
 					"BSDFPrePassShader SetupGeometry",
-					[] { stl::write_vfunc<RE::BSDFPrePassShader, PrepassSetupGeometryHook>(); });
+					[] {
+						stl::write_vfunc<RE::BSDFPrePassShader, PrepassSetupGeometryHook>();
+						if (ObserveSemanticPassLifetime())
+							stl::write_vfunc<RE::BSDFPrePassShader, PrepassRestoreGeometryHook>();
+					});
 			});
 			return g_prepassSetupHookInstalled;
 		}
@@ -709,8 +766,20 @@ namespace cs::engine
 
 	}
 
+	const RE::BSRenderPass* MatchSemanticPassWitness(const void* a_renderer, unsigned a_frame) noexcept
+	{
+		const auto& witness = t_semanticPassWitness;
+		return witness.frame == a_frame && witness.renderer == a_renderer ? witness.pass : nullptr;
+	}
+
 	void ObserveSemanticRendererRoute(const void* a_renderer, unsigned a_frame, unsigned a_route) noexcept
 	{
+		auto& witness = t_semanticPassWitness;
+		if (MatchSemanticPassWitness(a_renderer, a_frame) && witness.routes < 2) {
+			++witness.routes;
+			L->info("Semantic pass route: frame={} pass={} route={} ordinal={}",
+				a_frame, static_cast<const void*>(witness.pass), a_route, witness.routes);
+		}
 		const auto& state = t_semanticRouteFrame;
 		if (!a_renderer || state.frame != a_frame || state.overflow)
 			return;

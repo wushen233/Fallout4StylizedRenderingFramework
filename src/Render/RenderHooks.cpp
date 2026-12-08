@@ -29,6 +29,7 @@
 #include <cassert>
 #include <cstdint>
 #include <exception>
+#include <intrin.h>
 #include <limits>
 #include <optional>
 #include <string>
@@ -607,6 +608,8 @@ namespace cs::engine
 			ScopedPixelShaderInjectionBindings _bindings;
 		};
 
+		thread_local const RE::BSRenderPass* t_semanticDynamicWitness = nullptr;
+
 		template <DrawRoute Route, auto Draw, class = decltype(Draw)>
 		struct DrawRouteScope_Hook;
 
@@ -623,13 +626,17 @@ namespace cs::engine
 					character_inspector::ObserveReplayCompletion(t_commandBufferReplayDrawState.records, t_commandBufferReplayDrawState.ordinal, t_commandBufferReplayDrawState.overflow);
 				} else {
 					DrawRouteScope scope(Route);
+					const RE::BSRenderPass* semanticPass = nullptr;
 					if constexpr (Route == DrawRoute::kTriShape || Route == DrawRoute::kTriShapeIndexed || Route == DrawRoute::kTriShapeLargeIndices || Route == DrawRoute::kDynamicTriShape) {
 						if (const auto* state = GetGraphicsState()) {
 							const auto* geometry = std::get<0>(std::forward_as_tuple(a_args...));
 							character_inspector::MarkImmediateCandidate(geometry, state->frameCount, static_cast<unsigned>(Route));
 							ObserveSemanticRendererRoute(geometry, state->frameCount, static_cast<unsigned>(Route));
+							if constexpr (Route == DrawRoute::kDynamicTriShape)
+								semanticPass = MatchSemanticPassWitness(geometry, state->frameCount);
 						}
 					}
+					const util::ScopedValue semanticScope{ t_semanticDynamicWitness, semanticPass };
 					func(a_this, a_args...);
 					scope.FinishNativeDraw();
 				}
@@ -715,6 +722,16 @@ namespace cs::engine
 						terrain->BeginFlush();
 					DispatchInjectionsForBoundPixelShader(context, observeWriter, false, captureExact);
 					StageNativeSkinReceiverFlush(context);
+					if (t_semanticDynamicWitness && t_drawRoute == DrawRoute::kDynamicTriShape && context &&
+						!a_outputStateOnly && !a_compute) {
+						const auto source = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
+						const auto entry = RE::ID::BSGraphics::Renderer::DrawDynamicTriShape.address();
+						winrt::com_ptr<ID3D11PixelShader> shader;
+						context->PSGetShader(shader.put(), nullptr, nullptr);
+						L->info("Semantic pass flush: pass={} source={:#x} expected_final={} context={} ps={}",
+							static_cast<const void*>(t_semanticDynamicWitness), source, source == entry + 0x7E,
+							static_cast<void*>(context), static_cast<void*>(shader.get()));
+					}
 					if (terrain)
 						terrain->EndFlush();
 				}

@@ -188,6 +188,9 @@ namespace cs::engine
 				return candidate;
 			}
 
+			if (a_key.semanticEyeDraw)
+				effective->defines.emplace("F4SRF_MSS_EYE_DRAW", "1");
+
 			ShaderVariantCompilationRequest request;
 			request.device = a_plan.device;
 			request.sourcePath = std::filesystem::path(util::kDefaultShaderRoot) / effective->sourcePath;
@@ -539,6 +542,13 @@ namespace cs::engine
 				ForEachNativeTechnique(*shader, *family, [&](const NativeVariantKey& a_key, ID3D11ComputeShader* a_compute) {
 					if (!a_compute)
 						prewarm(a_key);
+					if (a_key.family.target == ShaderInjectionTarget::kDeferredPrepass &&
+						a_key.stage == ShaderStage::kPixel && a_key.descriptor == 0x106 &&
+						plan->runtime == GameRuntime::kOG) {
+						auto eyeKey = a_key;
+						eyeKey.semanticEyeDraw = true;
+						prewarm(eyeKey);
+					}
 				});
 			}
 			for (const auto& key : computeKeys)
