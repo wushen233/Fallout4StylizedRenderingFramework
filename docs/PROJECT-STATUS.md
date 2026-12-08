@@ -327,15 +327,15 @@ production readiness remain open.
   Generic DFPrepass. The technique `EYE` bit is not a universal Eye material
   identity and must not be forced onto those assets.
 - Native material identity now resolves from the LIGHTING material's `kEye`
-  feature or the runtime `kEyeReflect` property flag. A draw-local marker in
-  the unused `SpecularParam2_row0.zw` words reaches Generic DFPrepass without
-  taking a feature-lane component or adding a resource.
+  feature or the runtime `kEyeReflect` property flag. The early draw-local
+  marker proposal using `SpecularParam2_row0.zw` was superseded; marker writes
+  are disabled because no stock PS layout was certified. The accepted static
+  Eye path uses the MSS semantic variant and its existing lifetime controls.
 - The existing `EYE`/`COMBINED` path and Class 254 producer remain unchanged.
   Eye Color adds a separate Generic Eye consumer gated by native material
   identity, the existing b7 ABI, and the exact neutral bypass.
-- Stock corpus and marker decision tests were added. Runtime validation of
-  stock male/female, Shinano, EyeWhite exclusion, Neutral identity, and TRIEMF
-  compatibility remains pending.
+- Stock corpus and identity decision tests were added. TRIEyeMovementFramework
+  and Morph compatibility are **DEFERRED** by the Owner.
 
 ## V4-51R12F Static Eye Color and Vanilla Eye handoff
 
@@ -362,11 +362,57 @@ production readiness remain open.
 - Vanilla male/female stock NIF, `Eyes.BGSM`, textures, selector flags and
   static hashes are inventoried in the local handoff evidence. No stock
   HeadPart-to-runtime Geometry association or actual renderer route is
-  established yet. Next: build the unmodified stock male/female runtime
-  baseline, record HeadPart ownership, native material feature/flags, PS and
-  Immediate/Command Buffer route, then reuse MSS resolution, Semantic Pass
-  Lifetime, Shader Variant Cache and the existing Eye Color algorithm. Do not
-  add Eye Specular, Reflection, NPR Highlight or MatCap implementation at this
-  handoff step. Keep Shinano-specific UV and Morph behavior deferred.
+  established yet. This is the active V4-52 foundation task; R12's partial
+  acceptance does not block it. The exact missing association/API contract
+  and reuse audit are in `V4-52-CURRENT-STATE.md`. Keep Shinano-specific UV,
+  Morph and TRIEyeMovementFramework work deferred.
 - Full evidence and machine restoration notes:
   `E:/Workspaces/FO4/analysis/ShinanoNativeAssetNormalization/evidence/v451-rdc/V4-51R12-CURRENT-STATE.md`.
+
+## V4-52 Vanilla Eye Foundation — R1 offline checkpoint
+
+- Preserve the accepted static Eye Color baseline at dev.2276, source
+  `afb34f1d0ab2eae78f4d71e475ffbbcb9902afa2`, CI 48041389930 and artifact
+  16159932489. R12 remains **PARTIAL ACCEPTANCE** and is not a prerequisite
+  for Vanilla Eye development. No R12 tests were repeated in R1.
+- Static record and archive evidence identifies Myrna's female Eyes HeadPart
+  `FemaleEyesHumanBrown` (`Fallout4.esm:0014EC28`) and Moe Cronin's male Eyes
+  HeadPart `MaleEyesHumanBrown` (`Fallout4.esm:000209F4`), with stock assets
+  resolved to official Fallout 4 BA2 archives. The detailed hashes and xEdit/
+  archive evidence remain in the local V4-52 evidence directory.
+- Current project CommonLibF4 is the `extern/CommonLibF4` submodule at
+  `54b3909912a5734d2944f739651059af8972f25c`; nested
+  `lib/commonlib-shared` is `5408d22adf937cc00e0ccd4bdeef66021172884d`.
+  It supplies `BGSHeadPart::HeadPartType::kEyes`, `extraParts`, `textureSet`,
+  `ChargenModel`, and `formEditorID`; `TESNPC::GetHeadParts()` includes the
+  alternate-head-part map, and `TESObjectREFR::GetFaceNode()` plus
+  `NiAVObject::GetObjectByName()` are available. The FO4 head-part type does
+  not expose Skyrim's `partName` geometry key, and no local API or source
+  contract currently proves that a FO4 HeadPart ID/editor ID maps to a
+  FaceGen child name. Exact HeadPart-to-Geometry identity is therefore not
+  production-authorized by this offline evidence.
+- Reuse audit: `NativeEyeIdentity` reads native `kEye` material feature and
+  `kEyeReflect`, and `PrepareSemanticEyeVariant` uses the existing MSS cache
+  for the observed OG Deferred Prepass descriptor `0x106`. `VanillaPBR.hlsli`
+  already owns Eye Special Handling, eye roughness/F0 and live environment
+  exclusion. `CharacterColor.hlsli` already owns the Eye Color transform.
+  No duplicate Eye lighting algorithm is proposed. The local
+  `features/DynamicCubemaps` code handles generated scene/reflection cubes;
+  the external Dynamic Cubemap F4 source and GFXBooster ShaderDB are not
+  present in the checked workspace paths and were not downloaded.
+- Runtime boundary: the previous V4-52 startup reached no NPC scene and
+  issued no Eye Color request. One Dynamic-enabled startup ended with an
+  `nvwgf2umx.dll` access violation before an Eye request; the Dynamic-disabled
+  control reached the OG main menu and was normally closed after 852 observed
+  frames. This is not an Eye-specific failure or renderer-route evidence.
+  Under R1, no further stability study or repetitive runtime validation was
+  done. The actual Myrna/Moe HeadPart-to-draw association and renderer route
+  (Immediate vs Command Buffer) remain **UNKNOWN**.
+- R1 deliverable is an offline state checkpoint, not an implementation or
+  production qualification. Do not add a per-draw tree search or an
+  unbounded raw-pointer cache. Continue with one concentrated vanilla male/
+  female acceptance session after a reliable owner/lifecycle association and
+  route are available. Morph/TRIEyeMovementFramework remain **DEFERRED**;
+  Specular, Reflection controls, NPR Highlight and MatCap remain future work.
+- Full evidence and the precise API gap are documented in
+  `V4-52-CURRENT-STATE.md`.
