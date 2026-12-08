@@ -6,6 +6,7 @@
 #include "Feature.h"
 #include "Log.h"
 #include "PCH.h"
+#include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/FrameAnnotations.h"
 #include "Render/FrameProfiler.h"
@@ -334,6 +335,56 @@ namespace cs::engine
 			return *a_request.eyeIdentity;
 		}
 
+		struct SemanticRouteObservation
+		{
+			const void* renderer{};
+			const RE::BSRenderPass* pass{};
+			const void* geometry{};
+			const void* property{};
+			const void* material{};
+			unsigned pixelId{};
+			bool ambiguous{};
+		};
+
+		struct SemanticRouteFrame
+		{
+			unsigned frame{};
+			std::size_t count{};
+			bool overflow{};
+			std::array<SemanticRouteObservation, 8> rows{};
+		};
+
+		thread_local SemanticRouteFrame t_semanticRouteFrame;
+
+		void RememberSemanticRoute(const PrepassLaneRequest& a_request) noexcept
+		{
+			const auto& identity = GetPrepassEyeIdentity(a_request);
+			const auto* pass = a_request.pass;
+			const auto* geometry = pass->GetGeometry();
+			if (!identity.colorAuthorized || !geometry || !geometry->rendererData || !a_request.pixel)
+				return;
+			auto& state = t_semanticRouteFrame;
+			const auto frame = GetFrameCount();
+			if (state.frame != frame)
+				state = { .frame = frame };
+			const auto* property = pass->GetShaderProperty();
+			const auto* material = property ? property->material : nullptr;
+			const SemanticRouteObservation row{ geometry->rendererData, pass, geometry, property, material, a_request.pixel->id };
+			for (std::size_t i = 0; i < state.count; ++i) {
+				auto& old = state.rows[i];
+				if (old.renderer != row.renderer)
+					continue;
+				old.ambiguous |= old.pass != row.pass || old.geometry != row.geometry ||
+				                 old.property != row.property || old.material != row.material || old.pixelId != row.pixelId;
+				return;
+			}
+			if (state.count == state.rows.size()) {
+				state.overflow = true;
+				return;
+			}
+			state.rows[state.count++] = row;
+		}
+
 		void ObserveNativeEyeRequest(
 			const RE::BSRenderPass* a_pass, const PrepassLaneRequest& a_request,
 			const void* a_record = nullptr, unsigned a_registers = 0) noexcept
@@ -358,6 +409,8 @@ namespace cs::engine
 			static const auto firstFrame = frame;
 			if (frame - firstFrame >= native_eye::kObservationFrames)
 				return;
+			if (candidate && a_request.path == PrepassBakePath::kImmediate)
+				RememberSemanticRoute(a_request);
 			const std::array key{ reinterpret_cast<std::uintptr_t>(a_pass->geometry),
 				reinterpret_cast<std::uintptr_t>(property), reinterpret_cast<std::uintptr_t>(material),
 				static_cast<std::uintptr_t>(a_request.descriptor), static_cast<std::uintptr_t>(a_request.path) };
@@ -654,6 +707,28 @@ namespace cs::engine
 			return g_prepassHooksInstalled;
 		}
 
+	}
+
+	void ObserveSemanticRendererRoute(const void* a_renderer, unsigned a_frame, unsigned a_route) noexcept
+	{
+		const auto& state = t_semanticRouteFrame;
+		if (!a_renderer || state.frame != a_frame || state.overflow)
+			return;
+		for (std::size_t i = 0; i < state.count; ++i) {
+			const auto& row = state.rows[i];
+			if (row.renderer != a_renderer || row.ambiguous)
+				continue;
+			static std::atomic_uint samples{ 0 };
+			if (samples.load(std::memory_order_relaxed) >= 24 ||
+				samples.fetch_add(1, std::memory_order_relaxed) >= 24)
+				return;
+			L->info("Semantic renderer candidate: frame={} route={} renderer={} geometry={} pass={} property={} material={} pixel_id={:#x} setup_scope_match={} observation_only=true",
+				a_frame, a_route, a_renderer, row.geometry, static_cast<const void*>(row.pass), row.property,
+				row.material, row.pixelId, row.pass == GetCurrentImmediatePrepassPass());
+			if (render::annotation::D3D11MarkersActive())
+				render::annotation::SetMarker(std::format("F4SRF semantic route {} frame {} PS {:#x}", a_route, a_frame, row.pixelId));
+			return;
+		}
 	}
 
 	const RE::BSRenderPass* GetCurrentSkyPass() noexcept

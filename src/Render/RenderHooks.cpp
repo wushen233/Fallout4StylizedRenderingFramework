@@ -16,6 +16,7 @@
 #include "Render/PrepassExtraTargets.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjection.h"
+#include "Render/ShaderSubclassHooks.h"
 #include "Utils/CSUtil.h"
 
 #include "RE/B/BSGeometry.h"
@@ -623,8 +624,11 @@ namespace cs::engine
 				} else {
 					DrawRouteScope scope(Route);
 					if constexpr (Route == DrawRoute::kTriShape || Route == DrawRoute::kTriShapeIndexed || Route == DrawRoute::kTriShapeLargeIndices || Route == DrawRoute::kDynamicTriShape) {
-						if (const auto* state = GetGraphicsState())
-							character_inspector::MarkImmediateCandidate(std::get<0>(std::forward_as_tuple(a_args...)), state->frameCount, static_cast<unsigned>(Route));
+						if (const auto* state = GetGraphicsState()) {
+							const auto* geometry = std::get<0>(std::forward_as_tuple(a_args...));
+							character_inspector::MarkImmediateCandidate(geometry, state->frameCount, static_cast<unsigned>(Route));
+							ObserveSemanticRendererRoute(geometry, state->frameCount, static_cast<unsigned>(Route));
+						}
 					}
 					func(a_this, a_args...);
 					scope.FinishNativeDraw();
