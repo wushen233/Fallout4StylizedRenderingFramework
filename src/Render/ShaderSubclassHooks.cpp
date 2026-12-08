@@ -29,13 +29,17 @@
 #include <mutex>
 #include <string_view>
 
+#include "RE/A/Actor.h"
+#include "RE/B/BGSHeadPart.h"
 #include "RE/B/BSDFPrePassShader.h"
+#include "RE/B/BSFaceGenNiNode.h"
 #include "RE/B/BSGeometry.h"
 #include "RE/B/BSRenderPass.h"
 #include "RE/B/BSShaderMaterial.h"
 #include "RE/B/BSShaderProperty.h"
 #include "RE/B/BSSkyShader.h"
 #include "RE/N/NiStringExtraData.h"
+#include "RE/T/TESNPC.h"
 
 namespace cs::engine
 {
@@ -344,6 +348,7 @@ namespace cs::engine
 			const void* material{};
 			unsigned pixelId{};
 			bool ambiguous{};
+			std::uint32_t npcReference{};
 		};
 
 		struct SemanticRouteFrame
@@ -356,12 +361,25 @@ namespace cs::engine
 
 		thread_local SemanticRouteFrame t_semanticRouteFrame;
 
-		void RememberSemanticRoute(const PrepassLaneRequest& a_request) noexcept
+		struct NpcEyeObservation
+		{
+			std::uint32_t reference{};
+			unsigned firstFrame{};
+			unsigned remainingLookups{};
+			native_eye::ObservationBudget<std::array<std::uintptr_t, 5>, 64> rows;
+			native_eye::ObservationBudget<std::array<std::uintptr_t, 4>, 32> routes;
+		};
+
+		std::mutex g_npcEyeMutex;
+		NpcEyeObservation g_npcEye;
+		std::atomic_bool g_npcEyeArmed{ false };
+
+		void RememberSemanticRoute(const PrepassLaneRequest& a_request, std::uint32_t a_npcReference) noexcept
 		{
 			const auto& identity = GetPrepassEyeIdentity(a_request);
 			const auto* pass = a_request.pass;
 			const auto* geometry = pass->GetGeometry();
-			if (!identity.colorAuthorized || !geometry || !geometry->rendererData || !a_request.pixel)
+			if ((!a_npcReference && !identity.colorAuthorized) || !geometry || !geometry->rendererData || !a_request.pixel)
 				return;
 			auto& state = t_semanticRouteFrame;
 			const auto frame = GetFrameCount();
@@ -369,7 +387,7 @@ namespace cs::engine
 				state = { .frame = frame };
 			const auto* property = pass->GetShaderProperty();
 			const auto* material = property ? property->material : nullptr;
-			const SemanticRouteObservation row{ geometry->rendererData, pass, geometry, property, material, a_request.pixel->id };
+			const SemanticRouteObservation row{ geometry->rendererData, pass, geometry, property, material, a_request.pixel->id, false, a_npcReference };
 			for (std::size_t i = 0; i < state.count; ++i) {
 				auto& old = state.rows[i];
 				if (old.renderer != row.renderer)
@@ -393,7 +411,7 @@ namespace cs::engine
 				wchar_t value[2]{};
 				return GetEnvironmentVariableW(L"F4SRF_OG_EYE_OBSERVE", value, 2) == 1 && value[0] == L'1';
 			}();
-			if (!enabled || !g_prepassEyeIdentityActive)
+			if ((!enabled && !g_npcEyeArmed.load(std::memory_order_relaxed)) || !g_prepassEyeIdentityActive)
 				return;
 
 			const auto* property = a_pass->GetShaderProperty();
@@ -406,28 +424,47 @@ namespace cs::engine
 			const bool namedCharacter = shape.find("Head") != shape.npos || shape.find("Hair") != shape.npos;
 			const bool candidate = namedEye || flag || feature == native_eye::kMaterialFeatureEye;
 			const auto frame = GetFrameCount();
-			static const auto firstFrame = frame;
-			if (frame - firstFrame >= native_eye::kObservationFrames)
-				return;
-			if (candidate && a_request.path == PrepassBakePath::kImmediate)
-				RememberSemanticRoute(a_request);
+
 			const std::array key{ reinterpret_cast<std::uintptr_t>(a_pass->geometry),
 				reinterpret_cast<std::uintptr_t>(property), reinterpret_cast<std::uintptr_t>(material),
 				static_cast<std::uintptr_t>(a_request.descriptor), static_cast<std::uintptr_t>(a_request.path) };
+			std::uint32_t npcReference = 0;
+			bool npcRow = false;
+			if ((candidate || namedCharacter) && a_pass->geometry && g_npcEyeArmed.load(std::memory_order_relaxed)) {
+				const std::unique_lock lock{ g_npcEyeMutex, std::try_to_lock };
+				if (lock && g_npcEyeArmed.load(std::memory_order_relaxed)) {
+					if (frame - g_npcEye.firstFrame >= 300 || !g_npcEye.remainingLookups) {
+						g_npcEyeArmed.store(false, std::memory_order_relaxed);
+					} else {
+						--g_npcEye.remainingLookups;
+						const auto* owner = RE::TESObjectREFR::FindReferenceFor3D(a_pass->geometry);
+						if (owner && owner->GetFormID() == g_npcEye.reference) {
+							npcReference = g_npcEye.reference;
+							npcRow = g_npcEye.rows.Admit(key);
+						}
+					}
+				}
+			}
+			static const auto firstFrame = frame;
+			const bool legacy = enabled && frame - firstFrame < native_eye::kObservationFrames;
+			if (a_request.path == PrepassBakePath::kImmediate && (npcReference || (legacy && candidate)))
+				RememberSemanticRoute(a_request, npcReference);
+			if (!npcRow && !legacy)
+				return;
 			static std::mutex mutex;
 			static native_eye::ObservationBudget<std::array<std::uintptr_t, 5>, 64> candidates;
 			static native_eye::ObservationBudget<std::array<std::uintptr_t, 5>, 32> controls;
 			static native_eye::ObservationBudget<std::array<std::uintptr_t, 5>, 24> characters;
 			{
 				const std::scoped_lock lock{ mutex };
-				if (!(candidate ? candidates.Admit(key) : namedCharacter ? characters.Admit(key) :
-																		   controls.Admit(key)))
+				if (!npcRow && !(candidate ? candidates.Admit(key) : namedCharacter ? characters.Admit(key) :
+																					  controls.Admit(key)))
 					return;
 			}
 
 			const auto& identity = GetPrepassEyeIdentity(a_request);
-			L->info("Native Eye observe: frame={} path={} shape={} geometry={} pass={} property={} material={} type={} feature={:#x} flags={:#x} eye_reflect={} native_eye={} identity_source={} role={} explicit={} eye_color_identity={} descriptor={:#x} normalized_id={:#x} pixel_id={:#x} material_flags_dword={} eye_offset={} writer_admitted={} record={} pixel_registers={}",
-				frame, static_cast<unsigned>(a_request.path), shape, static_cast<const void*>(a_pass->geometry), static_cast<const void*>(a_pass), static_cast<const void*>(property),
+			L->info("Native Eye observe: owner_ref={:#x} frame={} path={} shape={} geometry={} pass={} property={} material={} type={} feature={:#x} flags={:#x} eye_reflect={} native_eye={} identity_source={} role={} explicit={} eye_color_identity={} descriptor={:#x} normalized_id={:#x} pixel_id={:#x} material_flags_dword={} eye_offset={} writer_admitted={} record={} pixel_registers={}",
+				npcReference, frame, static_cast<unsigned>(a_request.path), shape, static_cast<const void*>(a_pass->geometry), static_cast<const void*>(a_pass), static_cast<const void*>(property),
 				static_cast<const void*>(material), material ? static_cast<unsigned>(material->GetType()) : 0xFFFFFFFFU,
 				feature, property ? property->flags.underlying() : 0, flag, identity.nativeEvidence, static_cast<unsigned>(identity.source),
 				static_cast<unsigned>(identity.role), identity.explicitDeclaration, identity.colorAuthorized, a_request.descriptor, RE::BSDFPrePassShader::GetPixelShaderID(a_request.descriptor),
@@ -831,6 +868,30 @@ namespace cs::engine
 		return nullptr;
 	}
 
+	bool ArmNpcEyeObservation(std::uint32_t a_reference)
+	{
+		if (!REX::FModule::IsRuntimeOG() || !g_prepassEyeIdentityActive)
+			return false;
+		auto* actor = RE::TESForm::GetFormByID<RE::Actor>(a_reference);
+		auto* npc = actor ? actor->GetNPC() : nullptr;
+		auto* face = actor && actor->Get3D() ? actor->GetFaceNode() : nullptr;
+		if (!npc || !face)
+			return false;
+		const auto* root = npc->GetRootFaceNPC();
+		const auto* effective = npc->UsingAlternateHeadPartList() ? npc : root;
+		L->info("NPC Eye arm: owner_ref={:#x} base={:#x} root_face={:#x} headpart_owner={:#x} face_node={}",
+			a_reference, npc->GetFormID(), root->GetFormID(), effective->GetFormID(), static_cast<const void*>(face));
+		for (const auto* part : effective->GetHeadParts()) {
+			if (part && part->type == RE::BGSHeadPart::HeadPartType::kEyes && !part->IsExtraPart())
+				L->info("NPC Eye headpart: owner_ref={:#x} headpart={:#x} editor_id={}",
+					a_reference, part->GetFormID(), part->formEditorID.c_str());
+		}
+		const std::scoped_lock lock{ g_npcEyeMutex };
+		g_npcEye = { .reference = a_reference, .firstFrame = GetFrameCount(), .remainingLookups = 2048, .rows = {}, .routes = {} };
+		g_npcEyeArmed.store(true, std::memory_order_relaxed);
+		return true;
+	}
+
 	void ObserveSemanticRendererRoute(const void* a_renderer, unsigned a_frame, unsigned a_route) noexcept
 	{
 		auto& witness = t_semanticPassWitness;
@@ -846,6 +907,15 @@ namespace cs::engine
 			const auto& row = state.rows[i];
 			if (row.renderer != a_renderer || row.ambiguous)
 				continue;
+			if (row.npcReference) {
+				const std::unique_lock lock{ g_npcEyeMutex, std::try_to_lock };
+				if (lock && g_npcEye.reference == row.npcReference &&
+					g_npcEye.routes.Admit({ reinterpret_cast<std::uintptr_t>(row.geometry),
+						reinterpret_cast<std::uintptr_t>(row.material), row.pixelId, a_route }))
+					L->info("NPC Eye renderer: owner_ref={:#x} frame={} route={} geometry={} pass={} pixel_id={:#x}",
+						row.npcReference, a_frame, a_route, row.geometry, static_cast<const void*>(row.pass), row.pixelId);
+				continue;
+			}
 			static std::atomic_uint samples{ 0 };
 			if (samples.load(std::memory_order_relaxed) >= 24 ||
 				samples.fetch_add(1, std::memory_order_relaxed) >= 24)

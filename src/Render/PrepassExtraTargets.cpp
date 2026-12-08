@@ -19,6 +19,7 @@
 #include "Render/RenderHooks.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjection.h"
+#include "Render/ShaderSubclassHooks.h"
 #include "Render/SharedData.h"
 #include "Render/SubstrateSlots.h"
 #include "Utils/CSBuffer.h"
@@ -2294,6 +2295,15 @@ namespace cs::engine
 			const auto params = Json::parse(a_params ? a_params : "{}");
 			if (!params.is_object())
 				return R"({"error":"Expected an object"})";
+			if (params.contains("observeEyeRef")) {
+				const auto& reference = params["observeEyeRef"];
+				if (params.size() != 1 || !reference.is_number_unsigned() ||
+					reference.get<std::uint64_t>() > 0xFFFFFFFFULL)
+					return R"({"error":"Expected standalone unsigned observeEyeRef FormID"})";
+				return ArmNpcEyeObservation(reference.get<std::uint32_t>()) ?
+				           R"({"armed":true})" :
+				           R"({"error":"Expected a loaded OG actor reference with FaceGen"})";
+			}
 			if (params.contains("profile")) {
 				if (params.size() != 1 || !params["profile"].is_number_integer())
 					return R"({"error":"Expected standalone integer profile request"})";

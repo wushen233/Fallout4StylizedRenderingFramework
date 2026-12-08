@@ -144,3 +144,21 @@ Updated: 2026-12-08 (Asia/Hong_Kong)
   Eye role on the existing runtime evidence boundary and report the missing
   source/runtime contract; do not introduce a per-draw recursive graph walk or
   an unbounded pointer cache.
+
+## R2 targeted NPC observation
+
+The OG Harness test export accepts a standalone numeric request
+`{"observeEyeRef": <reference FormID>}`. Call it after Harness confirms the
+actor is loaded and visible. The request checks for 3D and a FaceGen node on the
+game thread. Use the actual reference returned by Harness, rather than the
+Myrna or Moe base FormID.
+
+Each arm allows up to 300 frames, 2048 candidate owner lookups, 64 unique
+prepass rows and 32 Immediate route rows. The startup observation window does
+not limit this path. HeadPart rows report the CommonLib effective-list snapshot,
+including alternate parts. The snapshot still needs correlation to the draw.
+Command Buffer rows report bake evidence. Replay submission remains unverified.
+
+The diagnostic uses the existing prepass hooks and does not grant Eye Color
+permission, extend descriptor admission, or change the CharacterInspector Shoes
+registry. The dev.2276 runtime candidate is the rollback baseline.

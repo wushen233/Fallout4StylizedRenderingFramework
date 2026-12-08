@@ -86,6 +86,7 @@ namespace cs::engine
 	// Present only inside the immediate SetupGeometry scope that also encloses its draw flush.
 	// CommandBuffer bake/replay does not expose this context at replay time.
 	[[nodiscard]] RE::BSRenderPass* GetCurrentImmediatePrepassPass() noexcept;
+	[[nodiscard]] bool ArmNpcEyeObservation(std::uint32_t a_reference);
 	void ObserveSemanticRendererRoute(const void* a_renderer, unsigned a_frame, unsigned a_route) noexcept;
 	[[nodiscard]] const RE::BSRenderPass* MatchSemanticPassWitness(const void* a_renderer, unsigned a_frame) noexcept;
 	[[nodiscard]] bool SemanticDynamicEyeEnabled() noexcept;
