@@ -191,7 +191,7 @@ namespace cs::engine
 
 			if (a_key.semanticEyeDraw) {
 				effective->defines.emplace("F4SRF_MSS_EYE_DRAW", "1");
-				if (a_key.descriptor == native_eye::kDeclaredVanillaImmediatePixel)
+				if (native_eye::IsDeclaredVanillaImmediatePixel(a_key.descriptor))
 					effective->defines.emplace("F4SRF_MSS_EYE_ADDITIONAL_ALPHA_MASK", "1");
 			}
 

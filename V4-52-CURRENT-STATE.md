@@ -206,3 +206,45 @@ Green/Magenta, Off/Reset and Generic restore for both vanilla actors remain
 unverified. A declaration-only test would need to tag the actual instantiated
 FaceGen geometry. Tagging a model file alone does not prove that the NPC
 uses that geometry at runtime.
+
+## R2 functional run
+
+CI 48094703293 passed for `7e6454ce9b2574a9292a21f88040e915c9b67869`.
+Artifact 16183749875 (dev.2280) was verified and deployed only to the isolated
+Vanilla Eye profile. Deployed DLL SHA-256:
+`c083ac46a11da75be63374342710c07ff4bb948c4c9835590f1aa0b2946da6c6`.
+dev.2276 remains available for rollback.
+
+- Myrna's isolated FaceGen copy adds one NiStringExtraData block to
+  `FemaleEyesHumanBrown` (block 46). Reloading the copy verified all other
+  original fields and unparsed block remainders. The live renderer confirmed
+  explicit declaration and Eye Color admission on the actual
+  `0x01000006` Additional Alpha Mask Immediate draw.
+- With Dynamic Selector enabled, Green transitioned from Pending to Bound
+  after prewarming. Magenta also bound. The log records b7 publication and
+  Generic PS restoration. Off recorded Disabled. Reset returned disabled
+  default parameters through the API. No restore ownership loss or failure
+  was logged.
+- The fast capture frames came before the rebuilt actor was visibly drawn.
+  The later captures could not be correlated to the Immediate binding.
+  Visible Green/Magenta and Off/Reset equivalence remain unverified.
+  Neutral, Brightness and Saturation were withheld pending visual positives.
+- During active color requests, Wet, Lashes and Face rows had no Eye
+  authorization. Wet and Lashes were seen at Bake. These rows do not prove
+  their final replay PS binding. No attributable Eye AO draw was captured.
+- Moe's stock FaceGen contains the exact primary shape
+  `MaleEyesHumanBrown`. Re-enabling the loaded test reference exposed the
+  actual owner-resolved main eye matching effective HeadPart `000209F4`.
+  Its feature was `0x1`, flags `0xa190400283`, and EyeReflect false.
+  Route 5 (DrawDynamicTriShape) used descriptor `0x0100101F` and PS
+  `0x01000007`. Bake used PS `0x7`. Actual final replay remains unknown.
+- The male follow-up source admits the observed Immediate PS only with
+  the existing valid explicit Eye declaration. No male test asset was
+  deployed and no male bind or color response has been validated.
+- Both samples support exact HeadPart Editor ID correlation. Automatic
+  production authorization still needs proof of unique ownership in the
+  current FaceGen subtree and invalidation on 3D changes. It remains off.
+  The functional runs exited normally and saved no game state.
+
+Local evidence: `v452-r2f-rebuild-live.log`, `v452-r2f-live.log`,
+`v452-r2f-runtime.json` and the per-case logs in the V4-52 evidence directory.

@@ -11,10 +11,14 @@ namespace cs::engine::native_eye
 	// BSShaderMaterial::Feature::kEye. Kept as an integer so this contract is
 	// testable without constructing engine objects.
 	inline constexpr std::uint32_t kMaterialFeatureEye = 0x10;
-	inline constexpr std::uint32_t kDeclaredVanillaImmediatePixel = 0x01000006;
+	[[nodiscard]] constexpr bool IsDeclaredVanillaImmediatePixel(std::uint32_t a_pixel) noexcept
+	{
+		// Observed stock female and male additional-alpha-mask draws.
+		return a_pixel == 0x01000006 || a_pixel == 0x01000007;
+	}
 	[[nodiscard]] constexpr bool SupportsImmediatePixel(std::uint32_t a_pixel) noexcept
 	{
-		return a_pixel == 0x106 || a_pixel == kDeclaredVanillaImmediatePixel;
+		return a_pixel == 0x106 || IsDeclaredVanillaImmediatePixel(a_pixel);
 	}
 
 	inline constexpr float kMarkerZ = 1.0F;
@@ -75,7 +79,7 @@ namespace cs::engine::native_eye
 	[[nodiscard]] constexpr bool AuthorizesImmediateColor(std::uint32_t a_pixel, EyeIdentity a_identity) noexcept
 	{
 		return SupportsImmediatePixel(a_pixel) && a_identity.colorAuthorized &&
-		       (a_pixel != kDeclaredVanillaImmediatePixel || a_identity.explicitDeclaration);
+		       (!IsDeclaredVanillaImmediatePixel(a_pixel) || a_identity.explicitDeclaration);
 	}
 
 	[[nodiscard]] constexpr EyeIdentity ResolveIdentity(std::uint32_t a_feature, bool a_eyeReflect,

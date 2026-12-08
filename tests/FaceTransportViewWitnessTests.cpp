@@ -62,6 +62,9 @@ int main(int a_argc, char** a_argv)
 	static_assert(eye::ResolveIdentity(0x10, false, 0, {}).colorAuthorized);
 	static_assert(!eye::AuthorizesImmediateColor(0x01000006, eye::ResolveIdentity(0x10, false, 0, {})));
 	static_assert(eye::AuthorizesImmediateColor(0x01000006, eye::ResolveIdentity(1, false, 1, enms::Resolve("eye.eyeball"))));
+	static_assert(!eye::AuthorizesImmediateColor(0x01000007, eye::ResolveIdentity(0x10, false, 0, {})));
+	static_assert(eye::AuthorizesImmediateColor(0x01000007, eye::ResolveIdentity(1, false, 1, enms::Resolve("eye.eyeball"))));
+	static_assert(!eye::AuthorizesImmediateColor(0x7, eye::ResolveIdentity(1, false, 1, enms::Resolve("eye.eyeball"))));
 	static_assert(!eye::AuthorizesImmediateColor(0x6, eye::ResolveIdentity(1, false, 1, enms::Resolve("eye.eyeball"))));
 	static_assert(!eye::ResolveIdentity(1, false, 0, {}).colorAuthorized);
 	static_assert(eye::ResolveIdentity(1, false, 1, enms::Resolve("eye.eyeball")).source == eye::IdentitySource::kExplicit);
