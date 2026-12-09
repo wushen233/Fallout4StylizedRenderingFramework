@@ -119,3 +119,18 @@ compile/consumer regression gate, not a final GPU ownership proof.
 The existing RT6 publication and RT7 skin coverage mechanisms still have
 writer-coverage/decal qualification gaps (V4-24/V4-29). No new pixel marker
 or class reservation is enabled. Generic direct GGX remains open.
+
+## R2 reflection test correction
+
+CI 48293945723 passed for 4ed93da (dev.2291, PR merge checkout
+f6e0ec157cb2afa63ef2a8d2fea16626638be2c2, artifact 16281692372).
+The later consumer gate in CI 48301394390 failed on 0x106 before checking
+the other selector IDs. The new test used an unqualified buffer/member
+lookup, unlike the existing substrate ABI checker which resolves the actual
+binding and accepts namespace-qualified member names. The gate now uses b7
+binding reflection and enumerates members, checks their offsets/sizes and
+reports each missing/unused field separately. The positive and negative
+consumer requirements and signature equality remain mandatory. This is a
+suspected test lookup defect, not yet a confirmed cause of the CI failure.
+No production shader, selector or ABI change was made. Live deployment is
+held until the corrected consumer gate is verified.

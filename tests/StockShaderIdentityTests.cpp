@@ -214,15 +214,51 @@ namespace
 		return signature;
 	}
 
-	// Prove the actual admitted Prepass bytecode reads both parameters. A
-	// generic PS that binds successfully but loses the consumer is not a pass.
-	bool UsesEyeField(const auto& a_bytecode, const char* a_name)
+	// FXC reflects namespace-scoped buffers and members with qualified names.
+	// Resolve b7 by its actual binding and enumerate members, as the substrate
+	// ABI checker does. Never treat a missing name lookup as an unused field.
+	bool UsesEyeField(const auto& a_bytecode, const char* a_name, UINT a_offset)
 	{
 		winrt::com_ptr<ID3D11ShaderReflection> reflection;
 		Require(SUCCEEDED(D3DReflect(a_bytecode.data(), a_bytecode.size(), IID_PPV_ARGS(reflection.put()))), "Eye Prepass reflection failed");
-		D3D11_SHADER_VARIABLE_DESC variable{};
-		return SUCCEEDED(reflection->GetConstantBufferByName("FO4SharedData")->GetVariableByName(a_name)->GetDesc(&variable)) &&
-		       (variable.uFlags & D3D_SVF_USED) != 0;
+		D3D11_SHADER_DESC shader{};
+		Require(SUCCEEDED(reflection->GetDesc(&shader)), "Eye Prepass shader description failed");
+		for (UINT i = 0; i < shader.BoundResources; ++i) {
+			D3D11_SHADER_INPUT_BIND_DESC binding{};
+			Require(SUCCEEDED(reflection->GetResourceBindingDesc(i, &binding)), "Eye Prepass binding reflection failed");
+			if (binding.Type != D3D_SIT_CBUFFER || binding.BindPoint != 7)
+				continue;
+			auto* buffer = reflection->GetConstantBufferByName(binding.Name);
+			D3D11_SHADER_BUFFER_DESC desc{};
+			Require(SUCCEEDED(buffer->GetDesc(&desc)), "Eye Prepass b7 description failed");
+			for (UINT j = 0; j < desc.Variables; ++j) {
+				D3D11_SHADER_VARIABLE_DESC variable{};
+				Require(SUCCEEDED(buffer->GetVariableByIndex(j)->GetDesc(&variable)), "Eye Prepass b7 member reflection failed");
+				const auto name = std::string_view(variable.Name);
+				if (name != a_name && !name.ends_with(std::string("::") + a_name))
+					continue;
+				Require(variable.StartOffset == a_offset && variable.Size == 4, std::string("Eye Prepass b7 layout mismatch: ") + a_name);
+				return (variable.uFlags & D3D_SVF_USED) != 0;
+			}
+			throw std::runtime_error(std::string("Eye Prepass b7 member missing: ") + a_name);
+		}
+		// A shader with no b7 binding cannot consume any b7 field.
+		return false;
+	}
+
+	void CheckEyeFields(const auto& a_bytecode, bool a_expected, std::uint32_t a_id, const char* a_variant)
+	{
+		const auto check = [&](const char* a_name, UINT a_offset) {
+			const bool used = UsesEyeField(a_bytecode, a_name, a_offset);
+			std::string detail = std::string(a_variant) + " Eye Prepass field " + a_name;
+			detail += " id=" + std::to_string(a_id);
+			detail += " expected=" + std::to_string(a_expected);
+			detail += " used=" + std::to_string(used);
+			Require(used == a_expected, detail);
+		};
+		check("EyeColorAbi", 240);
+		check("EyeLightingAbi", 272);
+		check("EyeReflectionStrength", 284);
 	}
 
 	void CheckSemanticEyePrepass(const Table& a_table, const std::filesystem::path& a_root)
@@ -239,20 +275,14 @@ namespace
 			const auto family = row->source.Family();
 			const auto generic = CompileStage(family, a_root, AllContributions(true), a_table.runtime);
 			const bool native = id == 0x43U;
-			Require(UsesEyeField(generic.bytecode, "EyeColorAbi") == native &&
-						UsesEyeField(generic.bytecode, "EyeLightingAbi") == native &&
-						UsesEyeField(generic.bytecode, "EyeReflectionStrength") == native,
-				"Generic/native Eye Prepass consumer mismatch: " + std::to_string(id));
+			CheckEyeFields(generic.bytecode, native, id, "Generic/native");
 			if (native)
 				continue;
 			ShaderDefineOptions options{ { "F4SRF_MSS_EYE_DRAW", "1" } };
 			if (native_eye::UsesAdditionalAlphaMask(id))
 				options.emplace_back("F4SRF_MSS_EYE_ADDITIONAL_ALPHA_MASK", "1");
 			const auto semantic = CompileStage(family, a_root, AllContributions(true), a_table.runtime, options);
-			Require(UsesEyeField(semantic.bytecode, "EyeColorAbi") &&
-						UsesEyeField(semantic.bytecode, "EyeLightingAbi") &&
-						UsesEyeField(semantic.bytecode, "EyeReflectionStrength"),
-				"Admitted MSS Eye Prepass lost its consumer: " + std::to_string(id));
+			CheckEyeFields(semantic.bytecode, true, id, "MSS");
 			Require(ReflectSignature(generic.bytecode, true) == ReflectSignature(semantic.bytecode, true) &&
 						ReflectSignature(generic.bytecode, false) == ReflectSignature(semantic.bytecode, false),
 				"MSS Eye changed native graphics signature: " + std::to_string(id));
