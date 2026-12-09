@@ -518,7 +518,7 @@ namespace cs::features
 		if (a_view == Preview::kSkinCoverage) {
 			const auto current = _skinPublication.load();
 			const auto* unavailable = _eyePixelExperiment ? "No current RGBA8 Eye preview. Requires active Subsurface Scattering and observed producer binding." :
-			                                              "No current RG8 Skin Coverage. Requires active Subsurface Scattering and a matching prepass.";
+			                                                "No current RG8 Skin Coverage. Requires active Subsurface Scattering and a matching prepass.";
 			if (SelectedPreview() != a_view || !current || !current->generation || current->frame != engine::GetFrameCount())
 				return { .unavailableText = unavailable };
 			auto result = current->preview->GetDebugTexture(unavailable);
