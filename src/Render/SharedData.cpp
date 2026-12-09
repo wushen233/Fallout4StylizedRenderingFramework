@@ -161,6 +161,12 @@ namespace cs::render
 		}
 
 		std::atomic<std::shared_ptr<const HairMaterialColorSettings>> g_hairMaterialColor, g_eyeMaterialColor;
+		struct EyeLightingSettings
+		{
+			float specular;
+			float roughness;
+		};
+		std::atomic<std::shared_ptr<const EyeLightingSettings>> g_eyeLighting;
 
 		void PackFeatures(SubstrateData& a_data)
 		{
@@ -206,6 +212,11 @@ namespace cs::render
 				a_data.fo4.HairColorTint = { hair->tint[0], hair->tint[1], hair->tint[2], 0 };
 			}
 			const auto eye = g_eyeMaterialColor.load(std::memory_order_acquire);
+			if (const auto lighting = g_eyeLighting.load(std::memory_order_acquire)) {
+				a_data.fo4.EyeLightingAbi = 0x454C5431;
+				a_data.fo4.EyeSpecularStrength = lighting->specular;
+				a_data.fo4.EyeRoughnessMultiplier = lighting->roughness;
+			}
 			if (eye && eye->enabled && IsCharacterMaterialColorSupported()) {
 				a_data.fo4.EyeColorAbi = 0x454D4331;
 				a_data.fo4.EyeColorBrightness = eye->brightness;
@@ -570,6 +581,16 @@ namespace cs::render
 	bool SetEyeMaterialColorSettings(const CharacterMaterialColorSettings& a_settings)
 	{
 		return SetMaterialColorSettings(g_eyeMaterialColor, a_settings);
+	}
+
+	bool SetEyeLighting(bool a_enabled, float a_specular, float a_roughness)
+	{
+		if (!IsCharacterMaterialColorSupported() || !(a_specular >= 0.0f && a_specular <= 2.0f) ||
+			!(a_roughness >= 0.25f && a_roughness <= 4.0f))
+			return false;
+		g_eyeLighting.store(a_enabled ? std::make_shared<const EyeLightingSettings>(EyeLightingSettings{ a_specular, a_roughness }) : nullptr,
+			std::memory_order_release);
+		return true;
 	}
 
 	const char* EyeColorBufferRejection(ID3D11DeviceContext* a_context) noexcept

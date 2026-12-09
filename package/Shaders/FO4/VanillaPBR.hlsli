@@ -104,6 +104,16 @@ namespace VanillaPBR
 		if (NdotL <= 0.0 || NdotV <= 0.0)
 			return 0.0;
 		float roughness = Roughness(gloss, directional, wetness, materialClass);
+		float eyeStrength = 1.0;
+		if (IsEye(materialClass) && FO4SharedData::EyeLightingAbi == 0x454C5431 &&
+			FO4SharedData::EyeSpecularStrength >= 0.0 && FO4SharedData::EyeSpecularStrength <= 2.0 &&
+			FO4SharedData::EyeRoughnessMultiplier >= 0.25 && FO4SharedData::EyeRoughnessMultiplier <= 4.0) {
+			eyeStrength = FO4SharedData::EyeSpecularStrength;
+			if (eyeStrength == 0.0)
+				return 0.0;
+			if (FO4SharedData::EyeRoughnessMultiplier != 1.0)
+				roughness = clamp(roughness * FO4SharedData::EyeRoughnessMultiplier, 0.04, 1.0);
+		}
 		// FO4: ineligible classes keep the intensity-masked lobe at base F0.
 		bool masked = !IsEligible(materialClass);
 		float f0 = UseEyeSpecialHandling(materialClass) ? 0.027 :
@@ -115,7 +125,7 @@ namespace VanillaPBR
 		if (masked)
 			specular *= intensity;
 		// FO4: native specular accumulation is not divided by three.
-		return specular * (NdotL * Math::PI);
+		return (specular * (NdotL * Math::PI)) * eyeStrength;
 	}
 
 #ifdef VANILLA_PBR_FULLSCREEN_DEBUG

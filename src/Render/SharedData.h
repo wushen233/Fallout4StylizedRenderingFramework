@@ -59,6 +59,7 @@ namespace cs::render
 	void EnsureSharedDataUpdateInstalled();
 
 	[[nodiscard]] const char* EyeColorBufferRejection(ID3D11DeviceContext* a_context) noexcept;
+	[[nodiscard]] bool SetEyeLighting(bool a_enabled, float a_specular, float a_roughness);
 	void BindSharedData(
 		ID3D11DeviceContext* a_context,
 		engine::ShaderStage a_stage) noexcept;

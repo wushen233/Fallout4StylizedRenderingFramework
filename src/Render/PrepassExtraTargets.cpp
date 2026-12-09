@@ -2325,6 +2325,19 @@ namespace cs::engine
 				}
 				return profileResponse.c_str();
 			}
+			if (params.contains("eyeLighting")) {
+				const auto& input = params["eyeLighting"];
+				if (params.size() != 1 || !input.is_object() || !input.contains("enabled") || !input["enabled"].is_boolean())
+					return R"({"error":"Expected standalone eyeLighting object with boolean enabled"})";
+				for (const auto& [key, value] : input.items()) {
+					if (key != "enabled" && ((key != "specularStrength" && key != "roughnessMultiplier") || !value.is_number()))
+						return R"({"error":"Invalid eyeLighting parameter"})";
+				}
+				if (!render::SetEyeLighting(input["enabled"].get<bool>(), input.value("specularStrength", 1.0f),
+						input.value("roughnessMultiplier", 1.0f)))
+					return R"({"error":"Eye Lighting settings rejected"})";
+				return R"({"accepted":true,"scope":"native-class-254-ggx"})";
+			}
 			const bool eyeRequest = params.contains("eyeMaterial") || params.contains("resetEyeNpr");
 			if (!g_skinLightingLifecycle && !eyeRequest && !params.empty())
 				return R"({"error":"Skin test API is disabled"})";
@@ -2347,6 +2360,7 @@ namespace cs::engine
 					return R"({"error":"Expected standalone resetEyeNpr=true"})";
 				if (!render::SetEyeMaterialColorSettings({}))
 					return R"({"error":"Eye NPR is unsupported on this runtime"})";
+				std::ignore = render::SetEyeLighting(false, 1.0f, 1.0f);
 			}
 			if (params.contains("eyeMaterial") || params.contains("hairMaterial")) {
 				const bool eye = params.contains("eyeMaterial");
