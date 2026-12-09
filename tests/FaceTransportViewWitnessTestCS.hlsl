@@ -150,7 +150,7 @@ SkinProducerTestOutput SkinProducerTestPS()
 
 float4 EyeDirectControlsTestPS(float4 position : SV_Position) : SV_Target0
 {
-	const float2 controls = CharacterEyeDirectControls(TestMaterial, TestSsgiEnabled, TestInverseWidth, TestInverseHeight, 0.25);
+	const float2 controls = CharacterEyeDirectControls(TestMaterial, TestPixelOffset == 1.0, TestSsgiEnabled, TestInverseWidth, TestInverseHeight, 0.25);
 	const float3 scaled = CharacterEyeScaleDirect(float3(0.125, 0.25, 0.5), controls.x);
 	return float4(controls, scaled.x, 0.375);
 }

@@ -134,3 +134,54 @@ consumer requirements and signature equality remain mandatory. This is a
 suspected test lookup defect, not yet a confirmed cause of the CI failure.
 No production shader, selector or ABI change was made. Live deployment is
 held until the corrected consumer gate is verified.
+
+## R3B offline reflection checkpoint — algorithm PASS, visible effect open
+
+The corrected consumer gate passed CI 48312192194 (dev.2295, source
+2b135b4, merge checkout d5e084b, artifact 16292545343). The live session
+qualified reflection-only MSS bind/restore on declared Myrna and Moe and
+preserved combined color response. Live numeric b7 consumption and final
+shared-PS exclusion remain open.
+
+A subsequent OG capture and offline replay identified EID 3591, pixel
+(918,554), PS ResourceId::14612. Native MRT2 RGBA8 is (0,2,36,255), MRT3
+RGBA8 is (103,36,0,255). The native material constant is (2,1,1,0.6) and
+wetness x is 0; the native span selects 1, not zero. MRT2 Pixel History
+identifies EID 3591 as the last reported valid writer. Native rebuild
+matches all six targets. The algorithm-only literal ELT2 replay gives
+MRT2.z codes 36/18/0 for strengths 1/0.25/0, with identical hashes for
+MRT0/1/3/4/5 at the target event. This is a real UNORM encoding result,
+not proof of live b7 consumption or final lighting independence.
+
+Composite 536 and 540 samples are unchanged; EID 9755 consumes MRT2 and
+outputs 540. The reported 200x120 eye ROI has zero changed pixels in
+Composite 540 and final display RT35 for both attenuated cases. The
+other eye sample retains its MRT2.z code 25. Whole-frame differences
+are contaminated by shared PS resource replacement and do not qualify
+production exclusion. No measurable environmental contribution change
+was demonstrated in this sample; zero cube radiance, a branch or
+quantization loss are not individually established. Preserve dev.2295
+as the experimental attenuation baseline; defer positive visual and
+runtime numeric acceptance. No forced reflection floor and no repeat
+capture requested. Evidence files remain private/local.
+
+## R4 generic direct-light consumer foundation
+
+Separate an explicitly qualified semantic Generic eye boolean from the
+native material class in the GGX direct-control helper. Retain the
+original class for F0, Roughness, IsEligible and environment decisions.
+The existing Evaluate entry delegates with false: no production pixel
+identity source, no new class, no MRT format or writer changes. Tests
+exercise a synthetic verified Generic identity with neutral, 0/2,
+roughness endpoints, invalid ABI/parameters and conflicting Skin/253
+class. This tests the control selection and scaling, not GPU ownership
+or actual Generic GGX output. CI pending.
+
+Next qualify a shared pixel identity transport for DFLight and
+DFComposite. Prefer reusing an existing optional semantic sideband
+only if resource lifetime, view and writer coverage (including missing
+outputs, blend, terrain and decals) can be proven. Otherwise evaluate
+a dedicated target with explicit overwrite requirements and measured
+cost. A cleared sideband alone is not final-pixel identity. Do not
+reserve Class 253/254 for Generic, or use a global draw-level flag
+during deferred lighting. Keep unqualified consumers disabled.

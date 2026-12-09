@@ -774,6 +774,18 @@ int main(int a_argc, char** a_argv)
 	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, std::numeric_limits<float>::quiet_NaN(), 1, 0, nativeEyeClass);
 	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 1, std::numeric_limits<float>::infinity(), 0, nativeEyeClass);
 
+	// The test-only boolean represents an independently qualified pixel identity.
+	// No production source of this identity is installed.
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 1, 1, 1, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 0.0f, 0.25f, 0.0f, 0.375f }, 0, 1, 1, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 2.0f, 1.0f, 0.25f, 0.375f }, 2, 4, 1, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 1.0f, 0.0625f, 0.125f, 0.375f }, 1, 0.25f, 1, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, 0, neutralEyeLighting, 0, 4, 1, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 4, 1, skin);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 4, 1, 253.0f / 255.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 3, 1, 1, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 0, 1, 1.0f);
+
 	const auto eyeReflectionCode = compileDrawStage("EyeReflectionEncodedTestPS", "ps_5_0");
 	winrt::com_ptr<ID3D11PixelShader> eyeReflectionPs;
 	assert(SUCCEEDED(device->CreatePixelShader(eyeReflectionCode->GetBufferPointer(), eyeReflectionCode->GetBufferSize(), nullptr, eyeReflectionPs.put())));

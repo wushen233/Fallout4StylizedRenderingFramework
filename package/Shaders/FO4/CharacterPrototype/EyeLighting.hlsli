@@ -9,9 +9,13 @@ bool CharacterNativeEyeClass(float materialClass)
 
 // x: direct lobe strength, y: Evaluate-local roughness. No shared material
 // or reflection inputs are modified. Invalid or neutral settings are identity.
-float2 CharacterEyeDirectControls(float materialClass, uint abi, float strength, float multiplier, float nativeRoughness)
+// verifiedSemanticEye is supplied only by a qualified pixel-identity consumer.
+// It is not inferred from a shader ID, a material class or a draw-level flag.
+// A semantic Generic eye retains its original native class and BRDF inputs.
+float2 CharacterEyeDirectControls(float materialClass, bool verifiedSemanticEye, uint abi, float strength, float multiplier, float nativeRoughness)
 {
-	if (!CharacterNativeEyeClass(materialClass) || abi != 0x454C5432 ||
+	const bool semanticGeneric = verifiedSemanticEye && abs(materialClass * 255.0 - 255.0) < 0.25;
+	if ((!CharacterNativeEyeClass(materialClass) && !semanticGeneric) || abi != 0x454C5432 ||
 		!(strength >= 0.0 && strength <= 2.0) ||
 		!(multiplier >= 0.25 && multiplier <= 4.0))
 		return float2(1.0, nativeRoughness);
