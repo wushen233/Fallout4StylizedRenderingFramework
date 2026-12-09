@@ -155,6 +155,12 @@ float4 EyeDirectControlsTestPS(float4 position : SV_Position) : SV_Target0
 	return float4(controls, scaled.x, 0.375);
 }
 
+float4 EyeReflectionEncodedTestPS(float4 position : SV_Position) : SV_Target0
+{
+	const float encoded = CharacterEyeReflectionEncodedScale(0.25, TestSsgiEnabled, TestInverseWidth);
+	return float4(encoded, encoded * encoded * 50.0, 0.5, 0.375);
+}
+
 Texture2D<float4> TestCharacterLut : register(t74);
 SamplerState TestCharacterLutSampler : register(s7);
 

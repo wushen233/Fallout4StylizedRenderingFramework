@@ -11,7 +11,7 @@ bool CharacterNativeEyeClass(float materialClass)
 // or reflection inputs are modified. Invalid or neutral settings are identity.
 float2 CharacterEyeDirectControls(float materialClass, uint abi, float strength, float multiplier, float nativeRoughness)
 {
-	if (!CharacterNativeEyeClass(materialClass) || abi != 0x454C5431 ||
+	if (!CharacterNativeEyeClass(materialClass) || abi != 0x454C5432 ||
 		!(strength >= 0.0 && strength <= 2.0) ||
 		!(multiplier >= 0.25 && multiplier <= 4.0))
 		return float2(1.0, nativeRoughness);
@@ -21,6 +21,18 @@ float2 CharacterEyeDirectControls(float materialClass, uint abi, float strength,
 float3 CharacterEyeScaleDirect(float3 nativeLobe, float strength)
 {
 	return strength == 1.0 ? nativeLobe : nativeLobe * strength;
+}
+
+// MRT2.z is the native square-root encoded environment amplitude. The
+// observed Composite terms square it and multiply by 50. Attenuation only
+// avoids increasing the native encoded range; 1 is an exact bypass.
+// Call only inside an admitted opaque Eye Prepass permutation.
+float CharacterEyeReflectionEncodedScale(float nativeEncoded, uint abi, float strength)
+{
+	if (abi != 0x454C5432 || !(strength >= 0.0 && strength <= 1.0) ||
+		strength == 1.0 || !isfinite(nativeEncoded) || nativeEncoded < 0.0)
+		return nativeEncoded;
+	return nativeEncoded * sqrt(strength);
 }
 
 #endif

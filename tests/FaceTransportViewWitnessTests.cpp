@@ -758,7 +758,7 @@ int main(int a_argc, char** a_argv)
 	winrt::com_ptr<ID3D11PixelShader> eyeLightingPs;
 	assert(SUCCEEDED(device->CreatePixelShader(eyeLightingCode->GetBufferPointer(), eyeLightingCode->GetBufferSize(), nullptr, eyeLightingPs.put())));
 	context->PSSetShader(eyeLightingPs.get(), nullptr, 0);
-	constexpr UINT eyeLightingAbi = 0x454C5431u;
+	constexpr UINT eyeLightingAbi = 0x454C5432u;
 	constexpr float nativeEyeClass = 254.0f / 255.0f;
 	constexpr std::array neutralEyeLighting{ 1.0f, 0.25f, 0.125f, 0.375f };
 	ambientDraw(adjusted, nullptr, nullptr, 0, neutralEyeLighting, 0, 4, 0, nativeEyeClass);
@@ -773,6 +773,20 @@ int main(int a_argc, char** a_argv)
 	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 0, 0, nativeEyeClass);
 	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, std::numeric_limits<float>::quiet_NaN(), 1, 0, nativeEyeClass);
 	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 1, std::numeric_limits<float>::infinity(), 0, nativeEyeClass);
+
+	const auto eyeReflectionCode = compileDrawStage("EyeReflectionEncodedTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> eyeReflectionPs;
+	assert(SUCCEEDED(device->CreatePixelShader(eyeReflectionCode->GetBufferPointer(), eyeReflectionCode->GetBufferSize(), nullptr, eyeReflectionPs.put())));
+	context->PSSetShader(eyeReflectionPs.get(), nullptr, 0);
+	constexpr std::array nativeReflection{ 0.25f, 3.125f, 0.5f, 0.375f };
+	ambientDraw(adjusted, nullptr, nullptr, 0, nativeReflection, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 0x454C5431u, nativeReflection, 0);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, nativeReflection, 1);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 0.0f, 0.0f, 0.5f, 0.375f }, 0);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 0.125f, 0.78125f, 0.5f, 0.375f }, 0.25f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, nativeReflection, 2);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, nativeReflection, std::numeric_limits<float>::quiet_NaN());
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, nativeReflection, std::numeric_limits<float>::infinity());
 
 	const auto colorCode = compileDrawStage("CharacterColorTestPS", "ps_5_0");
 	winrt::com_ptr<ID3D11PixelShader> colorPs;

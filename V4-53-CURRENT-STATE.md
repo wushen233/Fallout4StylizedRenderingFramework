@@ -68,3 +68,37 @@ neutral button and the combined Eye NPR reset. Disabled settings retain their
 requested slider values but publish no lighting ABI. No persistent settings
 or reflection control is added. MSS generic eye lighting remains blocked on a
 verified pixel identity and overwrite contract. CI and live acceptance pending.
+
+## R2 experimental environment amplitude (source candidate)
+
+The prior OG capture in docs/FACE-SDF-V4-25-MATERIAL.md identifies MRT3
+as the directional DFLight t2 input; DFPrepass auxA.xy carry gloss and
+specular, while the distinct MRT2 material.z stores sqrt(matVal * 0.02).
+DFComposite's material.z / prm.y / material.y (from .yz) is squared and
+scaled by 50 in its environment terms. ISSSLRPrepass names the distinct
+input SSRMaskR_CubeMapG_EnvMapScaleBTex and reads R for SSR admission.
+SSGI Prepare reads gloss from GBufferAmbient (MRT3), not MRT2.z.
+This is a bounded source/capture mapping, not a full live writer audit.
+
+The existing exact Eye Prepass variants now multiply only MRT2.z by
+sqrt(reflectionStrength), with a 0–1 attenuation range, exact neutral
+bypass and invalid-input fallback. It changes the encoded environment
+amplitude, not probe selection, SSR eligibility, Base RGB, MRT3 gloss,
+specular or material class. The downstream weighted environment terms can
+include authored cube, live cube, SSR or SSGI specular; their actual route
+and contribution are unverified. This is not a universal reflection-off
+switch and cannot remove baked texture highlights or direct specular.
+No extra MRT, sampler, mask or render pass is added.
+
+ELT2 (0x454C5432) uses the prior reserved b7 lane at 284; total size remains
+288. Native GGX helper and ABI tests follow the version. Reflection-only
+requests may use existing MSS draw authorization with Color disabled;
+frame publication rejects inconsistent request/ABI state. Exact Record,
+Slot, Fingerprint and native draw qualification remain unchanged. UI and
+Harness share the session request/reset; readback of applied remains null.
+WARP fixture adds eight encoded-amplitude cases including old ABI, neutral,
+zero, fractional strength and invalid inputs. Full shader CI and live
+GBuffer mapping/quantization, visible reflection and exclusion are pending.
+The new control is experimental. Independent direct GGX on Generic MSS
+eyes still needs reliable pixel identity. No Class 253/254 remap or RT6/7
+semantic writer was added.

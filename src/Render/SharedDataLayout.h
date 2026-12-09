@@ -129,10 +129,11 @@ namespace cs::render
 		DirectX::XMFLOAT4 EyeColorTint{ 1, 1, 1, 0 };
 		std::uint32_t EyeLightingAbi = 0;
 		float EyeSpecularStrength = 1.0f, EyeRoughnessMultiplier = 1.0f;
-		std::uint32_t EyeLightingReserved = 0;
+		float EyeReflectionStrength = 1.0f;
 	};
 	static_assert(sizeof(FO4SharedDataCB) == 288);
 	static_assert(offsetof(FO4SharedDataCB, EyeLightingAbi) == 272);
+	static_assert(offsetof(FO4SharedDataCB, EyeReflectionStrength) == 284);
 	static_assert(offsetof(FO4SharedDataCB, EyeColorAbi) == 240);
 	static_assert(offsetof(FO4SharedDataCB, EyeColorTint) == 256);
 	static_assert(offsetof(FO4SharedDataCB, HairColorAbi) == 208);

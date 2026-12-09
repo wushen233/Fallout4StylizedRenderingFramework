@@ -992,7 +992,7 @@ namespace cs::engine
 			return "GenericReplacementMissing";
 		if (!bound->pixelVariant->effectiveDefines.contains("VANILLA_PBR"))
 			return "MissingVanillaPBRDefine";
-		if (const auto* rejection = render::EyeColorBufferRejection(a_context))
+		if (const auto* rejection = render::EyeSemanticBufferRejection(a_context))
 			return rejection;
 		winrt::com_ptr<ID3D11ClassInstance> instance;
 		UINT count = 1;

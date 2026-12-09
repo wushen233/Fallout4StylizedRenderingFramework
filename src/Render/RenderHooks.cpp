@@ -722,9 +722,11 @@ namespace cs::engine
 			std::size_t a_slot = 0, unsigned a_ordinal = 0)
 		{
 			const auto settings = render::GetEyeMaterialColorSettings();
+			const auto lighting = render::GetEyeLightingSettings();
 			struct Trace
 			{
 				render::CharacterMaterialColorSettings settings{};
+				render::EyeLightingSettings lighting{};
 				unsigned revision = 0;
 				unsigned remaining = 0;
 				const char* last = nullptr;
@@ -732,8 +734,9 @@ namespace cs::engine
 			thread_local Trace trace;
 			if (!trace.revision || settings.enabled != trace.settings.enabled ||
 				settings.brightness != trace.settings.brightness || settings.saturation != trace.settings.saturation ||
-				settings.tint != trace.settings.tint) {
+				settings.tint != trace.settings.tint || lighting != trace.lighting) {
 				trace.settings = settings;
+				trace.lighting = lighting;
 				++trace.revision;
 				trace.remaining = 12;
 				trace.last = nullptr;
@@ -742,9 +745,9 @@ namespace cs::engine
 				return;
 			--trace.remaining;
 			trace.last = a_result;
-			L->info("Semantic Eye selector: revision={} enabled={} brightness={} saturation={} tint={},{},{} previous_route={} result={} actual_record_witness={} record={} slot={} ordinal={}",
+			L->info("Semantic Eye selector: revision={} enabled={} brightness={} saturation={} tint={},{},{} lighting_enabled={} reflection={} previous_route={} result={} actual_record_witness={} record={} slot={} ordinal={}",
 				trace.revision, settings.enabled, settings.brightness, settings.saturation,
-				settings.tint[0], settings.tint[1], settings.tint[2], a_previousRoute, a_result,
+				settings.tint[0], settings.tint[1], settings.tint[2], lighting.enabled, lighting.reflectionStrength, a_previousRoute, a_result,
 				a_record != nullptr, a_record, a_slot, a_ordinal);
 		}
 
@@ -877,7 +880,7 @@ namespace cs::engine
 						L->info("Command buffer Eye record: actual_record_witness=true actual_slot_witness=true record={} slot={} ordinal={} fingerprint_matched=true native_pixel={}",
 							a_record, a_slot, actualSlot, mapping->nativePixel);
 					}
-					if (SemanticDynamicEyeEnabled() && render::GetEyeMaterialColorSettings().enabled)
+					if (SemanticDynamicEyeEnabled() && render::IsEyeSemanticDrawRequested())
 						semanticEye.Bind(a_context, mapping->nativePixel, a_record, a_slot, actualSlot);
 					else
 						TraceSemanticEyeSelector(SemanticDynamicEyeEnabled() ? "Disabled" : "DynamicDisabled", static_cast<unsigned>(DrawRoute::kCommandBuffer));
@@ -986,7 +989,7 @@ namespace cs::engine
 							L->info("Semantic pass flush: pass={} source={:#x} expected_final={} context={} ps={}",
 								static_cast<const void*>(t_semanticDynamicWitness), source, source == entry + 0x7E,
 								static_cast<void*>(context), static_cast<void*>(shader.get()));
-						if (!SemanticDynamicEyeEnabled() || !render::GetEyeMaterialColorSettings().enabled)
+						if (!SemanticDynamicEyeEnabled() || !render::IsEyeSemanticDrawRequested())
 							TraceSemanticEyeSelector("Disabled", t_semanticPreviousRoute);
 						else if (!t_semanticEyeShader)
 							TraceSemanticEyeSelector(t_semanticPreviousRoute ? "NestedRoute" : "MissingEyeScope", t_semanticPreviousRoute);

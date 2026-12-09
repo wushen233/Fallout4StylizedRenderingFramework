@@ -144,10 +144,11 @@ namespace cs::features
 					eye = { .enabled = true };
 				const auto lightingBefore = render::GetEyeLightingSettings();
 				auto lighting = lightingBefore;
-				dmui::ui::Text("%s", "Experimental: native Class 254, direct GGX only. Generic MSS eyes and reflections are not supported.");
-				ui::EditSetting({ "eye-lighting-enable", { .label = "Eye Direct GGX" } }, lighting.enabled, false);
+				dmui::ui::Text("%s", "Experimental: direct GGX controls require native Class 254. Reflection attenuation uses admitted opaque Eye Prepass.");
+				ui::EditSetting({ "eye-lighting-enable", { .label = "Eye Lighting" } }, lighting.enabled, false);
 				ui::EditSetting({ "eye-lighting-specular", { .label = "Eye Specular Strength" } }, lighting.specularStrength, 1.0f, settings::Range{ 0.0f, 2.0f });
 				ui::EditSetting({ "eye-lighting-roughness", { .label = "Eye Roughness Multiplier" } }, lighting.roughnessMultiplier, 1.0f, settings::Range{ 0.25f, 4.0f });
+				ui::EditSetting({ "eye-lighting-reflection", { .label = "Eye Environment Reflection Strength (experimental)" } }, lighting.reflectionStrength, 1.0f, settings::Range{ 0.0f, 1.0f });
 				if (dmui::ui::Button("Eye Lighting Neutral"))
 					lighting = { .enabled = true };
 				if (dmui::ui::Button("Reset Eye NPR")) {
@@ -157,7 +158,7 @@ namespace cs::features
 				if (eye != before)
 					render::SetEyeMaterialColorSettings(eye);
 				if (lighting != lightingBefore)
-					std::ignore = render::SetEyeLighting(lighting.enabled, lighting.specularStrength, lighting.roughnessMultiplier);
+					std::ignore = render::SetEyeLighting(lighting.enabled, lighting.specularStrength, lighting.roughnessMultiplier, lighting.reflectionStrength);
 			}
 		}
 	}

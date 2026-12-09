@@ -151,6 +151,9 @@
 #		define F4SRF_MSS_EYE_COLOR
 #		include "FO4/CharacterPrototype/CharacterColor.hlsli"
 #	endif
+#	if defined(F4SRF_EYE_MATERIAL_COLOR) || defined(F4SRF_MSS_EYE_COLOR)
+#		include "FO4/CharacterPrototype/EyeLighting.hlsli"
+#	endif
 #	if defined(FACE_SDF)
 #		include "FO4/FaceSDF/Prepass.hlsli"
 #	endif
@@ -1690,6 +1693,10 @@ struct PS_OUTPUT
 #	elif defined(F4SRF_MSS_EYE_COLOR)
 	output.albedo.xyz = CharacterEyeMaterialColor(output.albedo.xyz, FO4SharedData::EyeColorAbi,
 		FO4SharedData::EyeColorBrightness, FO4SharedData::EyeColorSaturation, FO4SharedData::EyeColorTint.rgb);
+#	endif
+#	if defined(F4SRF_EYE_MATERIAL_COLOR) || defined(F4SRF_MSS_EYE_COLOR)
+	output.material.z = CharacterEyeReflectionEncodedScale(output.material.z, FO4SharedData::EyeLightingAbi,
+		FO4SharedData::EyeReflectionStrength);
 #	endif
 
 #	if PREPASS_MOTION_VECTOR

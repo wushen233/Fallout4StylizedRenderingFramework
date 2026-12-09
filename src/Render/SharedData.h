@@ -58,15 +58,16 @@ namespace cs::render
 	// startup thread only
 	void EnsureSharedDataUpdateInstalled();
 
-	[[nodiscard]] const char* EyeColorBufferRejection(ID3D11DeviceContext* a_context) noexcept;
+	[[nodiscard]] const char* EyeSemanticBufferRejection(ID3D11DeviceContext* a_context) noexcept;
 	struct EyeLightingSettings
 	{
 		bool enabled{};
-		float specularStrength{ 1 }, roughnessMultiplier{ 1 };
+		float specularStrength{ 1 }, roughnessMultiplier{ 1 }, reflectionStrength{ 1 };
 		bool operator==(const EyeLightingSettings&) const = default;
 	};
 	[[nodiscard]] EyeLightingSettings GetEyeLightingSettings() noexcept;
-	[[nodiscard]] bool SetEyeLighting(bool a_enabled, float a_specular, float a_roughness);
+	[[nodiscard]] bool SetEyeLighting(bool a_enabled, float a_specular, float a_roughness, float a_reflection = 1.0f);
+	[[nodiscard]] bool IsEyeSemanticDrawRequested() noexcept;
 	void BindSharedData(
 		ID3D11DeviceContext* a_context,
 		engine::ShaderStage a_stage) noexcept;

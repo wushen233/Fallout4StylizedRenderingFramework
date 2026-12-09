@@ -2330,13 +2330,13 @@ namespace cs::engine
 				if (params.size() != 1 || !input.is_object() || !input.contains("enabled") || !input["enabled"].is_boolean())
 					return R"({"error":"Expected standalone eyeLighting object with boolean enabled"})";
 				for (const auto& [key, value] : input.items()) {
-					if (key != "enabled" && ((key != "specularStrength" && key != "roughnessMultiplier") || !value.is_number()))
+					if (key != "enabled" && ((key != "specularStrength" && key != "roughnessMultiplier" && key != "reflectionStrength") || !value.is_number()))
 						return R"({"error":"Invalid eyeLighting parameter"})";
 				}
 				if (!render::SetEyeLighting(input["enabled"].get<bool>(), input.value("specularStrength", 1.0f),
-						input.value("roughnessMultiplier", 1.0f)))
+						input.value("roughnessMultiplier", 1.0f), input.value("reflectionStrength", 1.0f)))
 					return R"({"error":"Eye Lighting settings rejected"})";
-				return R"({"accepted":true,"scope":"native-class-254-ggx"})";
+				return R"({"accepted":true,"scope":"native-class-254-ggx","reflectionScope":"opaque-eye-prepass-environment-amplitude-experimental","applied":null})";
 			}
 			const bool eyeRequest = params.contains("eyeMaterial") || params.contains("resetEyeNpr");
 			if (!g_skinLightingLifecycle && !eyeRequest && !params.empty())
@@ -2471,7 +2471,11 @@ namespace cs::engine
 			const auto hair = GetHairPreviewSettings();
 			const auto material = render::GetHairMaterialColorSettings();
 			const auto eye = render::GetEyeMaterialColorSettings();
+			const auto eyeLighting = render::GetEyeLightingSettings();
 			response = Json{
+				{ "eyeLighting", { { "enabled", eyeLighting.enabled }, { "specularStrength", eyeLighting.specularStrength },
+									 { "roughnessMultiplier", eyeLighting.roughnessMultiplier }, { "reflectionStrength", eyeLighting.reflectionStrength },
+									 { "applied", nullptr } } },
 				{ "eyeMaterial", { { "enabled", eye.enabled }, { "requested", eye.enabled },
 									 { "runtimeSupported", render::IsCharacterMaterialColorSupported() }, { "applied", nullptr }, { "brightness", eye.brightness }, { "saturation", eye.saturation }, { "tint", eye.tint } } },
 				{ "hairMaterial", { { "enabled", material.enabled }, { "brightness", material.brightness },

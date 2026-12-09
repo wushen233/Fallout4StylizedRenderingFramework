@@ -208,9 +208,10 @@ namespace cs::render
 			}
 			const auto eye = g_eyeMaterialColor.load(std::memory_order_acquire);
 			if (const auto lighting = g_eyeLighting.load(std::memory_order_acquire); lighting && lighting->enabled && IsCharacterMaterialColorSupported()) {
-				a_data.fo4.EyeLightingAbi = 0x454C5431;
+				a_data.fo4.EyeLightingAbi = 0x454C5432;
 				a_data.fo4.EyeSpecularStrength = lighting->specularStrength;
 				a_data.fo4.EyeRoughnessMultiplier = lighting->roughnessMultiplier;
+				a_data.fo4.EyeReflectionStrength = lighting->reflectionStrength;
 			}
 			if (eye && eye->enabled && IsCharacterMaterialColorSupported()) {
 				a_data.fo4.EyeColorAbi = 0x454D4331;
@@ -584,17 +585,23 @@ namespace cs::render
 		return settings ? *settings : EyeLightingSettings{};
 	}
 
-	bool SetEyeLighting(bool a_enabled, float a_specular, float a_roughness)
+	bool SetEyeLighting(bool a_enabled, float a_specular, float a_roughness, float a_reflection)
 	{
 		if (!IsCharacterMaterialColorSupported() || !(a_specular >= 0.0f && a_specular <= 2.0f) ||
-			!(a_roughness >= 0.25f && a_roughness <= 4.0f))
+			!(a_roughness >= 0.25f && a_roughness <= 4.0f) || !(a_reflection >= 0.0f && a_reflection <= 1.0f))
 			return false;
-		g_eyeLighting.store(std::make_shared<const EyeLightingSettings>(EyeLightingSettings{ a_enabled, a_specular, a_roughness }),
+		g_eyeLighting.store(std::make_shared<const EyeLightingSettings>(EyeLightingSettings{ a_enabled, a_specular, a_roughness, a_reflection }),
 			std::memory_order_release);
 		return true;
 	}
 
-	const char* EyeColorBufferRejection(ID3D11DeviceContext* a_context) noexcept
+	bool IsEyeSemanticDrawRequested() noexcept
+	{
+		const auto lighting = GetEyeLightingSettings();
+		return GetEyeMaterialColorSettings().enabled || (lighting.enabled && lighting.reflectionStrength != 1.0f);
+	}
+
+	const char* EyeSemanticBufferRejection(ID3D11DeviceContext* a_context) noexcept
 	{
 		const auto& state = GetSubstrateState();
 		const auto* graphics = engine::GetGraphicsState();
@@ -602,8 +609,16 @@ namespace cs::render
 			return "SharedDataNotReady";
 		if (state.lastFrame.load(std::memory_order_relaxed) != graphics->frameCount)
 			return "SharedDataFrameMismatch";
-		if (state.fo4.EyeColorAbi != 0x454D4331)
-			return "EyeAbiInvalid";
+		const auto color = GetEyeMaterialColorSettings();
+		const auto lighting = GetEyeLightingSettings();
+		const bool reflectionRequested = lighting.enabled && lighting.reflectionStrength != 1.0f;
+		const bool publishedColor = state.fo4.EyeColorAbi == 0x454D4331;
+		const bool publishedReflection = state.fo4.EyeLightingAbi == 0x454C5432 && state.fo4.EyeReflectionStrength != 1.0f;
+		if (!color.enabled && !reflectionRequested)
+			return "EyeRequestDisabled";
+		if (color.enabled != publishedColor || reflectionRequested != publishedReflection ||
+			(reflectionRequested && state.fo4.EyeReflectionStrength != lighting.reflectionStrength))
+			return "EyeRequestPublicationMismatch";
 		winrt::com_ptr<ID3D11Buffer> bound;
 		a_context->PSGetConstantBuffers(kFO4SharedDataSlot, 1, bound.put());
 		if (!bound)
