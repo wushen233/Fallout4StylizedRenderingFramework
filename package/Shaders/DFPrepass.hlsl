@@ -154,6 +154,9 @@
 #	if defined(F4SRF_EYE_MATERIAL_COLOR) || defined(F4SRF_MSS_EYE_COLOR)
 #		include "FO4/CharacterPrototype/EyeLighting.hlsli"
 #	endif
+#	if defined(F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE) && defined(OG) && defined(SUBSURFACE_SCATTERING)
+#		include "FO4/CharacterPrototype/SemanticEyePixel.hlsli"
+#	endif
 #	if defined(FACE_SDF)
 #		include "FO4/FaceSDF/Prepass.hlsli"
 #	endif
@@ -1771,6 +1774,13 @@ struct PS_OUTPUT
 		output.sssProfile = float4(sssProfile, 0, 0, output.albedo.w);
 #		else
 		output.sssProfile = float4(sssProfile, 0, 0, 1);
+#		endif
+#		if defined(F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE) && defined(OG)
+#			if defined(F4SRF_MSS_EYE_COLOR)
+		output.sssProfile = CharacterPackSemanticEye(output.sssProfile, true);
+#			else
+		output.sssProfile = CharacterPackSemanticEye(output.sssProfile, false);
+#			endif
 #		endif
 #	endif
 #	if defined(FO4_TERRAIN_BLENDING)

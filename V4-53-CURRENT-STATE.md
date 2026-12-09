@@ -185,3 +185,28 @@ a dedicated target with explicit overwrite requirements and measured
 cost. A cleared sideband alone is not final-pixel identity. Do not
 reserve Class 253/254 for Generic, or use a global draw-level flag
 during deferred lighting. Keep unqualified consumers disabled.
+
+## R4A RT7 candidate — compile/WARP only
+
+The existing RT7 is R8 for SSS and experimental RG8 for skin coverage;
+RT6 G/B are occupied by Face SDF. The candidate extends RT7 to RGBA8:
+R native SSS, G existing skin coverage, B binary semantic Generic Eye,
+A unchanged source blend alpha. Only the existing admitted MSS variant
+can emit 1; ordinary Prepass writes 0. The isolated prototype option
+F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE is compiled by the OG corpus test,
+not registered or enabled at runtime. No allocation or consumer binding
+is installed. No production shader cache option changes.
+
+The receiver uses exact unfiltered Load, checked active/allocation
+extents and an external publication certification gate. It does not
+infer identity from Class 255. The WARP fixture exercises actual RGBA8
+writes, occluded and discarded fragments, equal-depth overwrite,
+nearer overwrite, fractional rejection, missing SRV and masked-B
+stale-marker counterexample. The latter deliberately shows why a
+positive marker cannot certify final ownership; the receiver returns
+native only when the independent publication gate is false. Existing
+Skin/Face contracts are not promoted to verified by this fixture.
+CI pending. Raw render target growth relative to R8 is 5.93 MiB at
+1080p (3.96 MiB relative to RG8), no new allocation in default builds.
+Actual writer, blend, late-decal, view/lease, consumer-slot and
+performance qualification remain open before runtime enablement.

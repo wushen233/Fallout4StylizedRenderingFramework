@@ -1229,6 +1229,102 @@ int main(int a_argc, char** a_argv)
 	drawSkin(26, 0.7f, false, 173, 0);    // Blended FACE + EYE remains excluded.
 	context->OMSetDepthStencilState(nullptr, 0);
 
+	// Isolated RT7 RGBA8 semantic candidate. Read through the actual eye
+	// control helper; a marker alone is insufficient to authorize a pixel.
+	const auto semanticProducerCode = compileDrawStage("SemanticEyePayloadTestPS", "ps_5_0");
+	const auto semanticReceiverCode = compileDrawStage("SemanticEyeReceiverTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> semanticProducer, semanticReceiver;
+	assert(SUCCEEDED(device->CreatePixelShader(semanticProducerCode->GetBufferPointer(), semanticProducerCode->GetBufferSize(), nullptr, semanticProducer.put())));
+	assert(SUCCEEDED(device->CreatePixelShader(semanticReceiverCode->GetBufferPointer(), semanticReceiverCode->GetBufferSize(), nullptr, semanticReceiver.put())));
+	D3D11_TEXTURE2D_DESC semanticDesc{};
+	semanticDesc.Width = 2;
+	semanticDesc.Height = semanticDesc.MipLevels = semanticDesc.ArraySize = semanticDesc.SampleDesc.Count = 1;
+	semanticDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	semanticDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	winrt::com_ptr<ID3D11Texture2D> semanticTarget, semanticReadback;
+	winrt::com_ptr<ID3D11RenderTargetView> semanticRtv;
+	winrt::com_ptr<ID3D11ShaderResourceView> semanticSrv;
+	assert(SUCCEEDED(device->CreateTexture2D(&semanticDesc, nullptr, semanticTarget.put())));
+	assert(SUCCEEDED(device->CreateRenderTargetView(semanticTarget.get(), nullptr, semanticRtv.put())));
+	assert(SUCCEEDED(device->CreateShaderResourceView(semanticTarget.get(), nullptr, semanticSrv.put())));
+	semanticDesc.Usage = D3D11_USAGE_STAGING;
+	semanticDesc.BindFlags = 0;
+	semanticDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	assert(SUCCEEDED(device->CreateTexture2D(&semanticDesc, nullptr, semanticReadback.put())));
+	D3D11_BLEND_DESC missingBlueDesc{};
+	auto& missingBlueTarget = missingBlueDesc.RenderTarget[0];
+	missingBlueTarget.SrcBlend = missingBlueTarget.SrcBlendAlpha = D3D11_BLEND_ONE;
+	missingBlueTarget.DestBlend = missingBlueTarget.DestBlendAlpha = D3D11_BLEND_ZERO;
+	missingBlueTarget.BlendOp = missingBlueTarget.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+	missingBlueTarget.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_ALPHA;
+	winrt::com_ptr<ID3D11BlendState> missingBlue;
+	assert(SUCCEEDED(device->CreateBlendState(&missingBlueDesc, missingBlue.put())));
+	const auto produceSemantic = [&](bool a_eye, float a_depth, bool a_discard, bool a_missingBlue, std::uint8_t a_expectedBlue) {
+		values.mode = a_discard ? 3u : 0u;
+		values.produced = a_eye ? 1u : 0u;
+		values.depth = a_depth;
+		values.visibility = 173.0f / 255.0f;
+		values.geometry = 1.0f;
+		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
+		auto* view = semanticRtv.get();
+		context->OMSetDepthStencilState(equalDepth.get(), 0);
+		context->OMSetBlendState(a_missingBlue ? missingBlue.get() : nullptr, nullptr, 0xFFFFFFFFu);
+		context->OMSetRenderTargets(1, &view, ownershipDsv.get());
+		context->PSSetShader(semanticProducer.get(), nullptr, 0);
+		context->Draw(3, 0);
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+		context->OMSetDepthStencilState(nullptr, 0);
+		context->CopyResource(semanticReadback.get(), semanticTarget.get());
+		D3D11_MAPPED_SUBRESOURCE mapping{};
+		assert(SUCCEEDED(context->Map(semanticReadback.get(), 0, D3D11_MAP_READ, 0, &mapping)));
+		const auto* bytes = static_cast<const std::uint8_t*>(mapping.pData);
+		assert(bytes[0] == 173 && bytes[1] == 255 && bytes[2] == a_expectedBlue && bytes[3] == 255);
+		context->Unmap(semanticReadback.get(), 0);
+	};
+	const std::array<float, 4> semanticNative{ 1.0f, 0.25f, 0.125f, 0.375f };
+	const std::array<float, 4> semanticActive{ 0.0f, 1.0f, 0.0f, 0.375f };
+	const auto consumeSemantic = [&](bool a_certified, const auto& a_expected, float a_offset = 0, bool a_resource = true) {
+		values.mode = a_certified ? 1u : 0u;
+		values.offset = a_offset;
+		values.active = { 1, 1 };
+		values.allocation = { 2, 1 };
+		values.face = 0;
+		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
+		auto* view = a_resource ? semanticSrv.get() : nullptr;
+		context->PSSetShaderResources(75, 1, &view);
+		context->PSSetShader(semanticReceiver.get(), nullptr, 0);
+		draw(a_expected);
+		view = nullptr;
+		context->PSSetShaderResources(75, 1, &view);
+	};
+	context->ClearRenderTargetView(semanticRtv.get(), clearOwnership);
+	context->ClearDepthStencilView(ownershipDsv.get(), D3D11_CLEAR_DEPTH, 0, 0);
+	consumeSemantic(true, semanticNative);
+	produceSemantic(true, 0.6f, false, false, 255);
+	consumeSemantic(true, semanticActive);
+	consumeSemantic(false, semanticNative);
+	consumeSemantic(true, semanticNative, 1);
+	consumeSemantic(true, semanticNative, 0, false);
+	produceSemantic(false, 0.4f, false, false, 255);
+	consumeSemantic(true, semanticActive);
+	produceSemantic(false, 0.8f, true, false, 255);
+	consumeSemantic(true, semanticActive);
+	produceSemantic(false, 0.6f, false, false, 0);
+	consumeSemantic(true, semanticNative);
+	produceSemantic(true, 0.7f, false, false, 255);
+	produceSemantic(false, 0.8f, false, true, 255);
+	// A winning writer with a masked B lane leaves a stale marker. Only
+	// an independently vetoed publication makes the consumer safe.
+	consumeSemantic(true, semanticActive);
+	consumeSemantic(false, semanticNative);
+	produceSemantic(false, 0.9f, false, false, 0);
+	consumeSemantic(true, semanticNative);
+	const float fractionalSemantic[4]{ 0, 0, 0.5f, 1 };
+	context->ClearRenderTargetView(semanticRtv.get(), fractionalSemantic);
+	consumeSemantic(true, semanticNative);
+	context->ClearDepthStencilView(ownershipDsv.get(), D3D11_CLEAR_DEPTH, 0, 0);
+
 	// Run the shipped Face Coverage control on an oversized captured-style
 	// source and an independently sized active-region output.
 	const auto coveragePath = shaderPath.parent_path().parent_path() / "package/Shaders/FO4/FaceSDF/CoverageDebugCS.hlsl";

@@ -146,7 +146,28 @@ SkinProducerTestOutput SkinProducerTestPS()
 #include "../package/Shaders/FO4/CharacterPrototype/CharacterColor.hlsli"
 
 #include "../package/Shaders/FO4/CharacterPrototype/EyeLighting.hlsli"
+#include "../package/Shaders/FO4/CharacterPrototype/SemanticEyePixel.hlsli"
 #include "EyeMatCapPrototype.hlsli"
+
+SkinProducerTestOutput SemanticEyePayloadTestPS()
+{
+	if (PrototypeMode == 3)
+		discard;
+	SkinProducerTestOutput output;
+	output.profile = CharacterPackSemanticEye(float4(PrototypeVisibility, PrototypeGeometryWeight, 0, 1), PrototypeProducedToken == 1);
+	output.depth = PrototypeProducerDepth;
+	return output;
+}
+
+Texture2D<float4> SemanticEyeFixturePayload : register(t75);
+
+float4 SemanticEyeReceiverTestPS(float4 position : SV_Position) : SV_Target0
+{
+	const bool eye = CharacterReadSemanticEye(SemanticEyeFixturePayload, position.xy + float2(PrototypeSampleOffset, 0),
+		PrototypeActive, PrototypeAllocation, PrototypeMode == 1 && PrototypeFaceOwner == 0);
+	const float2 controls = CharacterEyeDirectControls(1.0, eye, 0x454C5432, 0.0, 4.0, 0.25);
+	return float4(controls, CharacterEyeScaleDirect(float3(0.125, 0.125, 0.125), controls.x).x, 0.375);
+}
 
 float4 EyeDirectControlsTestPS(float4 position : SV_Position) : SV_Target0
 {

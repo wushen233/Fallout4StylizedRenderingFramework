@@ -283,6 +283,18 @@ namespace
 				options.emplace_back("F4SRF_MSS_EYE_ADDITIONAL_ALPHA_MASK", "1");
 			const auto semantic = CompileStage(family, a_root, AllContributions(true), a_table.runtime, options);
 			CheckEyeFields(semantic.bytecode, true, id, "MSS");
+			// Compile the opt-in RT7 B producer against actual admitted permutations.
+			// No runtime registration adds this option.
+			options.emplace_back("F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE", "1");
+			const auto payload = CompileStage(family, a_root, AllContributions(true), a_table.runtime, options);
+			const auto payloadSignature = ReflectSignature(payload.bytecode, false);
+			Require(std::ranges::any_of(payloadSignature, [](const auto& a_parameter) {
+				return std::get<2>(a_parameter) == 7 && std::get<3>(a_parameter) == 15;
+			}), "RT7 prototype output missing");
+			Require(payloadSignature == ReflectSignature(semantic.bytecode, false), "RT7 prototype changed graphics outputs");
+			const ShaderDefineOptions ordinaryOptions{ { "F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE", "1" } };
+			const auto ordinaryPayload = CompileStage(family, a_root, AllContributions(true), a_table.runtime, ordinaryOptions);
+			Require(ReflectSignature(ordinaryPayload.bytecode, false) == ReflectSignature(generic.bytecode, false), "Ordinary RT7 prototype changed graphics outputs");
 			Require(ReflectSignature(generic.bytecode, true) == ReflectSignature(semantic.bytecode, true) &&
 						ReflectSignature(generic.bytecode, false) == ReflectSignature(semantic.bytecode, false),
 				"MSS Eye changed native graphics signature: " + std::to_string(id));
