@@ -1695,8 +1695,8 @@ struct PS_OUTPUT
 		FO4SharedData::EyeColorBrightness, FO4SharedData::EyeColorSaturation, FO4SharedData::EyeColorTint.rgb);
 #	endif
 #	if defined(F4SRF_EYE_MATERIAL_COLOR) || defined(F4SRF_MSS_EYE_COLOR)
-	output.material.z = CharacterEyeReflectionEncodedScale(output.material.z, FO4SharedData::EyeLightingAbi,
-		FO4SharedData::EyeReflectionStrength);
+		output.material.z = CharacterEyeReflectionEncodedScale(output.material.z, FO4SharedData::EyeLightingAbi,
+			FO4SharedData::EyeReflectionStrength);
 #	endif
 
 #	if PREPASS_MOTION_VECTOR
