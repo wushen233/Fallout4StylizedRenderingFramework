@@ -4,8 +4,8 @@
 #include "Common/BRDF.hlsli"
 #include "Common/Color.hlsli"
 #include "Common/Shading.hlsli"
-#include "FO4/FO4ShaderData.hlsli"
 #include "FO4/CharacterPrototype/EyeLighting.hlsli"
+#include "FO4/FO4ShaderData.hlsli"
 
 namespace VanillaPBR
 {

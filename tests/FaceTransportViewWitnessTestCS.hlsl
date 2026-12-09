@@ -145,8 +145,8 @@ SkinProducerTestOutput SkinProducerTestPS()
 
 #include "../package/Shaders/FO4/CharacterPrototype/CharacterColor.hlsli"
 
-#include "EyeMatCapPrototype.hlsli"
 #include "../package/Shaders/FO4/CharacterPrototype/EyeLighting.hlsli"
+#include "EyeMatCapPrototype.hlsli"
 
 float4 EyeDirectControlsTestPS(float4 position : SV_Position) : SV_Target0
 {
