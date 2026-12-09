@@ -365,9 +365,9 @@ namespace cs::engine
 				a_entry.rgbaFallback = false;
 				++a_entry.resourceGeneration;
 				if (a_entry.target.coveragePreview)
-					L->info("Skin Coverage RT7: requested=RG8_UNORM actual_format={} extent={}x{} generation={} reason={}",
-						static_cast<unsigned>(texture->desc.Format), texture->desc.Width, texture->desc.Height,
-						a_entry.resourceGeneration, useExperiment ? "none" : "base_format_fallback");
+					L->info("Coverage RT7: semantic_eye={} requested_format={} actual_format={} extent={}x{} generation={} reason={}",
+						a_entry.target.semanticEyePreview, static_cast<unsigned>(experimentalFormat), static_cast<unsigned>(texture->desc.Format),
+						texture->desc.Width, texture->desc.Height, a_entry.resourceGeneration, useExperiment ? "none" : "base_format_fallback");
 				a_entry.published = false;
 				a_entry.consumerEligible = false;
 				return true;
@@ -441,7 +441,7 @@ namespace cs::engine
 				entry.prepassContextIdentity = 0;
 				entry.skinDecalBoundary = false;
 				entry.skinLightingVeto = SkinLightingVeto::kProducerUnavailable;
-				if (entry.target.coveragePreview)
+				if (entry.target.coveragePreview && !entry.target.semanticEyePreview)
 					g_skinLightingUiVeto.store(SkinLightingVeto::kProducerUnavailable, std::memory_order_release);
 				if (entry.target.coveragePreview)
 					render::RunRenderCallback(entry.owner, "Invalidate experimental coverage", [&] {
@@ -629,10 +629,13 @@ namespace cs::engine
 				});
 			}
 			for (auto& entry : g_entries) {
+				const bool eye = entry.target.semanticEyePreview;
+				const auto format = eye ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R8G8_UNORM;
+				const auto* producerDefine = eye ? "F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE" : "F4SRF_SKIN_PRODUCER_ISOLATED";
 				if (!entry.target.coveragePreview || !entry.ready || !entry.writing || entry.bindingConfirmed ||
-					entry.texture->desc.Format != DXGI_FORMAT_R8G8_UNORM ||
+					entry.texture->desc.Format != format ||
 					reinterpret_cast<std::uintptr_t>(a_context) != entry.prepassContextIdentity ||
-					!ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kDeferredPrepass, "F4SRF_SKIN_PRODUCER_ISOLATED"))
+					!ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kDeferredPrepass, producerDefine))
 					continue;
 				std::array<ID3D11RenderTargetView*, kMaxRenderTargets> targets{};
 				a_context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), nullptr);
@@ -643,9 +646,10 @@ namespace cs::engine
 				if (blend)
 					blend->GetDesc(&blendDesc);
 				const auto& slot = blendDesc.RenderTarget[blendDesc.IndependentBlendEnable ? entry.target.rtvSlot : 0];
+				const auto writeMask = eye ? D3D11_COLOR_WRITE_ENABLE_BLUE : D3D11_COLOR_WRITE_ENABLE_GREEN;
 				entry.bindingConfirmed = targets[entry.target.rtvSlot] == entry.texture->rtv.get() && (sampleMask & 1) &&
-				                         (!blend || (!slot.BlendEnable && (slot.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_GREEN)));
-				if (entry.bindingConfirmed && g_skinLightingLifecycle && t_skinView.phase == SkinPhase::kWriting &&
+				                         (!blend || (!slot.BlendEnable && (slot.RenderTargetWriteMask & writeMask)));
+				if (!eye && entry.bindingConfirmed && g_skinLightingLifecycle && t_skinView.phase == SkinPhase::kWriting &&
 					t_skinView.context == a_context) {
 					const auto& desc = entry.texture->desc;
 					t_skinView.producer = face_transport::ReadProducerWitness(a_context, desc.Width, desc.Height, t_skinView.epoch);
@@ -730,6 +734,16 @@ namespace cs::engine
 				                     entry.bindingConfirmed && entry.texture && entry.device == GetDevice() &&
 				                     entry.resourceGeneration == entry.beginResourceGeneration &&
 				                     reinterpret_cast<std::uintptr_t>(context) == entry.prepassContextIdentity;
+				if (entry.target.semanticEyePreview) {
+					const bool rawReady = current && entry.texture->desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM;
+					if (entry.producerActive)
+						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye raw RT7 publication: frame={} generation={} raw_ready={} final_ownership=false lighting_authorized=false",
+							entry.frameSerial, entry.resourceGeneration, rawReady);
+					render::RunRenderCallback(entry.owner, "MSS Eye raw coverage", [&] {
+						entry.target.coveragePreview(rawReady ? entry.texture->srv.get() : nullptr, entry.frameSerial, entry.resourceGeneration);
+					});
+					continue;
+				}
 				if (g_skinLightingLifecycle && current && !t_skinView.nested && t_skinView.phase == SkinPhase::kWriting &&
 					t_skinView.context == context && t_skinView.frame == entry.frameSerial &&
 					entry.texture->desc.Format == DXGI_FORMAT_R8G8_UNORM) {
@@ -1534,7 +1548,7 @@ namespace cs::engine
 	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept
 	{
 		for (auto& entry : g_entries) {
-			if (entry.target.coveragePreview && entry.writing && a_event == face_transport::TerrainEvent::kDecalBoundary) {
+			if (entry.target.coveragePreview && !entry.target.semanticEyePreview && entry.writing && a_event == face_transport::TerrainEvent::kDecalBoundary) {
 				entry.skinDecalBoundary = true;
 				entry.skinLightingVeto = SkinLightingVeto::kDecalBoundaryUnverified;
 				g_skinLightingUiVeto.store(entry.skinLightingVeto, std::memory_order_release);

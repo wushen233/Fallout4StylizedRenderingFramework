@@ -290,7 +290,8 @@ namespace
 			const auto payloadSignature = ReflectSignature(payload.bytecode, false);
 			Require(std::ranges::any_of(payloadSignature, [](const auto& a_parameter) {
 				return std::get<2>(a_parameter) == 7 && std::get<3>(a_parameter) == 15;
-			}), "RT7 prototype output missing");
+			}),
+				"RT7 prototype output missing");
 			Require(payloadSignature == ReflectSignature(semantic.bytecode, false), "RT7 prototype changed graphics outputs");
 			const ShaderDefineOptions ordinaryOptions{ { "F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE", "1" } };
 			const auto ordinaryPayload = CompileStage(family, a_root, AllContributions(true), a_table.runtime, ordinaryOptions);

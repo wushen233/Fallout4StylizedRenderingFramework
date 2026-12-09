@@ -98,6 +98,7 @@ namespace cs::features
 			std::uint64_t generation;
 		};
 		bool _skinExperiment = false;
+		bool _eyePixelExperiment = false;
 		bool _skinReceiverOptIn = false;
 		bool _skinReceiverRegistered = false;
 

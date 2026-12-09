@@ -210,3 +210,30 @@ CI pending. Raw render target growth relative to R8 is 5.93 MiB at
 1080p (3.96 MiB relative to RG8), no new allocation in default builds.
 Actual writer, blend, late-decal, view/lease, consumer-slot and
 performance qualification remain open before runtime enablement.
+
+## R4B opt-in runtime raw marker preview
+
+R4 direct consumer foundation f0f74e6 passed CI 48385010307. R4A
+1f14162 failed lint on a single test lambda continuation; fixed here.
+
+OG-only F4SRF_OG_EYE_PIXEL_PREVIEW=1 requests the existing SSS RT7
+experimental RGBA8 allocation and Prepass producer option. It is
+mutually exclusive with F4SRF_OG_SKIN_COVERAGE (skin takes precedence).
+Default and other runtimes keep the existing formats and shader
+options. R8 fallback retains SSS; raw preview rejects fallback. SSS
+must be enabled and operational. Existing admitted MSS Eye Color or
+non-neutral Reflection requests are still required for the semantic
+selector; direct-only does not request a marker at this stage.
+
+Reuse the existing SSS CoverageDebug compute preview (B channel mode)
+with a separate session-only view name "MSS Eye Raw RT7 B (not final
+ownership)". The producer binding witness checks actual RT7 format,
+define, target, sample mask and B write permission for one observed
+unblended producer. The diagnostic publication also checks frame,
+context and resource generation. It is not all-writer coverage or a
+final-pixel association. No DFLight/Composite SRV binding, no new
+consumer slot or authorization, and no generic direct activation.
+Skin receiver publication is not invoked for the eye diagnostic.
+This startup-only format experiment is intentionally isolated from
+Skin Coverage until combined format/consumer support is qualified.
+CI and live preview pending. Keep dev.2295 as the rollback candidate.

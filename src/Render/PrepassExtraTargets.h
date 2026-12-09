@@ -41,6 +41,7 @@ namespace cs::engine
 		std::optional<std::uint32_t> publishSlot;  // pixel SRV slot bound after the prepass
 		std::function<bool()> active;              // evaluated once per prepass start
 		DXGI_FORMAT experimentalFormat = DXGI_FORMAT_UNKNOWN;
+		bool semanticEyePreview = false;  // Raw RT7 B diagnostic only, never lighting authorization.
 		std::function<void(ID3D11ShaderResourceView*, std::uint32_t, std::uint64_t)> coveragePreview;
 	};
 
