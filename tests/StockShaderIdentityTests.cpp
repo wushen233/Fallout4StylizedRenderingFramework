@@ -247,7 +247,7 @@ namespace
 				continue;
 			ShaderDefineOptions options{ { "F4SRF_MSS_EYE_DRAW", "1" } };
 			if (native_eye::UsesAdditionalAlphaMask(id))
-				options.emplace("F4SRF_MSS_EYE_ADDITIONAL_ALPHA_MASK", "1");
+				options.emplace_back("F4SRF_MSS_EYE_ADDITIONAL_ALPHA_MASK", "1");
 			const auto semantic = CompileStage(family, a_root, AllContributions(true), a_table.runtime, options);
 			Require(UsesEyeField(semantic.bytecode, "EyeColorAbi") &&
 				        UsesEyeField(semantic.bytecode, "EyeLightingAbi") &&
