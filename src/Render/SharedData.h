@@ -59,6 +59,13 @@ namespace cs::render
 	void EnsureSharedDataUpdateInstalled();
 
 	[[nodiscard]] const char* EyeColorBufferRejection(ID3D11DeviceContext* a_context) noexcept;
+	struct EyeLightingSettings
+	{
+		bool enabled{};
+		float specularStrength{ 1 }, roughnessMultiplier{ 1 };
+		bool operator==(const EyeLightingSettings&) const = default;
+	};
+	[[nodiscard]] EyeLightingSettings GetEyeLightingSettings() noexcept;
 	[[nodiscard]] bool SetEyeLighting(bool a_enabled, float a_specular, float a_roughness);
 	void BindSharedData(
 		ID3D11DeviceContext* a_context,

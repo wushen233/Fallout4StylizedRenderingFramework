@@ -161,11 +161,6 @@ namespace cs::render
 		}
 
 		std::atomic<std::shared_ptr<const HairMaterialColorSettings>> g_hairMaterialColor, g_eyeMaterialColor;
-		struct EyeLightingSettings
-		{
-			float specular;
-			float roughness;
-		};
 		std::atomic<std::shared_ptr<const EyeLightingSettings>> g_eyeLighting;
 
 		void PackFeatures(SubstrateData& a_data)
@@ -212,10 +207,10 @@ namespace cs::render
 				a_data.fo4.HairColorTint = { hair->tint[0], hair->tint[1], hair->tint[2], 0 };
 			}
 			const auto eye = g_eyeMaterialColor.load(std::memory_order_acquire);
-			if (const auto lighting = g_eyeLighting.load(std::memory_order_acquire)) {
+			if (const auto lighting = g_eyeLighting.load(std::memory_order_acquire); lighting && lighting->enabled && IsCharacterMaterialColorSupported()) {
 				a_data.fo4.EyeLightingAbi = 0x454C5431;
-				a_data.fo4.EyeSpecularStrength = lighting->specular;
-				a_data.fo4.EyeRoughnessMultiplier = lighting->roughness;
+				a_data.fo4.EyeSpecularStrength = lighting->specularStrength;
+				a_data.fo4.EyeRoughnessMultiplier = lighting->roughnessMultiplier;
 			}
 			if (eye && eye->enabled && IsCharacterMaterialColorSupported()) {
 				a_data.fo4.EyeColorAbi = 0x454D4331;
@@ -583,12 +578,18 @@ namespace cs::render
 		return SetMaterialColorSettings(g_eyeMaterialColor, a_settings);
 	}
 
+	EyeLightingSettings GetEyeLightingSettings() noexcept
+	{
+		const auto settings = g_eyeLighting.load(std::memory_order_acquire);
+		return settings ? *settings : EyeLightingSettings{};
+	}
+
 	bool SetEyeLighting(bool a_enabled, float a_specular, float a_roughness)
 	{
 		if (!IsCharacterMaterialColorSupported() || !(a_specular >= 0.0f && a_specular <= 2.0f) ||
 			!(a_roughness >= 0.25f && a_roughness <= 4.0f))
 			return false;
-		g_eyeLighting.store(a_enabled ? std::make_shared<const EyeLightingSettings>(EyeLightingSettings{ a_specular, a_roughness }) : nullptr,
+		g_eyeLighting.store(std::make_shared<const EyeLightingSettings>(EyeLightingSettings{ a_enabled, a_specular, a_roughness }),
 			std::memory_order_release);
 		return true;
 	}

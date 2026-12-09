@@ -55,3 +55,16 @@ valid zero strength now returns zero before evaluating the specular
 lobe, and nonzero strength multiplies the completed contribution.
 MSS Lighting-only, Reflection, UI, FXC/WARP and game acceptance remain
 open. No new shader transport or material-class change was deployed.
+
+## GitHub handoff: native direct-control validation candidate
+
+The native GGX parameter validation and final-lobe scaling are shared with a
+WARP draw fixture. The fixture covers neutral, disabled/invalid ABI, strength
+0/2, roughness endpoints, Generic/Class 253/Skin rejection and invalid floats.
+It does not establish the full engine GGX output or final pixel attribution.
+The b7 reflection field list and probe include offsets 272–287. The Vanilla
+PBR page exposes session-only native Class 254 direct GGX controls, a lighting
+neutral button and the combined Eye NPR reset. Disabled settings retain their
+requested slider values but publish no lighting ABI. No persistent settings
+or reflection control is added. MSS generic eye lighting remains blocked on a
+verified pixel identity and overwrite contract. CI and live acceptance pending.

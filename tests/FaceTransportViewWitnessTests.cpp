@@ -754,6 +754,26 @@ int main(int a_argc, char** a_argv)
 	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.0f, 0.0f, 0.0f, 0.375f }, 0.25f, 0, 0, hairClass);
 	context->PSSetShader(ambientPs.get(), nullptr, 0);
 
+	const auto eyeLightingCode = compileDrawStage("EyeDirectControlsTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> eyeLightingPs;
+	assert(SUCCEEDED(device->CreatePixelShader(eyeLightingCode->GetBufferPointer(), eyeLightingCode->GetBufferSize(), nullptr, eyeLightingPs.put())));
+	context->PSSetShader(eyeLightingPs.get(), nullptr, 0);
+	constexpr UINT eyeLightingAbi = 0x454C5431u;
+	constexpr float nativeEyeClass = 254.0f / 255.0f;
+	constexpr std::array neutralEyeLighting{ 1.0f, 0.25f, 0.125f, 0.375f };
+	ambientDraw(adjusted, nullptr, nullptr, 0, neutralEyeLighting, 0, 4, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 1, 1, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 0.0f, 0.25f, 0.0f, 0.375f }, 0, 1, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 2.0f, 1.0f, 0.25f, 0.375f }, 2, 4, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 1.0f, 0.0625f, 0.125f, 0.375f }, 1, 0.25f, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 4, 0, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 4, 0, 253.0f / 255.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 4, 0, skin);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 3, 1, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 0, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, std::numeric_limits<float>::quiet_NaN(), 1, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 1, std::numeric_limits<float>::infinity(), 0, nativeEyeClass);
+
 	const auto colorCode = compileDrawStage("CharacterColorTestPS", "ps_5_0");
 	winrt::com_ptr<ID3D11PixelShader> colorPs;
 	assert(SUCCEEDED(device->CreatePixelShader(colorCode->GetBufferPointer(), colorCode->GetBufferSize(), nullptr, colorPs.put())));

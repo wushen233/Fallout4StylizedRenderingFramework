@@ -5,6 +5,7 @@
 #include "Common/Color.hlsli"
 #include "Common/Shading.hlsli"
 #include "FO4/FO4ShaderData.hlsli"
+#include "FO4/CharacterPrototype/EyeLighting.hlsli"
 
 namespace VanillaPBR
 {
@@ -25,7 +26,7 @@ namespace VanillaPBR
 
 	bool IsEye(float materialClass)
 	{
-		return abs(materialClass * 255.0 - 254.0) < 0.25;
+		return CharacterNativeEyeClass(materialClass);
 	}
 
 	bool UseEyeSpecialHandling(float materialClass)
@@ -103,17 +104,13 @@ namespace VanillaPBR
 		float VdotH = saturate(dot(V, halfVector));
 		if (NdotL <= 0.0 || NdotV <= 0.0)
 			return 0.0;
-		float roughness = Roughness(gloss, directional, wetness, materialClass);
-		float eyeStrength = 1.0;
-		if (IsEye(materialClass) && FO4SharedData::EyeLightingAbi == 0x454C5431 &&
-			FO4SharedData::EyeSpecularStrength >= 0.0 && FO4SharedData::EyeSpecularStrength <= 2.0 &&
-			FO4SharedData::EyeRoughnessMultiplier >= 0.25 && FO4SharedData::EyeRoughnessMultiplier <= 4.0) {
-			eyeStrength = FO4SharedData::EyeSpecularStrength;
-			if (eyeStrength == 0.0)
-				return 0.0;
-			if (FO4SharedData::EyeRoughnessMultiplier != 1.0)
-				roughness = clamp(roughness * FO4SharedData::EyeRoughnessMultiplier, 0.04, 1.0);
-		}
+		const float2 eyeControls = CharacterEyeDirectControls(materialClass, FO4SharedData::EyeLightingAbi,
+			FO4SharedData::EyeSpecularStrength, FO4SharedData::EyeRoughnessMultiplier,
+			Roughness(gloss, directional, wetness, materialClass));
+		const float eyeStrength = eyeControls.x;
+		const float roughness = eyeControls.y;
+		if (eyeStrength == 0.0)
+			return 0.0;
 		// FO4: ineligible classes keep the intensity-masked lobe at base F0.
 		bool masked = !IsEligible(materialClass);
 		float f0 = UseEyeSpecialHandling(materialClass) ? 0.027 :
@@ -125,7 +122,8 @@ namespace VanillaPBR
 		if (masked)
 			specular *= intensity;
 		// FO4: native specular accumulation is not divided by three.
-		return (specular * (NdotL * Math::PI)) * eyeStrength;
+		const float3 nativeLobe = specular * (NdotL * Math::PI);
+		return CharacterEyeScaleDirect(nativeLobe, eyeStrength);
 	}
 
 #ifdef VANILLA_PBR_FULLSCREEN_DEBUG

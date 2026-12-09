@@ -146,6 +146,14 @@ SkinProducerTestOutput SkinProducerTestPS()
 #include "../package/Shaders/FO4/CharacterPrototype/CharacterColor.hlsli"
 
 #include "EyeMatCapPrototype.hlsli"
+#include "../package/Shaders/FO4/CharacterPrototype/EyeLighting.hlsli"
+
+float4 EyeDirectControlsTestPS(float4 position : SV_Position) : SV_Target0
+{
+	const float2 controls = CharacterEyeDirectControls(TestMaterial, TestSsgiEnabled, TestInverseWidth, TestInverseHeight, 0.25);
+	const float3 scaled = CharacterEyeScaleDirect(float3(0.125, 0.25, 0.5), controls.x);
+	return float4(controls, scaled.x, 0.375);
+}
 
 Texture2D<float4> TestCharacterLut : register(t74);
 SamplerState TestCharacterLutSampler : register(s7);

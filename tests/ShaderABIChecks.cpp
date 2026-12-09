@@ -314,7 +314,9 @@ namespace
 			ABI(FO4SharedDataCB, HairColorBrightness), ABI(FO4SharedDataCB, HairColorSaturation),
 			ABI(FO4SharedDataCB, HairColorReserved), ABI(FO4SharedDataCB, HairColorTint),
 			ABI(FO4SharedDataCB, EyeColorAbi), ABI(FO4SharedDataCB, EyeColorBrightness), ABI(FO4SharedDataCB, EyeColorSaturation),
-			ABI(FO4SharedDataCB, EyeColorReserved), ABI(FO4SharedDataCB, EyeColorTint)
+			ABI(FO4SharedDataCB, EyeColorReserved), ABI(FO4SharedDataCB, EyeColorTint),
+			ABI(FO4SharedDataCB, EyeLightingAbi), ABI(FO4SharedDataCB, EyeSpecularStrength),
+			ABI(FO4SharedDataCB, EyeRoughnessMultiplier), ABI(FO4SharedDataCB, EyeLightingReserved)
 		};
 		const ConstantBufferABI buffers[]{
 			{ "PerFrame", 4, sizeof(FrameDataCB), frame }, { "SharedData", 5, sizeof(SharedDataCB), shared },
