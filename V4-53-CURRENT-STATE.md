@@ -102,3 +102,20 @@ GBuffer mapping/quantization, visible reflection and exclusion are pending.
 The new control is experimental. Independent direct GGX on Generic MSS
 eyes still needs reliable pixel identity. No Class 253/254 remap or RT6/7
 semantic writer was added.
+
+## R2 compiled consumer regression gate
+
+The native direct-control/UI candidate 57d530a passed CI 48286589417
+(Windows Release and Lint, candidate artifact 16279052109; artifact name
+uses the PR merge checkout identity). Reflection source d58cdf7 initially
+failed only on DFPrepass indentation, fixed in 4ed93da. The OG feature-on
+stock corpus now explicitly compiles the five selector IDs 0x106,
+0x01000006/7, 0x6/7 with the semantic options and checks actual DXBC
+reflection for used EyeColorAbi, EyeLightingAbi and EyeReflectionStrength.
+The corresponding ordinary PS must not read these fields; native 0x43 must.
+The semantic PS must preserve the generic graphics signatures. This is a
+compile/consumer regression gate, not a final GPU ownership proof.
+
+The existing RT6 publication and RT7 skin coverage mechanisms still have
+writer-coverage/decal qualification gaps (V4-24/V4-29). No new pixel marker
+or class reservation is enabled. Generic direct GGX remains open.

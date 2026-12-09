@@ -3,6 +3,7 @@
 #include "FeatureShaderDeclarations.h"
 #include "Log.h"
 #include "ParallelFor.h"
+#include "Render/NativeEyeIdentity.h"
 #include "Render/PrepassTechnique.h"
 #include "Render/ShaderFamilyDescriptor.h"
 #include "Render/ShaderVariantRecipe.h"
@@ -213,6 +214,52 @@ namespace
 		return signature;
 	}
 
+	// Prove the actual admitted Prepass bytecode reads both parameters. A
+	// generic PS that binds successfully but loses the consumer is not a pass.
+	bool UsesEyeField(const auto& a_bytecode, const char* a_name)
+	{
+		winrt::com_ptr<ID3D11ShaderReflection> reflection;
+		Require(SUCCEEDED(D3DReflect(a_bytecode.data(), a_bytecode.size(), IID_PPV_ARGS(reflection.put()))), "Eye Prepass reflection failed");
+		D3D11_SHADER_VARIABLE_DESC variable{};
+		return SUCCEEDED(reflection->GetConstantBufferByName("FO4SharedData")->GetVariableByName(a_name)->GetDesc(&variable)) &&
+		       (variable.uFlags & D3D_SVF_USED) != 0;
+	}
+
+	void CheckSemanticEyePrepass(const Table& a_table, const std::filesystem::path& a_root)
+	{
+		using namespace cs::engine;
+		if (a_table.runtime != GameRuntime::kOG)
+			return;
+		for (const auto id : { 0x106U, 0x01000006U, 0x01000007U, 0x6U, 0x7U, 0x43U }) {
+			const auto row = std::ranges::find_if(a_table.rows, [id](const Row& a_row) {
+				return a_row.source.target == ShaderInjectionTarget::kDeferredPrepass &&
+				       a_row.source.stage == ShaderStage::kPixel && a_row.source.descriptor == id;
+			});
+			Require(row != a_table.rows.end(), "Missing admitted Eye Prepass corpus row");
+			const auto family = row->source.Family();
+			const auto generic = CompileStage(family, a_root, AllContributions(true), a_table.runtime);
+			const bool native = id == 0x43U;
+			Require(UsesEyeField(generic.bytecode, "EyeColorAbi") == native &&
+				        UsesEyeField(generic.bytecode, "EyeLightingAbi") == native &&
+				        UsesEyeField(generic.bytecode, "EyeReflectionStrength") == native,
+				"Generic/native Eye Prepass consumer mismatch: " + std::to_string(id));
+			if (native)
+				continue;
+			ShaderDefineOptions options{ { "F4SRF_MSS_EYE_DRAW", "1" } };
+			if (native_eye::UsesAdditionalAlphaMask(id))
+				options.emplace("F4SRF_MSS_EYE_ADDITIONAL_ALPHA_MASK", "1");
+			const auto semantic = CompileStage(family, a_root, AllContributions(true), a_table.runtime, options);
+			Require(UsesEyeField(semantic.bytecode, "EyeColorAbi") &&
+				        UsesEyeField(semantic.bytecode, "EyeLightingAbi") &&
+				        UsesEyeField(semantic.bytecode, "EyeReflectionStrength"),
+				"Admitted MSS Eye Prepass lost its consumer: " + std::to_string(id));
+			Require(ReflectSignature(generic.bytecode, true) == ReflectSignature(semantic.bytecode, true) &&
+				        ReflectSignature(generic.bytecode, false) == ReflectSignature(semantic.bytecode, false),
+				"MSS Eye changed native graphics signature: " + std::to_string(id));
+		}
+		std::printf("OG Eye Prepass: 5 admitted MSS variants and native 0x43 consumer checked\n");
+	}
+
 	// SHA-1 of the reflection-stripped DXBC, the table's identity.
 	std::string StrippedIdentity(const auto& a_bytecode)
 	{
@@ -374,6 +421,8 @@ int main(int a_argc, char** a_argv)
 			if (!abiError.empty())
 				return 1;
 		}
+		if (featuresOn && !isolated)
+			CheckSemanticEyePrepass(table, shaderRoot);
 		ResolveOwnership(rows, shaderRoot);
 		const auto total = featuresOn ?
 		                       static_cast<std::size_t>(std::ranges::count(rows, true, &Row::contributed)) :
