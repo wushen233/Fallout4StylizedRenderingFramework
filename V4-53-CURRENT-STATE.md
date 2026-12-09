@@ -237,3 +237,21 @@ Skin receiver publication is not invoked for the eye diagnostic.
 This startup-only format experiment is intentionally isolated from
 Skin Coverage until combined format/consumer support is qualified.
 CI and live preview pending. Keep dev.2295 as the rollback candidate.
+
+## R4C independent RT7 writer observation (diagnostic only)
+
+CI 48398101868 rejected one continuation indent in the R4B preview;
+the exact formatter output is applied in 47c35b9. The independent
+RT7 probe samples OM binding, B write mask, blend/alpha-to-coverage,
+sample mask and presence of an actual PS, without depending on an RT6
+writing lease. Samples are bounded to 16 per route per prepass. Logs
+separate immediate flush (after the semantic selector), command-buffer
+submission and optional existing immediate COM observation. These are
+observation points, not disjoint draw counts or full submission coverage.
+A decal boundary is recorded separately. No additional COM hook is
+requested. Native replay and other unobserved paths remain unqualified.
+The OM candidate does not establish shader output signature, shader
+identity, depth ownership or final pixel association. No consumer
+binding or authorization is added. Default builds do not enter the
+probe; the existing preview opt-in and RGBA8 allocation are required.
+CI and live validation pending.

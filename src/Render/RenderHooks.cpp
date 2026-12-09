@@ -900,6 +900,7 @@ namespace cs::engine
 				std::optional<skin_lighting::ScopedReceiverBindings> skin;
 				if (t_commandBufferReplayDrawState.active && !invalidation.context)
 					StageSkinLightingDraw(a_context, skin, nullptr, true);
+				ObserveSemanticEyeWriter(a_context, SemanticEyeWriterRoute::kCommandBufferDraw);
 				(a_context->*Draw)(a_args...);
 				if (skin)
 					FinishSkinLightingDraw(skin->Bound());
@@ -1003,6 +1004,8 @@ namespace cs::engine
 								TraceSemanticEyeSelector(passRejection, t_semanticPreviousRoute);
 						}
 					}
+					if (observeWriter)
+						ObserveSemanticEyeWriter(context, SemanticEyeWriterRoute::kImmediateFlush);
 					if (terrain)
 						terrain->EndFlush();
 				}

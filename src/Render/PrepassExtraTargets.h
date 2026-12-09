@@ -154,6 +154,15 @@ namespace cs::engine
 	[[nodiscard]] std::optional<face_transport::exact_draw::WritingLease> GetExactDrawWritingLease(ID3D11DeviceContext* a_context) noexcept;
 	// Bounded, negative-only diagnostic after feature bindings are complete.
 	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw, bool a_matchedFace) noexcept;
+	// Bounded RT7-only observation; never establishes final pixel ownership.
+	enum class SemanticEyeWriterRoute : std::uint8_t
+	{
+		kImmediateFlush,
+		kCommandBufferDraw,
+		kImmediateCOMDraw,
+		kCount
+	};
+	void ObserveSemanticEyeWriter(ID3D11DeviceContext* a_context, SemanticEyeWriterRoute a_route) noexcept;
 	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept;
 	void ObserveParallaxFaceTransportNonPrepass(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, std::uint8_t a_target, std::uint32_t a_pixelId, bool a_recordDraw) noexcept;
 	void BeginFaceSdfReceiverRoute(bool a_triShape) noexcept;

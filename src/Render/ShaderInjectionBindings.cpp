@@ -837,6 +837,7 @@ namespace cs::engine
 		const auto route = RuntimeWriterScope::CurrentRoute();
 		if (!IsImmediateRoute(route))
 			return;
+		ObserveSemanticEyeWriter(a_context, SemanticEyeWriterRoute::kImmediateCOMDraw);
 		const auto site = ResolveCOMDrawSite(a_version, a_imageBase, a_imageSize, a_caller, a_method);
 		if (!a_context || a_context != a_boundContext || !a_originalTarget || !site || !RouteMatches(route, *site, a_method)) {
 			RuntimeWriterScope::InvalidateCaptured();
