@@ -240,8 +240,8 @@ namespace
 			const auto generic = CompileStage(family, a_root, AllContributions(true), a_table.runtime);
 			const bool native = id == 0x43U;
 			Require(UsesEyeField(generic.bytecode, "EyeColorAbi") == native &&
-				        UsesEyeField(generic.bytecode, "EyeLightingAbi") == native &&
-				        UsesEyeField(generic.bytecode, "EyeReflectionStrength") == native,
+						UsesEyeField(generic.bytecode, "EyeLightingAbi") == native &&
+						UsesEyeField(generic.bytecode, "EyeReflectionStrength") == native,
 				"Generic/native Eye Prepass consumer mismatch: " + std::to_string(id));
 			if (native)
 				continue;
@@ -250,11 +250,11 @@ namespace
 				options.emplace_back("F4SRF_MSS_EYE_ADDITIONAL_ALPHA_MASK", "1");
 			const auto semantic = CompileStage(family, a_root, AllContributions(true), a_table.runtime, options);
 			Require(UsesEyeField(semantic.bytecode, "EyeColorAbi") &&
-				        UsesEyeField(semantic.bytecode, "EyeLightingAbi") &&
-				        UsesEyeField(semantic.bytecode, "EyeReflectionStrength"),
+						UsesEyeField(semantic.bytecode, "EyeLightingAbi") &&
+						UsesEyeField(semantic.bytecode, "EyeReflectionStrength"),
 				"Admitted MSS Eye Prepass lost its consumer: " + std::to_string(id));
 			Require(ReflectSignature(generic.bytecode, true) == ReflectSignature(semantic.bytecode, true) &&
-				        ReflectSignature(generic.bytecode, false) == ReflectSignature(semantic.bytecode, false),
+						ReflectSignature(generic.bytecode, false) == ReflectSignature(semantic.bytecode, false),
 				"MSS Eye changed native graphics signature: " + std::to_string(id));
 		}
 		std::printf("OG Eye Prepass: 5 admitted MSS variants and native 0x43 consumer checked\n");
