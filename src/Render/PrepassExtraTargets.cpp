@@ -169,6 +169,7 @@ namespace cs::engine
 		struct SemanticEyeWriterStats
 		{
 			unsigned observed{}, sampled{}, candidate{}, rejected{};
+			unsigned ordinaryBudgetUsed{}, eyeBudgetUsed{};
 			unsigned ordinaryZero{}, eyeOne{}, unknown{};
 			unsigned signaturePassed{}, signatureUnknown{}, signatureRejected{};
 		};
@@ -824,8 +825,10 @@ namespace cs::engine
 							for (auto* output : outputs) {
 								if (!output)
 									continue;
-								const auto outputIdentity = face_transport::RenderTargetIdentity(output, desc.Width, desc.Height);
-								if (identity && outputIdentity.get() == identity.get())
+								winrt::com_ptr<ID3D11Resource> outputResource;
+								output->GetResource(outputResource.put());
+								const auto outputIdentity = outputResource.try_as<IUnknown>();
+								if (!outputIdentity || (identity && outputIdentity.get() == identity.get()))
 									unbound = false;
 								output->Release();
 							}
@@ -852,6 +855,9 @@ namespace cs::engine
 						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 writer roles: frame={} flush={}/{}/{} record={}/{}/{} com={}/{}/{} order=zero_candidate/one_candidate/unknown coverage_verified=false",
 							entry.frameSerial, flush.ordinaryZero, flush.eyeOne, flush.unknown, record.ordinaryZero, record.eyeOne, record.unknown,
 							com.ordinaryZero, com.eyeOne, com.unknown);
+					if (entry.producerActive)
+						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 sample budgets: frame={} flush={}/{} record={}/{} com={}/{} order=ordinary_hint/eye_hint",
+							entry.frameSerial, flush.ordinaryBudgetUsed, flush.eyeBudgetUsed, record.ordinaryBudgetUsed, record.eyeBudgetUsed, com.ordinaryBudgetUsed, com.eyeBudgetUsed);
 					if (entry.producerActive)
 						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 signatures: frame={} flush={}/{}/{} record={}/{}/{} com={}/{}/{} order=passed/unknown/rejected writer_veto={:#x} coverage_verified=false",
 							entry.frameSerial, flush.signaturePassed, flush.signatureUnknown, flush.signatureRejected,
@@ -1724,11 +1730,16 @@ namespace cs::engine
 			auto& stats = entry.semanticEyeWriters[route];
 			if (stats.observed != UINT32_MAX)
 				++stats.observed;
-			// Bound diagnostic cost per view and route. Unsampled submissions are not certified.
-			if (stats.sampled >= 16) {
+			// Reserve independent samples for late MSS eye draws. Scope is only a
+			// sampling hint, never a substitute for actual PS/OM/signature checks.
+			const bool eyeHint = HasSemanticEyeWriterScope(a_context);
+			auto& used = eyeHint ? stats.eyeBudgetUsed : stats.ordinaryBudgetUsed;
+			const unsigned limit = eyeHint ? 8 : 16;
+			if (used >= limit) {
 				entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kSampleBudget);
 				return;
 			}
+			++used;
 			++stats.sampled;
 			if (!a_context || a_context != GetImmediateContext() ||
 				reinterpret_cast<std::uintptr_t>(a_context) != entry.prepassContextIdentity) {

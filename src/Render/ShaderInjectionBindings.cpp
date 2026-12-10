@@ -1032,6 +1032,11 @@ namespace cs::engine
 		t_eyeWriterScope = { a_context, a_generic, a_eye };
 	}
 
+	bool HasSemanticEyeWriterScope(ID3D11DeviceContext* a_context) noexcept
+	{
+		return a_context && t_eyeWriterScope.context == a_context && t_eyeWriterScope.eye;
+	}
+
 	SemanticEyeWriterRole ClassifySemanticEyeWriter(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_actual) noexcept
 	{
 		using Role = SemanticEyeWriterRole;

@@ -310,3 +310,18 @@ No new SRV slot, actual consumer binding, GGX authorization or Composite
 qualification. Lifetime tests cover stale frame/generation/context/epoch,
 nesting, invalid publication and retirement. R4E CI was still running
 when this source candidate was prepared; both need verification.
+
+## R4G diagnostic candidate fixes and live acceptance boundary
+
+R4E 389e9df passed CI 48511293155. R4F 81c0144 passed Lint and
+plugin Build, but test compilation failed under MSVC /WX: C4456 for
+key/stale in FaceTransportViewWitnessTests.cpp. Commit ee97d08 renames
+only those locals; no assertion was weakened. This is not a test pass.
+Reserve 8 MSS-scope samples per route independently of 16 ordinary
+samples, since eye draws may occur after the first 16 submissions.
+The hint does not authorize identity; every sampled PS still passes
+OM, signature and role checks. Publication alias check now compares
+underlying output COM resources, even when the output view shape differs.
+No runtime consumer binding or new HLSL lighting behavior is introduced.
+Next gate is the bounded live diagnostic matrix below, not additional
+speculative consumer plumbing while coverage is unproven.

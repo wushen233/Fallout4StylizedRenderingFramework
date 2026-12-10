@@ -184,6 +184,7 @@ namespace cs::engine
 		kEyeOneCandidate
 	};
 	void SetSemanticEyeWriterScope(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_generic, ID3D11PixelShader* a_eye) noexcept;
+	[[nodiscard]] bool HasSemanticEyeWriterScope(ID3D11DeviceContext* a_context) noexcept;
 	[[nodiscard]] SemanticEyeWriterRole ClassifySemanticEyeWriter(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_actual) noexcept;
 
 	using ScopedPixelShaderInjectionBindings = ScopedShaderInjectionBindings;
