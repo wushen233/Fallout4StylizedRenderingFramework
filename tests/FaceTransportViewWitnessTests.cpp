@@ -3,6 +3,7 @@
 #include "Render/NativeEyeIdentity.h"
 #include "Render/SemanticDrawAuthorization.h"
 #include "Render/SemanticEyePixelMetadata.h"
+#include "Render/SemanticEyePublication.h"
 #include "Render/SkinLightingReceiver.h"
 
 #ifdef NDEBUG
@@ -1260,6 +1261,45 @@ int main(int a_argc, char** a_argv)
 		assert(veto.Has(WriterVeto::kSignature) && veto.Has(WriterVeto::kDecal) && veto.Has(WriterVeto::kCoverageUnproven));
 		veto = {};
 		assert(veto.Has(WriterVeto::kCoverageUnproven) && !veto.Has(WriterVeto::kSignature));
+	}
+
+	{
+		using namespace cs::engine::semantic_eye;
+		PublicationLifetime lifetime;
+		lifetime.Begin(5, 10, 20);
+		auto key = lifetime.key;
+		key.generation = 3;
+		assert(lifetime.Publish(key, true));
+		assert(!lifetime.MatchesLighting(key));
+		lifetime.EnterLighting();
+		assert(lifetime.MatchesLighting(key));
+		auto stale = key;
+		++stale.generation;
+		assert(!lifetime.MatchesLighting(stale));
+		stale = key;
+		++stale.frame;
+		assert(!lifetime.MatchesLighting(stale));
+		stale = key;
+		++stale.context;
+		assert(!lifetime.MatchesLighting(stale));
+		lifetime.EnterLighting();
+		assert(!lifetime.MatchesLighting(key));
+		lifetime.LeaveLighting();
+		lifetime.LeaveLighting();
+		lifetime.Begin(5, 10, 20);
+		assert(lifetime.key.epoch != key.epoch);
+		assert(!lifetime.Publish(key, true));
+		lifetime.Begin(6, 10, 20);
+		auto next = lifetime.key;
+		next.generation = 3;
+		assert(!lifetime.Publish(next, false));
+		lifetime.Begin(6, 10, 20);
+		next = lifetime.key;
+		next.generation = 4;
+		assert(lifetime.Publish(next, true));
+		lifetime.EnterLighting();
+		lifetime.LeaveLighting();
+		assert(!lifetime.MatchesLighting(next));
 	}
 
 	const auto semanticProducerCode = compileDrawStage("SemanticEyePayloadTestPS", "ps_5_0");

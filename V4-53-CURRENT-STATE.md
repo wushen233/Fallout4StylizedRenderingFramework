@@ -292,3 +292,21 @@ coverage-unproven bit. Raw preview remains available independently;
 no new invalidation draw, production publication or consumer binding.
 WARP tests cover actual PS metadata, wrong target, missing/malformed
 metadata and sticky veto/reset. CI and live validation pending.
+
+## R4F independent RT7 diagnostic publication and lighting lifetime
+
+The optional eye path now uses a distinct Prepass epoch and frame/device/
+context/generation key. At the first confirmed producer binding, capture
+MRT3, depth, RT7 resource identity and raster mapping. Publication requires
+raw-ready plus matching SRV identity, observed RTV unbinding and valid
+producer witness. Retain the SRV only for this diagnostic lighting phase;
+retire on new prepass, nested lighting, mismatch or lighting return.
+Observe the known OG directional main descriptor 0x01200202 at injection
+callback (not final Draw) up to four times per publication. Check actual
+PS, MRT3->t2, depth->t3, raster and log writer veto. This is only a
+candidate association; first producer witness and sampled callbacks do
+not prove all views or final writers. Raw debug remains independent.
+No new SRV slot, actual consumer binding, GGX authorization or Composite
+qualification. Lifetime tests cover stale frame/generation/context/epoch,
+nesting, invalid publication and retirement. R4E CI was still running
+when this source candidate was prepared; both need verification.

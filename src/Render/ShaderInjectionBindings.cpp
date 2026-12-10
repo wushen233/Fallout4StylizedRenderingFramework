@@ -810,6 +810,8 @@ namespace cs::engine
 				BindSkinCompositeAmbient(a_context);
 			StageFaceSdfMainWitness(a_context);
 			StageFaceSdfShadowReceiver(a_context);
+			if (bound->target == ShaderInjectionTarget::kBsdfLight && bound->pixelId == 0x01200202u && bound->replaced.pixel)
+				ObserveSemanticEyeDirectionalConsumer(a_context, reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader), a_recordDraw);
 		}
 		// Feature callbacks may alter outputs, so sample after injection dispatch.
 		ObserveWriter(a_context, writer, a_recordDraw, matchedFace.Matched());
