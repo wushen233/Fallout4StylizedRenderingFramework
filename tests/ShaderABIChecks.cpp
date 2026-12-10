@@ -316,7 +316,9 @@ namespace
 			ABI(FO4SharedDataCB, EyeColorAbi), ABI(FO4SharedDataCB, EyeColorBrightness), ABI(FO4SharedDataCB, EyeColorSaturation),
 			ABI(FO4SharedDataCB, EyeColorReserved), ABI(FO4SharedDataCB, EyeColorTint),
 			ABI(FO4SharedDataCB, EyeLightingAbi), ABI(FO4SharedDataCB, EyeSpecularStrength),
-			ABI(FO4SharedDataCB, EyeRoughnessMultiplier), ABI(FO4SharedDataCB, EyeReflectionStrength)
+			ABI(FO4SharedDataCB, EyeRoughnessMultiplier), ABI(FO4SharedDataCB, EyeReflectionStrength),
+			ABI(FO4SharedDataCB, EyeMaterialResponseAbi), ABI(FO4SharedDataCB, EyeMaterialGlossScale),
+			ABI(FO4SharedDataCB, EyeMaterialReflectanceScale), ABI(FO4SharedDataCB, EyeEmissiveFloor)
 		};
 		const ConstantBufferABI buffers[]{
 			{ "PerFrame", 4, sizeof(FrameDataCB), frame }, { "SharedData", 5, sizeof(SharedDataCB), shared },

@@ -779,9 +779,10 @@ namespace cs::engine
 				return;
 			--trace.remaining;
 			trace.last = a_result;
-			L->info("Semantic Eye selector: revision={} enabled={} brightness={} saturation={} tint={},{},{} lighting_enabled={} reflection={} previous_route={} result={} actual_record_witness={} record={} slot={} ordinal={}",
+			L->info("Semantic Eye selector: revision={} enabled={} brightness={} saturation={} tint={},{},{} lighting_enabled={} reflection={} material_gloss={} material_reflectance={} emissive_floor={} previous_route={} result={} actual_record_witness={} record={} slot={} ordinal={}",
 				trace.revision, settings.enabled, settings.brightness, settings.saturation,
-				settings.tint[0], settings.tint[1], settings.tint[2], lighting.enabled, lighting.reflectionStrength, a_previousRoute, a_result,
+				settings.tint[0], settings.tint[1], settings.tint[2], lighting.enabled, lighting.reflectionStrength,
+				lighting.materialGlossScale, lighting.materialReflectanceScale, lighting.emissiveFloor, a_previousRoute, a_result,
 				a_record != nullptr, a_record, a_slot, a_ordinal);
 		}
 

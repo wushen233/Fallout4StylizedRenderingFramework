@@ -409,3 +409,22 @@ C4456 shadowing repaired (CI #248 failed before GPU execution). No live or
 CI acceptance yet. Next validate material-only selection with Eye Color off,
 neutral reset, one-at-a-time and combined controls, non-eye exclusions, and
 emissive/SSGI/Bloom effects. Keep RT7 diagnostic path and all writer vetoes.
+
+### R6B-P validation follow-up
+
+CI #249 (48633227490) stopped at one SharedData.cpp clang-format
+violation; ae50ccf matches the exact CI-formatted blob. Independent
+audit found VerifySubstrateABI also requires a complete field inventory
+and exact member count: add the four EMR1 members to that inventory,
+not merely the existing stock permutation field-use check. Extend the
+existing bounded MSS selector trace with requested material values.
+No new runtime authorization or capture exception.
+
+First live validation uses an ordinary non-RenderDoc session with RT7
+preview disabled; existing capture diagnostics require Eye Lighting
+disabled and are not authorized for non-neutral response settings.
+Confirm Eye Color off, Eye Lighting on, individual material-only
+requests and restore to neutral. Compare same-view ordinary images,
+verify actual bound/restore logs, distinguish requested settings from
+GPU readback. Emissive floor is a secondary material contribution;
+bloom/SSGI interaction and final brightness are not yet certified.
