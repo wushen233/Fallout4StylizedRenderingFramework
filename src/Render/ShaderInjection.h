@@ -174,7 +174,17 @@ namespace cs::engine
 	};
 	[[nodiscard]] ShaderStage GetActiveShaderInjectionStage() noexcept;
 	[[nodiscard]] const char* AcquireSemanticEyeDrawShaders(ID3D11DeviceContext* a_context, const void* a_nativePixel,
-		winrt::com_ptr<ID3D11PixelShader>& a_generic, winrt::com_ptr<ID3D11PixelShader>& a_eye) noexcept;
+		winrt::com_ptr<ID3D11PixelShader>& a_generic, winrt::com_ptr<ID3D11PixelShader>& a_eye, bool* a_rt7Candidate = nullptr) noexcept;
+
+	// Source-qualified roles, not proof of final output signature or ownership.
+	enum class SemanticEyeWriterRole : std::uint8_t
+	{
+		kUnknown,
+		kOrdinaryZeroCandidate,
+		kEyeOneCandidate
+	};
+	void SetSemanticEyeWriterScope(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_generic, ID3D11PixelShader* a_eye) noexcept;
+	[[nodiscard]] SemanticEyeWriterRole ClassifySemanticEyeWriter(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_actual) noexcept;
 
 	using ScopedPixelShaderInjectionBindings = ScopedShaderInjectionBindings;
 

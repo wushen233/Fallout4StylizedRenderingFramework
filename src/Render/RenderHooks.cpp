@@ -761,7 +761,8 @@ namespace cs::engine
 			{
 				if (_context)
 					return;
-				if (const auto* rejection = AcquireSemanticEyeDrawShaders(a_context, a_nativePixel, _generic, _eye)) {
+				bool rt7Candidate = false;
+				if (const auto* rejection = AcquireSemanticEyeDrawShaders(a_context, a_nativePixel, _generic, _eye, &rt7Candidate)) {
 					TraceSemanticEyeSelector(rejection, t_semanticPreviousRoute, a_record, a_slot, a_ordinal);
 					return;
 				}
@@ -769,6 +770,10 @@ namespace cs::engine
 				_context->PSSetShader(_eye.get(), nullptr, 0);
 				winrt::com_ptr<ID3D11PixelShader> actual;
 				_context->PSGetShader(actual.put(), nullptr, nullptr);
+				if (rt7Candidate && actual.get() == _eye.get()) {
+					SetSemanticEyeWriterScope(_context, _generic.get(), _eye.get());
+					_rt7Scope = true;
+				}
 				TraceSemanticEyeSelector(actual.get() == _eye.get() ? "Bound" : "BindFailed", t_semanticPreviousRoute,
 					a_record, a_slot, a_ordinal);
 				if (!_boundLogged.exchange(true, std::memory_order_relaxed))
@@ -777,6 +782,8 @@ namespace cs::engine
 
 			~ScopedSemanticEyeShader()
 			{
+				if (_rt7Scope)
+					SetSemanticEyeWriterScope(nullptr, nullptr, nullptr);
 				if (!_context)
 					return;
 				winrt::com_ptr<ID3D11PixelShader> actual;
@@ -799,6 +806,7 @@ namespace cs::engine
 		private:
 			static inline std::atomic_bool _boundLogged{};
 			static inline std::atomic_bool _restoreLogged{};
+			bool _rt7Scope = false;
 			ID3D11DeviceContext* _context = nullptr;
 			winrt::com_ptr<ID3D11PixelShader> _generic;
 			winrt::com_ptr<ID3D11PixelShader> _eye;

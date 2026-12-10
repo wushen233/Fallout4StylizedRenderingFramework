@@ -255,3 +255,22 @@ identity, depth ownership or final pixel association. No consumer
 binding or authorization is added. Default builds do not enter the
 probe; the existing preview opt-in and RGBA8 allocation are required.
 CI and live validation pending.
+
+## R4D source-qualified RT7 writer roles
+
+R4C cb2fb43 passed CI 48399441082 (Lint, Windows Release, tests,
+OG/AE shader compilation and candidate packaging; release skipped).
+The sampled OM candidate now rejects dynamic class instances and reports
+ordinary-zero, semantic-one or unknown separately. Ordinary requires the
+actual generic replacement PS, current engine shadow binding, Prepass
+family and the RT7/SSS defines. Semantic requires the exact scoped MSS PS
+acquired from its own variant with RT7/SSS/MSS defines, the corresponding
+generic binding and admitted descriptor. Scope is cleared before restore;
+this is not a global per-frame eye flag. Nested or untracked scopes may
+lose diagnostic attribution rather than authorize lighting.
+The stock OG corpus now explicitly requires RGBA SV_Target7 at register 7
+for both the ordinary (including native 0x43) and admitted MSS variants.
+This remains a compile-time gate, not actual runtime bytecode reflection.
+OM and role candidates never prove complete writer coverage, B value,
+final ownership or consumer qualification. No SRV or lighting authorization
+added. CI and live validation pending; dev.2295 rollback unchanged.

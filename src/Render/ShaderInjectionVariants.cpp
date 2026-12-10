@@ -459,8 +459,10 @@ namespace cs::engine
 		std::ignore = FindOrPrepareNativeVariant(a_plan, a_target, key);
 	}
 
-	winrt::com_ptr<ID3D11PixelShader> injection::AcquireReadySemanticEyeVariant(const NativeVariantKey& a_generic, const char*& a_rejection)
+	winrt::com_ptr<ID3D11PixelShader> injection::AcquireReadySemanticEyeVariant(const NativeVariantKey& a_generic, const char*& a_rejection, bool* a_rt7Candidate)
 	{
+		if (a_rt7Candidate)
+			*a_rt7Candidate = false;
 		auto key = a_generic;
 		key.semanticEyeDraw = true;
 		auto& service = GetService();
@@ -496,7 +498,13 @@ namespace cs::engine
 			return {};
 		}
 		a_rejection = "MSSVariantAcquireFailed";
-		return variant->compilation->Acquire().try_as<ID3D11PixelShader>();
+		auto shader = variant->compilation->Acquire().try_as<ID3D11PixelShader>();
+		if (a_rt7Candidate && shader) {
+			const auto& defines = variant->effectiveDefines;
+			*a_rt7Candidate = defines.contains("F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE") &&
+			                  defines.contains("SUBSURFACE_SCATTERING") && defines.contains("F4SRF_MSS_EYE_DRAW");
+		}
+		return shader;
 	}
 
 	bool PrepareShaderInjectionVariants(std::span<const ShaderFamilyDescriptor> a_variants,

@@ -167,6 +167,7 @@ namespace cs::engine
 		struct SemanticEyeWriterStats
 		{
 			unsigned observed{}, sampled{}, candidate{}, rejected{};
+			unsigned ordinaryZero{}, eyeOne{}, unknown{};
 		};
 
 		struct Entry
@@ -760,6 +761,10 @@ namespace cs::engine
 						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 writer observations: frame={} generation={} flush={}/{}/{}/{} record={}/{}/{}/{} com={}/{}/{}/{} decal_boundary={} order=observed/sampled/om_candidate/rejected coverage_verified=false",
 							entry.frameSerial, entry.resourceGeneration, flush.observed, flush.sampled, flush.candidate, flush.rejected,
 							record.observed, record.sampled, record.candidate, record.rejected, com.observed, com.sampled, com.candidate, com.rejected, entry.semanticEyeDecalBoundary);
+					if (entry.producerActive)
+						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 writer roles: frame={} flush={}/{}/{} record={}/{}/{} com={}/{}/{} order=zero_candidate/one_candidate/unknown runtime_signature_verified=false coverage_verified=false",
+							entry.frameSerial, flush.ordinaryZero, flush.eyeOne, flush.unknown, record.ordinaryZero, record.eyeOne, record.unknown,
+							com.ordinaryZero, com.eyeOne, com.unknown);
 					if (entry.producerActive)
 						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye raw RT7 publication: frame={} generation={} raw_ready={} final_ownership=false lighting_authorized=false",
 							entry.frameSerial, entry.resourceGeneration, rawReady);
@@ -1603,16 +1608,30 @@ namespace cs::engine
 				blend->GetDesc(&blendDesc);
 			const auto& slot = blendDesc.RenderTarget[blendDesc.IndependentBlendEnable ? entry.target.rtvSlot : 0];
 			winrt::com_ptr<ID3D11PixelShader> actual;
-			a_context->PSGetShader(actual.put(), nullptr, nullptr);
-			const bool candidate = actual && targets[entry.target.rtvSlot] == entry.texture->rtv.get() && (sampleMask & 1) &&
+			winrt::com_ptr<ID3D11ClassInstance> instance;
+			UINT classes = 1;
+			a_context->PSGetShader(actual.put(), instance.put(), &classes);
+			const bool candidate = actual && !classes && !instance && targets[entry.target.rtvSlot] == entry.texture->rtv.get() && (sampleMask & 1) &&
 			                       (!blend || (!blendDesc.AlphaToCoverageEnable && !slot.BlendEnable && (slot.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_BLUE)));
 			for (auto* target : targets)
 				if (target)
 					target->Release();
-			if (candidate)
-				++stats.candidate;
-			else
+			if (!candidate) {
 				++stats.rejected;
+				return;
+			}
+			++stats.candidate;
+			switch (ClassifySemanticEyeWriter(a_context, actual.get())) {
+			case SemanticEyeWriterRole::kOrdinaryZeroCandidate:
+				++stats.ordinaryZero;
+				break;
+			case SemanticEyeWriterRole::kEyeOneCandidate:
+				++stats.eyeOne;
+				break;
+			default:
+				++stats.unknown;
+				break;
+			}
 			return;
 		}
 	}

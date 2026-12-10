@@ -137,6 +137,15 @@ namespace cs::engine
 		// Last binding SetShaders resolved on this thread; null when unknown.
 		thread_local const ResolvedBinding* t_bound = nullptr;
 
+	// Borrowed only while the existing scoped MSS replacement owns the PS.
+	struct SemanticEyeWriterScope
+	{
+		ID3D11DeviceContext* context{};
+		ID3D11PixelShader* generic{};
+		ID3D11PixelShader* eye{};
+	};
+	thread_local SemanticEyeWriterScope t_eyeWriterScope;
+
 		// The engine draw flush whose injection dispatch is running.
 		struct EngineDrawFlushState
 		{
@@ -976,8 +985,10 @@ namespace cs::engine
 	}
 
 	const char* AcquireSemanticEyeDrawShaders(ID3D11DeviceContext* a_context, const void* a_nativePixel,
-		winrt::com_ptr<ID3D11PixelShader>& a_generic, winrt::com_ptr<ID3D11PixelShader>& a_eye) noexcept
+		winrt::com_ptr<ID3D11PixelShader>& a_generic, winrt::com_ptr<ID3D11PixelShader>& a_eye, bool* a_rt7Candidate) noexcept
 	{
+		if (a_rt7Candidate)
+			*a_rt7Candidate = false;
 		if (!a_context || !a_nativePixel)
 			return "MissingBindingInput";
 		if (!t_bound || !t_bound->pixelVariant)
@@ -1006,12 +1017,38 @@ namespace cs::engine
 		try {
 			a_eye = AcquireReadySemanticEyeVariant({ *bound->family, ShaderStage::kPixel, bound->pixelId,
 													   NativePixelForcesEarlyDepthStencil(bound->native.pixel) },
-				rejection);
+				rejection, a_rt7Candidate);
 		} catch (...) {
 			return "MSSVariantAcquireFailed";
 		}
 		return !a_eye ? rejection : a_eye.get() == a_generic.get() ? "MSSVariantAliasedGeneric" :
 		                                                             nullptr;
+	}
+
+	void SetSemanticEyeWriterScope(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_generic, ID3D11PixelShader* a_eye) noexcept
+	{
+		t_eyeWriterScope = { a_context, a_generic, a_eye };
+	}
+
+	SemanticEyeWriterRole ClassifySemanticEyeWriter(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_actual) noexcept
+	{
+		using Role = SemanticEyeWriterRole;
+		const auto* bound = FindBoundPixelBinding();
+		if (!a_context || a_context != GetImmediateContext() || !a_actual || !bound ||
+			bound->target != ShaderInjectionTarget::kDeferredPrepass || !bound->replaced.pixel)
+			return Role::kUnknown;
+		const auto& defines = bound->pixelVariant->effectiveDefines;
+		if (!defines.contains("F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE") || !defines.contains("SUBSURFACE_SCATTERING") ||
+			defines.contains("F4SRF_MSS_EYE_DRAW"))
+			return Role::kUnknown;
+		auto* generic = reinterpret_cast<ID3D11PixelShader*>(bound->replaced.pixel->shader);
+		if (a_actual == generic)
+			return Role::kOrdinaryZeroCandidate;
+		const auto& scope = t_eyeWriterScope;
+		if (scope.context == a_context && scope.generic == generic && scope.eye == a_actual &&
+			native_eye::SupportsSemanticEyePixel(bound->pixelId))
+			return Role::kEyeOneCandidate;
+		return Role::kUnknown;
 	}
 
 	ID3D11PixelShader* GetActualSkinReceiverShader(ID3D11DeviceContext* a_context) noexcept
