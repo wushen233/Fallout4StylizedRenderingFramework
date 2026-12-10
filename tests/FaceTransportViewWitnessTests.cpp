@@ -2,6 +2,7 @@
 #include "Render/FaceTransportViewWitness.h"
 #include "Render/NativeEyeIdentity.h"
 #include "Render/SemanticDrawAuthorization.h"
+#include "Render/SemanticEyePixelMetadata.h"
 #include "Render/SkinLightingReceiver.h"
 
 #ifdef NDEBUG
@@ -1231,6 +1232,36 @@ int main(int a_argc, char** a_argv)
 
 	// Isolated RT7 RGBA8 semantic candidate. Read through the actual eye
 	// control helper; a marker alone is insufficient to authorize a pixel.
+	// Object-local reflection metadata: missing, valid, wrong target, malformed.
+	{
+		using namespace cs::engine::semantic_eye;
+		constexpr char source[] = "float4 main() : SV_Target7 { return float4(0, 0, 1, 1); }";
+		winrt::com_ptr<ID3DBlob> signatureCode;
+		assert(SUCCEEDED(D3DCompile(source, sizeof(source) - 1, nullptr, nullptr, nullptr, "main", "ps_5_0", 0, 0, signatureCode.put(), nullptr)));
+		winrt::com_ptr<ID3D11PixelShader> signaturePS;
+		assert(SUCCEEDED(device->CreatePixelShader(signatureCode->GetBufferPointer(), signatureCode->GetBufferSize(), nullptr, signaturePS.put())));
+		assert(ReadPixelSignature(signaturePS.get()) == PixelSignature::kUnknown);
+		assert(AttachPixelSignature(signaturePS.get(), signatureCode->GetBufferPointer(), signatureCode->GetBufferSize()));
+		assert(ReadPixelSignature(signaturePS.get()) == PixelSignature::kTarget7RGBA);
+		assert(HasTarget7RGBA(signatureCode->GetBufferPointer(), signatureCode->GetBufferSize()));
+		assert(!HasTarget7RGBA(psCode->GetBufferPointer(), psCode->GetBufferSize()));
+		assert(!HasTarget7RGBA(nullptr, 0));
+		assert(AttachPixelSignature(ps.get(), psCode->GetBufferPointer(), psCode->GetBufferSize()));
+		assert(ReadPixelSignature(ps.get()) == PixelSignature::kRejected);
+		constexpr std::uint32_t malformed = 99;
+		assert(SUCCEEDED(signaturePS->SetPrivateData(kPixelSignatureKey, sizeof(malformed), &malformed)));
+		assert(ReadPixelSignature(signaturePS.get()) == PixelSignature::kUnknown);
+		assert(ReadPixelSignature(nullptr) == PixelSignature::kUnknown);
+		WriterVetoState veto;
+		assert(veto.Has(WriterVeto::kCoverageUnproven));
+		assert(!veto.Has(WriterVeto::kSignature));
+		veto.Reject(WriterVeto::kSignature);
+		veto.Reject(WriterVeto::kDecal);
+		assert(veto.Has(WriterVeto::kSignature) && veto.Has(WriterVeto::kDecal) && veto.Has(WriterVeto::kCoverageUnproven));
+		veto = {};
+		assert(veto.Has(WriterVeto::kCoverageUnproven) && !veto.Has(WriterVeto::kSignature));
+	}
+
 	const auto semanticProducerCode = compileDrawStage("SemanticEyePayloadTestPS", "ps_5_0");
 	const auto semanticReceiverCode = compileDrawStage("SemanticEyeReceiverTestPS", "ps_5_0");
 	winrt::com_ptr<ID3D11PixelShader> semanticProducer, semanticReceiver;

@@ -18,6 +18,7 @@
 #include "Render/RenderExtents.h"
 #include "Render/RenderHooks.h"
 #include "Render/RuntimeCallback.h"
+#include "Render/SemanticEyePixelMetadata.h"
 #include "Render/ShaderInjection.h"
 #include "Render/ShaderSubclassHooks.h"
 #include "Render/SharedData.h"
@@ -168,6 +169,7 @@ namespace cs::engine
 		{
 			unsigned observed{}, sampled{}, candidate{}, rejected{};
 			unsigned ordinaryZero{}, eyeOne{}, unknown{};
+			unsigned signaturePassed{}, signatureUnknown{}, signatureRejected{};
 		};
 
 		struct Entry
@@ -202,6 +204,7 @@ namespace cs::engine
 			bool srvBindingConfirmed = false;
 			bool skinDecalBoundary = false;
 			bool semanticEyeDecalBoundary = false;
+			semantic_eye::WriterVetoState semanticEyeWriterVeto;
 			std::array<SemanticEyeWriterStats, static_cast<std::size_t>(SemanticEyeWriterRoute::kCount)> semanticEyeWriters{};
 			// Render-thread state of this prepass entry. The UI reads only the mirror.
 			SkinLightingVeto skinLightingVeto = SkinLightingVeto::kProducerUnavailable;
@@ -452,6 +455,7 @@ namespace cs::engine
 				entry.skinDecalBoundary = false;
 				entry.semanticEyeDecalBoundary = false;
 				entry.semanticEyeWriters = {};
+				entry.semanticEyeWriterVeto = {};
 				entry.skinLightingVeto = SkinLightingVeto::kProducerUnavailable;
 				if (entry.target.coveragePreview && !entry.target.semanticEyePreview)
 					g_skinLightingUiVeto.store(SkinLightingVeto::kProducerUnavailable, std::memory_order_release);
@@ -762,9 +766,14 @@ namespace cs::engine
 							entry.frameSerial, entry.resourceGeneration, flush.observed, flush.sampled, flush.candidate, flush.rejected,
 							record.observed, record.sampled, record.candidate, record.rejected, com.observed, com.sampled, com.candidate, com.rejected, entry.semanticEyeDecalBoundary);
 					if (entry.producerActive)
-						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 writer roles: frame={} flush={}/{}/{} record={}/{}/{} com={}/{}/{} order=zero_candidate/one_candidate/unknown runtime_signature_verified=false coverage_verified=false",
+						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 writer roles: frame={} flush={}/{}/{} record={}/{}/{} com={}/{}/{} order=zero_candidate/one_candidate/unknown coverage_verified=false",
 							entry.frameSerial, flush.ordinaryZero, flush.eyeOne, flush.unknown, record.ordinaryZero, record.eyeOne, record.unknown,
 							com.ordinaryZero, com.eyeOne, com.unknown);
+					if (entry.producerActive)
+						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 signatures: frame={} flush={}/{}/{} record={}/{}/{} com={}/{}/{} order=passed/unknown/rejected writer_veto={:#x} coverage_verified=false",
+							entry.frameSerial, flush.signaturePassed, flush.signatureUnknown, flush.signatureRejected,
+							record.signaturePassed, record.signatureUnknown, record.signatureRejected,
+							com.signaturePassed, com.signatureUnknown, com.signatureRejected, entry.semanticEyeWriterVeto.mask);
 					if (entry.producerActive)
 						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye raw RT7 publication: frame={} generation={} raw_ready={} final_ownership=false lighting_authorized=false",
 							entry.frameSerial, entry.resourceGeneration, rawReady);
@@ -1590,12 +1599,15 @@ namespace cs::engine
 			if (stats.observed != UINT32_MAX)
 				++stats.observed;
 			// Bound diagnostic cost per view and route. Unsampled submissions are not certified.
-			if (stats.sampled >= 16)
+			if (stats.sampled >= 16) {
+				entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kSampleBudget);
 				return;
+			}
 			++stats.sampled;
 			if (!a_context || a_context != GetImmediateContext() ||
 				reinterpret_cast<std::uintptr_t>(a_context) != entry.prepassContextIdentity) {
 				++stats.rejected;
+				entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kContext);
 				return;
 			}
 			std::array<ID3D11RenderTargetView*, kMaxRenderTargets> targets{};
@@ -1618,9 +1630,21 @@ namespace cs::engine
 					target->Release();
 			if (!candidate) {
 				++stats.rejected;
+				entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kOutputState);
 				return;
 			}
 			++stats.candidate;
+			const auto signature = semantic_eye::ReadPixelSignature(actual.get());
+			if (signature != semantic_eye::PixelSignature::kTarget7RGBA) {
+				if (signature == semantic_eye::PixelSignature::kUnknown)
+					++stats.signatureUnknown;
+				else
+					++stats.signatureRejected;
+				entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kSignature);
+				++stats.unknown;
+				return;
+			}
+			++stats.signaturePassed;
 			switch (ClassifySemanticEyeWriter(a_context, actual.get())) {
 			case SemanticEyeWriterRole::kOrdinaryZeroCandidate:
 				++stats.ordinaryZero;
@@ -1630,6 +1654,7 @@ namespace cs::engine
 				break;
 			default:
 				++stats.unknown;
+				entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kRole);
 				break;
 			}
 			return;
@@ -1640,8 +1665,15 @@ namespace cs::engine
 	{
 		for (auto& entry : g_entries) {
 			if (entry.target.semanticEyePreview && g_semanticEyeWriterProbe.load(std::memory_order_acquire) &&
-				g_exactWriterOwner.load(std::memory_order_acquire) == GetCurrentThreadId() && a_event == face_transport::TerrainEvent::kDecalBoundary)
-				entry.semanticEyeDecalBoundary = true;
+				g_exactWriterOwner.load(std::memory_order_acquire) == GetCurrentThreadId()) {
+				using Event = face_transport::TerrainEvent;
+				if (a_event == Event::kDecalBoundary) {
+					entry.semanticEyeDecalBoundary = true;
+					entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kDecal);
+				}
+				if (a_event == Event::kHeld || a_event == Event::kReplay || a_event == Event::kExecuted || a_event == Event::kExecutionRejected)
+					entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kTerrainReplay);
+			}
 			if (entry.target.coveragePreview && !entry.target.semanticEyePreview && entry.writing && a_event == face_transport::TerrainEvent::kDecalBoundary) {
 				entry.skinDecalBoundary = true;
 				entry.skinLightingVeto = SkinLightingVeto::kDecalBoundaryUnverified;

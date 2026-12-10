@@ -274,3 +274,21 @@ This remains a compile-time gate, not actual runtime bytecode reflection.
 OM and role candidates never prove complete writer coverage, B value,
 final ownership or consumer qualification. No SRV or lighting authorization
 added. CI and live validation pending; dev.2295 rollback unchanged.
+
+## R4E actual PS signature and negative writer veto
+
+R4D 563f164 passed CI 48503744295 (candidate artifact 16385012062).
+For opt-in DFPrepass PS compilation, reflect the final successful
+CreateShaderChild bytecode (also cache hit/recompile) and attach a
+version-independent object-local private-data signature. The sampled
+writer must now have RGBA float SV_Target7 at register 7, no interface
+slots and valid metadata on its actual PS before a zero/one role is
+counted. Native/untracked PS without metadata is unknown. Reflection is
+not performed on the draw thread. Signature does not prove B value.
+A per-prepass sticky diagnostic mask records coverage unproven, sample
+budget, context, OM state, missing/rejected signature, unknown role,
+decal and observed terrain replay boundaries. No sample can remove the
+coverage-unproven bit. Raw preview remains available independently;
+no new invalidation draw, production publication or consumer binding.
+WARP tests cover actual PS metadata, wrong target, missing/malformed
+metadata and sticky veto/reset. CI and live validation pending.
