@@ -440,3 +440,26 @@ pinned shared submodule through ShaderStage. Use the merged shader root,
 explicit staging dependency and directory checks. Preserve all numerical
 assertions; make assertion failures non-interactive and print diagnostic
 GGX values. CI unit invocation is verbose. No production rendering change.
+
+## R6B-P live partial / R6B-A normal activation candidate
+
+Owner reports dev.2314 color positive control works after legacy dynamic
+opt-in, with Shinano_Eye explicit eye.eyeball identity and Bound/Restored
+reported by the local executor. Owner screenshots show strong brightness
+response with Emissive Floor 1, but Eye Color and Eye Lighting are both
+on in that sample; gloss/reflectance reported visually ineffective.
+Do not claim independent material-only binding or GPU MRT readback:
+latest detailed log not available to reviewer at this point. No final
+GGX consumer authorization. No asset changes requested.
+
+Remove F4SRF_OG_EYE_DYNAMIC as a normal-use gate. Capability is restricted
+ to the existing exact 1.10.163.0 supported runtime. Install the same
+RestoreGeometry lifetime hook at startup on that runtime; only establish
+immediate semantic witnesses when a live Eye request exists (or optional
+observation is enabled). Existing command-buffer identity, actual record,
+pixel permutation, shared data, native tail, device/context, bind and
+restore gates remain unchanged. Defaults are off, session controls retain
+reset behavior. Optional observation, RT7 preview and wrapped capture
+remain diagnostic-only; no new environment variable or TOML key needed.
+UI separates color request, lighting request and material response request;
+GPU applied remains unverified. CI and normal-launch live acceptance pending.

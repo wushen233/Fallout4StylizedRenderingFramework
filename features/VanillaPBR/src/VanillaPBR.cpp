@@ -134,8 +134,8 @@ namespace cs::features
 			if (section) {
 				const auto before = render::GetEyeMaterialColorSettings();
 				auto eye = before;
-				dmui::ui::Text("Runtime supported | Requested: %s | Applied: unverified", before.enabled ? "on" : "off");
-				dmui::ui::Text("%s", "Requires the Vanilla PBR Eye Prepass shader contribution.");
+				dmui::ui::Text("OG runtime supported | Eye Color requested: %s | GPU applied: unverified", before.enabled ? "on" : "off");
+				dmui::ui::Text("%s", "Normal launch supported; no environment opt-in. Requires admitted Eye Prepass draws.");
 				ui::EditSetting({ "eye-color-enable", { .label = "Eye Material Color" } }, eye.enabled, false);
 				ui::EditSetting({ "eye-color-brightness", { .label = "Brightness" } }, eye.brightness, 1.0f, settings::Range{ 0.0f, 2.0f });
 				ui::EditSetting({ "eye-color-saturation", { .label = "Saturation" } }, eye.saturation, 1.0f, settings::Range{ 0.0f, 1.0f });
@@ -144,6 +144,8 @@ namespace cs::features
 					eye = { .enabled = true };
 				const auto lightingBefore = render::GetEyeLightingSettings();
 				auto lighting = lightingBefore;
+				dmui::ui::Text("Eye Lighting requested: %s | MSS material response requested: %s", lightingBefore.enabled ? "on" : "off",
+					lightingBefore.HasMaterialResponse() ? "on" : "off");
 				dmui::ui::Text("%s", "Experimental: direct GGX controls require native Class 254. Reflection attenuation uses admitted opaque Eye Prepass.");
 				ui::EditSetting({ "eye-lighting-enable", { .label = "Eye Lighting" } }, lighting.enabled, false);
 				ui::EditSetting({ "eye-lighting-specular", { .label = "Eye Specular Strength" } }, lighting.specularStrength, 1.0f, settings::Range{ 0.0f, 2.0f });
