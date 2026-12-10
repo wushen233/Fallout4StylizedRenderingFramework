@@ -137,14 +137,14 @@ namespace cs::engine
 		// Last binding SetShaders resolved on this thread; null when unknown.
 		thread_local const ResolvedBinding* t_bound = nullptr;
 
-	// Borrowed only while the existing scoped MSS replacement owns the PS.
-	struct SemanticEyeWriterScope
-	{
-		ID3D11DeviceContext* context{};
-		ID3D11PixelShader* generic{};
-		ID3D11PixelShader* eye{};
-	};
-	thread_local SemanticEyeWriterScope t_eyeWriterScope;
+		// Borrowed only while the existing scoped MSS replacement owns the PS.
+		struct SemanticEyeWriterScope
+		{
+			ID3D11DeviceContext* context{};
+			ID3D11PixelShader* generic{};
+			ID3D11PixelShader* eye{};
+		};
+		thread_local SemanticEyeWriterScope t_eyeWriterScope;
 
 		// The engine draw flush whose injection dispatch is running.
 		struct EngineDrawFlushState
