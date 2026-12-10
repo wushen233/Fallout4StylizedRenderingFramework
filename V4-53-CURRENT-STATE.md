@@ -428,3 +428,15 @@ requests and restore to neutral. Compare same-view ordinary images,
 verify actual bound/restore logs, distinguish requested settings from
 GPU readback. Emissive floor is a secondary material contribution;
 bloom/SSGI interaction and final brightness are not yet certified.
+
+### CI #251 — WARP fixture staging correction
+
+CI 48634474375 passed lint and Windows Release plugin compilation, then
+failed one of 18 unit tests (FaceTransportViewWitness). No assertion text
+was present, so the precise failing assertion is not established. Source
+inspection confirms the new GGX fixture pointed at package/Shaders even
+though Common/BRDF.hlsli and Common/SharedData.hlsli are supplied by the
+pinned shared submodule through ShaderStage. Use the merged shader root,
+explicit staging dependency and directory checks. Preserve all numerical
+assertions; make assertion failures non-interactive and print diagnostic
+GGX values. CI unit invocation is verbose. No production rendering change.

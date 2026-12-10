@@ -14,10 +14,23 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <filesystem>
 #include <limits>
+
+// Keep failure diagnostics visible on unattended Windows runners, including
+// when the CRT would otherwise route an assert through its report UI.
+#undef assert
+#define assert(a_expression)                                                                                                  \
+	do {                                                                                                                     \
+		if (!(a_expression)) {                                                                                               \
+			std::fprintf(stderr, "WARP assertion failed at line %d: %s\n", __LINE__, #a_expression);                           \
+			std::fflush(stderr);                                                                                             \
+			std::exit(EXIT_FAILURE);                                                                                         \
+		}                                                                                                                    \
+	} while (false)
 
 namespace
 {
@@ -1458,13 +1471,25 @@ float4 main(float4 position : SV_Position) : SV_Target0
     return float4(baseline.x, result.x, owns ? 1.0 : 0.0, 0.375);
 }
 )hlsl";
-		// Standard include resolution starts at the synthetic source's shader root.
-		const auto ggxSourceName = (lightPath.parent_path() / "SemanticEyeGGXFixture.hlsl").string();
+		// Use the merged shader tree, including the pinned shared submodule.
+		// All root-relative includes resolve against the same stage as runtime tests.
+		const auto ggxRoot = std::filesystem::absolute(shaderPath.parent_path().parent_path() / "build/ShaderStage/Shaders");
+		assert(std::filesystem::is_regular_file(ggxRoot / "FO4/VanillaPBR.hlsli"));
+		assert(std::filesystem::is_regular_file(ggxRoot / "Common/BRDF.hlsli"));
+		assert(std::filesystem::is_regular_file(ggxRoot / "Common/SharedData.hlsli"));
+		const auto ggxSourceName = (ggxRoot / "SemanticEyeGGXFixture.hlsl").string();
+		const auto previousDirectory = std::filesystem::current_path();
+		std::filesystem::current_path(ggxRoot);
 		winrt::com_ptr<ID3DBlob> ggxCode, ggxErrors;
 		const auto ggxCompile = D3DCompile(ggxSource, sizeof(ggxSource) - 1, ggxSourceName.c_str(), nullptr,
 			D3D_COMPILE_STANDARD_FILE_INCLUDE, "main", "ps_5_0", 0, 0, ggxCode.put(), ggxErrors.put());
-		if (FAILED(ggxCompile) && ggxErrors)
-			std::fprintf(stderr, "%s\\n", static_cast<const char*>(ggxErrors->GetBufferPointer()));
+		std::filesystem::current_path(previousDirectory);
+		if (FAILED(ggxCompile)) {
+			std::fprintf(stderr, "Semantic Eye GGX fixture compilation failed: HRESULT=0x%08lX source=%s\n",
+				static_cast<unsigned long>(ggxCompile), ggxSourceName.c_str());
+			if (ggxErrors)
+				std::fprintf(stderr, "%s\n", static_cast<const char*>(ggxErrors->GetBufferPointer()));
+		}
 		assert(SUCCEEDED(ggxCompile));
 		winrt::com_ptr<ID3D11PixelShader> ggxShader;
 		assert(SUCCEEDED(device->CreatePixelShader(ggxCode->GetBufferPointer(), ggxCode->GetBufferSize(), nullptr, ggxShader.put())));
@@ -1517,6 +1542,12 @@ float4 main(float4 position : SV_Position) : SV_Target0
 			std::array<float, 4> result{};
 			std::copy_n(static_cast<const float*>(ggxMapping.pData), result.size(), result.begin());
 			context->Unmap(pixels.get(), 0);
+			if (a_blue == 255 || !std::isfinite(result[0]) || result[0] <= 0 || !std::isfinite(result[1]) ||
+				result[3] != 0.375f || (a_blue != 255 && (result[2] != 0 || std::abs(result[0] - result[1]) > 1e-6f * (std::max)(1.0f, std::abs(result[0]))))) {
+				std::fprintf(stderr, "GGX marker=%u certified=%d material=%u abi=%08X resource=%d offset=%g strength=%g roughness=%g baseline=%g result=%g owns=%g alpha=%g\n",
+					static_cast<unsigned>(a_blue), a_certified, a_material, a_abi, a_hasResource, a_offset,
+					a_strength, a_multiplier, result[0], result[1], result[2], result[3]);
+			}
 			assert(std::isfinite(result[0]) && result[0] > 0 && std::isfinite(result[1]) && result[3] == 0.375f);
 			return result;
 		};

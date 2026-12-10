@@ -149,7 +149,7 @@ jobs:
         run: xmake -y FO4CommunityShaders
 
       - name: Run unit tests
-        run: xmake test -g unit
+        run: xmake test -v -g unit
 
       # Entries are keyed on recipe and compiler, and revalidated on every hit.
       - name: Restore shader compile cache
