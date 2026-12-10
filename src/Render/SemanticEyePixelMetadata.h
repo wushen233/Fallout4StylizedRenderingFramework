@@ -62,6 +62,37 @@ namespace cs::engine::semantic_eye
 		return signature;
 	}
 
+	// Negative-only detail for the existing output-state veto. Multiple bits
+	// may be set for one sampled submission.
+	enum class OutputReject : std::uint32_t
+	{
+		kMissingPS = 1u << 0,
+		kClassInstance = 1u << 1,
+		kRTV = 1u << 2,
+		kSampleMask = 1u << 3,
+		kAlphaToCoverage = 1u << 4,
+		kBlend = 1u << 5,
+		kBlueMask = 1u << 6
+	};
+
+	[[nodiscard]] constexpr std::uint32_t OutputRejectMask(bool a_ps, bool a_classFree, bool a_rtv,
+		bool a_sample, bool a_alphaFree, bool a_blendFree, bool a_blue) noexcept
+	{
+		return (a_ps ? 0u : static_cast<std::uint32_t>(OutputReject::kMissingPS)) |
+		       (a_classFree ? 0u : static_cast<std::uint32_t>(OutputReject::kClassInstance)) |
+		       (a_rtv ? 0u : static_cast<std::uint32_t>(OutputReject::kRTV)) |
+		       (a_sample ? 0u : static_cast<std::uint32_t>(OutputReject::kSampleMask)) |
+		       (a_alphaFree ? 0u : static_cast<std::uint32_t>(OutputReject::kAlphaToCoverage)) |
+		       (a_blendFree ? 0u : static_cast<std::uint32_t>(OutputReject::kBlend)) |
+		       (a_blue ? 0u : static_cast<std::uint32_t>(OutputReject::kBlueMask));
+	}
+
+	// Do not accept mixed native/wrapper tails or an arbitrary third-party hook.
+	[[nodiscard]] constexpr bool TailOwnerMatches(bool a_captureDiagnostic, bool a_systemD3D11, bool a_renderDoc) noexcept
+	{
+		return a_captureDiagnostic ? a_renderDoc && !a_systemD3D11 : a_systemD3D11 && !a_renderDoc;
+	}
+
 	// Negative-only diagnostics. The coverage bit cannot be removed by samples.
 	enum class WriterVeto : std::uint32_t
 	{

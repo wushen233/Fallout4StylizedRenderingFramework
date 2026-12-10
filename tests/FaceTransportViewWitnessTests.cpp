@@ -1253,6 +1253,16 @@ int main(int a_argc, char** a_argv)
 		assert(SUCCEEDED(signaturePS->SetPrivateData(kPixelSignatureKey, sizeof(malformed), &malformed)));
 		assert(ReadPixelSignature(signaturePS.get()) == PixelSignature::kUnknown);
 		assert(ReadPixelSignature(nullptr) == PixelSignature::kUnknown);
+		assert(OutputRejectMask(true, true, true, true, true, true, true) == 0);
+		assert(OutputRejectMask(false, false, false, false, false, false, false) == 0x7Fu);
+		assert(OutputRejectMask(true, true, false, true, true, false, true) == 0x24u);
+		assert(OutputRejectMask(true, true, true, true, true, true, false) == 0x40u);
+		assert(TailOwnerMatches(false, true, false));
+		assert(!TailOwnerMatches(false, false, true));
+		assert(TailOwnerMatches(true, false, true));
+		assert(!TailOwnerMatches(true, true, false));
+		assert(!TailOwnerMatches(true, false, false));
+		assert(!TailOwnerMatches(true, true, true));
 		WriterVetoState veto;
 		assert(veto.Has(WriterVeto::kCoverageUnproven));
 		assert(!veto.Has(WriterVeto::kSignature));

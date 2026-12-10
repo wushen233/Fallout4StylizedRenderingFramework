@@ -172,6 +172,8 @@ namespace cs::engine
 			unsigned ordinaryBudgetUsed{}, eyeBudgetUsed{};
 			unsigned ordinaryZero{}, eyeOne{}, unknown{};
 			unsigned signaturePassed{}, signatureUnknown{}, signatureRejected{};
+			std::uint32_t outputRejectMask{};
+			unsigned eyeOutputRejected{};
 		};
 
 		struct Entry
@@ -863,6 +865,10 @@ namespace cs::engine
 							entry.frameSerial, flush.signaturePassed, flush.signatureUnknown, flush.signatureRejected,
 							record.signaturePassed, record.signatureUnknown, record.signatureRejected,
 							com.signaturePassed, com.signatureUnknown, com.signatureRejected, entry.semanticEyeWriterVeto.mask);
+					if (entry.producerActive)
+						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 output rejection detail: frame={} flush_mask={:#x} record_mask={:#x} com_mask={:#x} eye_rejected={}/{}/{}",
+							entry.frameSerial, flush.outputRejectMask, record.outputRejectMask, com.outputRejectMask,
+							flush.eyeOutputRejected, record.eyeOutputRejected, com.eyeOutputRejected);
 					if (entry.producerActive)
 						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye raw RT7 publication: frame={} generation={} raw_ready={} final_ownership=false lighting_authorized=false",
 							entry.frameSerial, entry.resourceGeneration, rawReady);
@@ -1715,6 +1721,38 @@ namespace cs::engine
 			materialMatch, depthMatch, rasterMatch, entry->semanticEyeWriterVeto.mask);
 	}
 
+	bool SemanticEyeCaptureOutputReady(ID3D11DeviceContext* a_context) noexcept
+	{
+		if (!g_semanticEyeWriterProbe.load(std::memory_order_acquire) ||
+			g_exactWriterOwner.load(std::memory_order_acquire) != GetCurrentThreadId() ||
+			!a_context || a_context != GetImmediateContext())
+			return false;
+		for (const auto& entry : g_entries) {
+			if (!entry.target.semanticEyePreview || !entry.ready || !entry.writing || !entry.texture ||
+				entry.target.rtvSlot != 7 || entry.texture->desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM ||
+				entry.device != GetDevice() || entry.frameSerial != GetFrameCount() ||
+				entry.beginResourceGeneration != entry.resourceGeneration ||
+				entry.prepassContextIdentity != reinterpret_cast<std::uintptr_t>(a_context))
+				continue;
+			std::array<ID3D11RenderTargetView*, kMaxRenderTargets> targets{};
+			a_context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), nullptr);
+			winrt::com_ptr<ID3D11BlendState> blend;
+			UINT sampleMask{};
+			a_context->OMGetBlendState(blend.put(), nullptr, &sampleMask);
+			D3D11_BLEND_DESC desc{};
+			if (blend)
+				blend->GetDesc(&desc);
+			const auto& slot = desc.RenderTarget[desc.IndependentBlendEnable ? 7 : 0];
+			const bool ready = targets[7] == entry.texture->rtv.get() && (sampleMask & 1) &&
+			                   (!blend || (!desc.AlphaToCoverageEnable && !slot.BlendEnable && (slot.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_BLUE)));
+			for (auto* target : targets)
+				if (target)
+					target->Release();
+			return ready;
+		}
+		return false;
+	}
+
 	void ObserveSemanticEyeWriter(ID3D11DeviceContext* a_context, SemanticEyeWriterRoute a_route) noexcept
 	{
 		if (!g_semanticEyeWriterProbe.load(std::memory_order_acquire) ||
@@ -1760,13 +1798,18 @@ namespace cs::engine
 			winrt::com_ptr<ID3D11ClassInstance> instance;
 			UINT classes = 1;
 			a_context->PSGetShader(actual.put(), instance.put(), &classes);
-			const bool candidate = actual && !classes && !instance && targets[entry.target.rtvSlot] == entry.texture->rtv.get() && (sampleMask & 1) &&
-			                       (!blend || (!blendDesc.AlphaToCoverageEnable && !slot.BlendEnable && (slot.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_BLUE)));
+			const auto outputReject = semantic_eye::OutputRejectMask(static_cast<bool>(actual), !classes && !instance,
+				targets[entry.target.rtvSlot] == entry.texture->rtv.get(), (sampleMask & 1) != 0,
+				!blend || !blendDesc.AlphaToCoverageEnable, !blend || !slot.BlendEnable,
+				!blend || (slot.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_BLUE));
 			for (auto* target : targets)
 				if (target)
 					target->Release();
-			if (!candidate) {
+			if (outputReject) {
 				++stats.rejected;
+				stats.outputRejectMask |= outputReject;
+				if (eyeHint)
+					++stats.eyeOutputRejected;
 				entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kOutputState);
 				return;
 			}

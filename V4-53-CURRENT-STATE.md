@@ -325,3 +325,37 @@ underlying output COM resources, even when the output view shape differs.
 No runtime consumer binding or new HLSL lighting behavior is introduced.
 Next gate is the bounded live diagnostic matrix below, not additional
 speculative consumer plumbing while coverage is unproven.
+
+## R5B-R1 live visibility closure and R6A capture-only candidate
+
+Owner manually closed the pausing UI before changing view. Front/side/back,
+opaque pillar hiding one eye, restored visibility and indoor -> DiamondCity
+save transition all behaved as expected in the Raw B UI preview. Submitted
+FO4CommunityShaders.log (dev.2306): 279 diagnostic publication rows,
+278 published/raw-ready, one false at frame 22095 epoch 14016 on
+DiamondCity load; next frame 22096 epoch 14017 has matching directional
+candidate. F4SE confirms both co-save loads in the same process.
+184/184 directional rows match PS/material/depth/raster (117 exact keys
+also present in independently throttled publication logs). All 274 MSS
+scope samples qualify as immediate one candidates; record one=0, no COM.
+645 ordinary flush OM rejections; signatures of all 6459 OM candidates
+pass. Veto counts 0x41=2, 0x43=112, 0x4b=165; 0x08 is an output-state
+rejection, not demonstrated B contamination. Coverage remains unproven.
+
+R6A splits the existing OM rejection into a per-route detail mask
+(1 missing PS, 2 class instances, 4 wrong RTV, 8 sample mask,
+0x10 alpha-to-coverage, 0x20 blend, 0x40 B write mask). No change in
+candidate predicate or production veto. Separate count of eye-hint OM
+rejects. The opt-in capture diagnostic is an isolated OG 1.10.163 source
+candidate, not proven safe/compatible in RenderDoc yet. It requires both
+F4SRF_OG_EYE_CAPTURE_DIAGNOSTIC=1 and F4SRF_OG_EYE_PIXEL_PREVIEW=1,
+loaded RenderDoc API export, neutral enabled Eye Color and disabled Eye
+Lighting, same immediate context/device, original native tail fingerprint
+and executable image checks, all three tail targets owned by RenderDoc,
+existing semantic pass/PS witnesses, current RGBA8 RT7/OM state and actual
+both PS signature metadata. Default still rejects RenderDoc. Mixed or
+unknown wrappers fail closed; no new hook, no Exact Draw policy change,
+no production lighting authorization. Requires CI and isolated live
+preflight/capture with rollback before any acceptance. If the wrapper
+owner or signature metadata is rejected, collect the exact result rather
+than weaken the gate or repeatedly capture invalid frames.
