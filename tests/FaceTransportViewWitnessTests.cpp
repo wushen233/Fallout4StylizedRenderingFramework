@@ -23,13 +23,13 @@
 // Keep failure diagnostics visible on unattended Windows runners, including
 // when the CRT would otherwise route an assert through its report UI.
 #undef assert
-#define assert(a_expression)                                                                                                  \
-	do {                                                                                                                     \
-		if (!(a_expression)) {                                                                                               \
-			std::fprintf(stderr, "WARP assertion failed at line %d: %s\n", __LINE__, #a_expression);                           \
-			std::fflush(stderr);                                                                                             \
-			std::exit(EXIT_FAILURE);                                                                                         \
-		}                                                                                                                    \
+#define assert(a_expression)                                                                         \
+	do {                                                                                             \
+		if (!(a_expression)) {                                                                       \
+			std::fprintf(stderr, "WARP assertion failed at line %d: %s\n", __LINE__, #a_expression); \
+			std::fflush(stderr);                                                                     \
+			std::exit(EXIT_FAILURE);                                                                 \
+		}                                                                                            \
 	} while (false)
 
 namespace
