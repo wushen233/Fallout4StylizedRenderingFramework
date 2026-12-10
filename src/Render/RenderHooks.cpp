@@ -745,7 +745,8 @@ namespace cs::engine
 				if (VirtualQuery(table[index], &target, sizeof(target)) != sizeof(target) ||
 					target.State != MEM_COMMIT || target.Type != MEM_IMAGE || target.Protect != PAGE_EXECUTE_READ ||
 					!semantic_eye::TailOwnerMatches(renderDoc != nullptr, target.AllocationBase == module, renderDoc && target.AllocationBase == renderDoc))
-					return renderDoc ? "CaptureTailTargetRejected" : index == 12 ? "NativeDrawTargetRejected" : "NativeIATargetRejected";
+					return renderDoc ? "CaptureTailTargetRejected" : index == 12 ? "NativeDrawTargetRejected" :
+					                                                               "NativeIATargetRejected";
 			}
 			a_captureDiagnostic = renderDoc != nullptr;
 			return nullptr;
