@@ -12,6 +12,7 @@
 
 #include <bit>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <d3d11shader.h>
 #include <d3dcompiler.h>
@@ -1405,6 +1406,131 @@ int main(int a_argc, char** a_argv)
 	context->ClearRenderTargetView(semanticRtv.get(), fractionalSemantic);
 	consumeSemantic(true, semanticNative);
 	context->ClearDepthStencilView(ownershipDsv.get(), D3D11_CLEAR_DEPTH, 0, 0);
+
+	// Exercise the actual shipped GGX evaluator and exact RT7 reader together.
+	// This is a synthetic WARP fixture, not a replay of a captured light draw.
+	{
+		constexpr char ggxSource[] = R"hlsl(
+#define OG 1
+#define WINPC
+#define DX11
+#define PSHADER 1
+#define FO4CS_SUBSTRATE 1
+#define FRAMEBUFFER_REGISTER b4
+#include "FO4/VanillaPBR.hlsli"
+#include "FO4/CharacterPrototype/SemanticEyePixel.hlsli"
+Texture2D<float4> FixturePayload : register(t75);
+cbuffer FixtureControls : register(b11)
+{
+    uint2 Active;
+    uint2 Allocation;
+    uint Certified;
+    uint MaterialId;
+    float PixelOffset;
+    uint Padding;
+};
+float4 main(float4 position : SV_Position) : SV_Target0
+{
+    bool owns = CharacterReadSemanticEye(FixturePayload, position.xy + float2(PixelOffset, 0),
+        Active, Allocation, Certified != 0);
+    float3 N = float3(0, 0, 1);
+    float3 V = normalize(float3(0.2, 0.1, 1));
+    float3 L = normalize(float3(-0.15, 0.1, 1));
+    float material = float(MaterialId) / 255.0;
+    float3 baseline = VanillaPBR::Evaluate(N, V, L, 0.45, 0.2, true, 0.0, material);
+    float3 result = VanillaPBR::EvaluateWithSemanticEye(N, V, L, 0.45, 0.2, true, 0.0, material, owns);
+    return float4(baseline.x, result.x, owns ? 1.0 : 0.0, 0.375);
+}
+)hlsl";
+		// Standard include resolution starts at the synthetic source's shader root.
+		const auto ggxSourceName = (lightPath.parent_path() / "SemanticEyeGGXFixture.hlsl").string();
+		winrt::com_ptr<ID3DBlob> ggxCode, ggxErrors;
+		const auto ggxCompile = D3DCompile(ggxSource, sizeof(ggxSource) - 1, ggxSourceName.c_str(), nullptr,
+			D3D_COMPILE_STANDARD_FILE_INCLUDE, "main", "ps_5_0", 0, 0, ggxCode.put(), ggxErrors.put());
+		if (FAILED(ggxCompile) && ggxErrors)
+			std::fprintf(stderr, "%s\\n", static_cast<const char*>(ggxErrors->GetBufferPointer()));
+		assert(SUCCEEDED(ggxCompile));
+		winrt::com_ptr<ID3D11PixelShader> ggxShader;
+		assert(SUCCEEDED(device->CreatePixelShader(ggxCode->GetBufferPointer(), ggxCode->GetBufferSize(), nullptr, ggxShader.put())));
+		D3D11_BUFFER_DESC ggxDesc{};
+		ggxDesc.ByteWidth = 288;
+		ggxDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		winrt::com_ptr<ID3D11Buffer> ggxShared, ggxControls;
+		assert(SUCCEEDED(device->CreateBuffer(&ggxDesc, nullptr, ggxShared.put())));
+		ggxDesc.ByteWidth = 32;
+		assert(SUCCEEDED(device->CreateBuffer(&ggxDesc, nullptr, ggxControls.put())));
+		winrt::com_ptr<ID3D11Buffer> previousB7, previousB11;
+		context->PSGetConstantBuffers(7, 1, previousB7.put());
+		context->PSGetConstantBuffers(11, 1, previousB11.put());
+		auto* ggxB7 = ggxShared.get();
+		auto* ggxB11 = ggxControls.get();
+		context->PSSetConstantBuffers(7, 1, &ggxB7);
+		context->PSSetConstantBuffers(11, 1, &ggxB11);
+		context->PSSetShader(ggxShader.get(), nullptr, 0);
+		const auto sampleGGX = [&](std::uint8_t a_blue, bool a_certified, float a_strength, float a_multiplier,
+								   UINT a_material = 255, UINT a_abi = 0x454C5432u, bool a_hasResource = true, float a_offset = 0.0f) {
+			const float markerValue[4]{ 0, 0, static_cast<float>(a_blue) / 255.0f, 1 };
+			context->ClearRenderTargetView(semanticRtv.get(), markerValue);
+			std::array<UINT, 72> shared{};
+			shared[40] = shared[41] = 1;  // Vanilla PBR and GGX.
+			shared[42] = std::bit_cast<UINT>(1.0f);
+			shared[43] = std::bit_cast<UINT>(0.5f);
+			shared[44] = std::bit_cast<UINT>(1.0f);
+			shared[45] = std::bit_cast<UINT>(0.04f);
+			shared[48] = 1;  // Native Eye special handling must not reclassify Generic.
+			shared[68] = a_abi;
+			shared[69] = std::bit_cast<UINT>(a_strength);
+			shared[70] = std::bit_cast<UINT>(a_multiplier);
+			shared[71] = std::bit_cast<UINT>(1.0f);
+			const std::array<UINT, 8> controls{ 1, 1, 2, 1, a_certified ? 1u : 0u, a_material, std::bit_cast<UINT>(a_offset), 0 };
+			context->UpdateSubresource(ggxB7, 0, nullptr, shared.data(), 0, 0);
+			context->UpdateSubresource(ggxB11, 0, nullptr, controls.data(), 0, 0);
+			auto* input = a_hasResource ? semanticSrv.get() : nullptr;
+			context->PSSetShaderResources(75, 1, &input);
+			auto* output = targetView.get();
+			const float sentinel[4]{ -1, -1, -1, -1 };
+			context->ClearRenderTargetView(output, sentinel);
+			context->OMSetRenderTargets(1, &output, nullptr);
+			context->Draw(3, 0);
+			context->OMSetRenderTargets(0, nullptr, nullptr);
+			input = nullptr;
+			context->PSSetShaderResources(75, 1, &input);
+			context->CopyResource(pixels.get(), target.get());
+			D3D11_MAPPED_SUBRESOURCE ggxMapping{};
+			assert(SUCCEEDED(context->Map(pixels.get(), 0, D3D11_MAP_READ, 0, &ggxMapping)));
+			std::array<float, 4> result{};
+			std::copy_n(static_cast<const float*>(ggxMapping.pData), result.size(), result.begin());
+			context->Unmap(pixels.get(), 0);
+			assert(std::isfinite(result[0]) && result[0] > 0 && std::isfinite(result[1]) && result[3] == 0.375f);
+			return result;
+		};
+		const auto nearGGX = [](float a, float b) { return std::abs(a - b) <= 1e-6f * (std::max)(1.0f, std::abs(a)); };
+		const auto neutralGGX = sampleGGX(255, true, 1, 1);
+		assert(neutralGGX[2] == 1 && nearGGX(neutralGGX[0], neutralGGX[1]));
+		const auto zeroGGX = sampleGGX(255, true, 0, 1);
+		const auto doubleGGX = sampleGGX(255, true, 2, 1);
+		assert(zeroGGX[2] == 1 && zeroGGX[1] == 0 && nearGGX(neutralGGX[0], zeroGGX[0]));
+		assert(doubleGGX[2] == 1 && nearGGX(neutralGGX[0], doubleGGX[0]) && nearGGX(doubleGGX[1], 2 * doubleGGX[0]));
+		for (const float multiplier : { 0.25f, 4.0f }) {
+			const auto changed = sampleGGX(255, true, 1, multiplier);
+			assert(changed[2] == 1 && nearGGX(neutralGGX[0], changed[0]) && !nearGGX(changed[0], changed[1]));
+		}
+		// All 254 fractional byte codes plus zero must stay on the Generic baseline.
+		for (unsigned blue = 0; blue < 255; ++blue) {
+			const auto rejected = sampleGGX(static_cast<std::uint8_t>(blue), true, 0, 4);
+			assert(rejected[2] == 0 && nearGGX(rejected[0], rejected[1]));
+		}
+		for (const auto rejected : { sampleGGX(255, false, 0, 4), sampleGGX(255, true, 0, 4, 255, 0x454C5432u, false),
+				 sampleGGX(255, true, 0, 4, 255, 0x454C5432u, true, 1), sampleGGX(255, true, 0, 4, 255, 0),
+				 sampleGGX(255, true, 0, 4, 5), sampleGGX(255, true, 0, 4, 253) })
+			assert(nearGGX(rejected[0], rejected[1]));
+		std::printf("Semantic Eye GGX WARP fixture: neutral=%g zero=%g double=%g; 255 rejected marker codes\\n",
+			neutralGGX[1], zeroGGX[1], doubleGGX[1]);
+		ggxB7 = previousB7.get();
+		ggxB11 = previousB11.get();
+		context->PSSetConstantBuffers(7, 1, &ggxB7);
+		context->PSSetConstantBuffers(11, 1, &ggxB11);
+	}
 
 	// Run the shipped Face Coverage control on an oversized captured-style
 	// source and an independently sized active-region output.

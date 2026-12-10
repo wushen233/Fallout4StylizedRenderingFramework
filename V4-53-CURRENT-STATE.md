@@ -359,3 +359,28 @@ no production lighting authorization. Requires CI and isolated live
 preflight/capture with rollback before any acceptance. If the wrapper
 owner or signature metadata is rejected, collect the exact result rather
 than weaken the gate or repeatedly capture invalid frames.
+
+## R6B-LITE evidence and R6B WARP evaluator candidate
+
+Raw EID 4197 RT7 bytes independently verified: 8,294,400 bytes, SHA256
+b039a84bbefaa4100c2fb43c90b97d3ab27f3785cc58dd5f47e023a03c0477d1.
+3757 exact B=255 texels in two components: 1343 (x819..863,y470..506),
+2414 (x967..1034,y476..518). All four newly labeled eye points actually
+lie in the first component. Right-screen component still lacks independent
+Pixel History. Reported later mask: 3492 exact, 265 fractional, 0 added;
+4296/4662 RT7 hashes identical, but MRT3 changes after 4197. Late blend
+is a hypothesis, not yet localized to a fractional pixel/EID. Exact B=1
+reader excludes fractions; does not certify surviving markers. EID 3569
+precedes Eye Draw and changes R, not B, at reported edge point.
+DXBC 4662 hash verified, unshadowed ambient directional family, no RT7 SRV.
+Raw CB dumps and enumerated SRV list do not establish event constants or
+register indices beyond independently verified reflection. Replay cannot
+bind new SRVs with available local API. Older reflection literal experiment
+is independent; not a runtime binding or GGX result.
+
+R6B adds only a synthetic WARP evaluator test using shipped VanillaPBR and
+CharacterReadSemanticEye. Actual b7 controls + RGBA8 SRV, positive nonzero
+GGX, neutral/zero/double, roughness extremes and all 255 non-marker byte
+codes, invalid certificate/ABI/resource/extent and wrong-class negatives.
+No runtime DFLight change, no SRV reservation, no production authorization.
+CI pending; not a captured-scene replay. Do not weaken full-writer veto.
