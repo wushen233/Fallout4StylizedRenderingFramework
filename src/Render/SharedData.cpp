@@ -632,7 +632,7 @@ namespace cs::render
 		if (color.enabled != publishedColor || reflectionRequested != publishedReflection || materialRequested != publishedMaterial ||
 			(reflectionRequested && state.fo4.EyeReflectionStrength != lighting.reflectionStrength) ||
 			(materialRequested && (state.fo4.EyeMaterialGlossScale != lighting.materialGlossScale ||
-				state.fo4.EyeMaterialReflectanceScale != lighting.materialReflectanceScale || state.fo4.EyeEmissiveFloor != lighting.emissiveFloor)))
+									  state.fo4.EyeMaterialReflectanceScale != lighting.materialReflectanceScale || state.fo4.EyeEmissiveFloor != lighting.emissiveFloor)))
 			return "EyeRequestPublicationMismatch";
 		winrt::com_ptr<ID3D11Buffer> bound;
 		a_context->PSGetConstantBuffers(kFO4SharedDataSlot, 1, bound.put());
