@@ -130,8 +130,14 @@ namespace cs::render
 		std::uint32_t EyeLightingAbi = 0;
 		float EyeSpecularStrength = 1.0f, EyeRoughnessMultiplier = 1.0f;
 		float EyeReflectionStrength = 1.0f;
+		std::uint32_t EyeMaterialResponseAbi = 0;
+		float EyeMaterialGlossScale = 1.0f, EyeMaterialReflectanceScale = 1.0f, EyeEmissiveFloor = 0.0f;
 	};
-	static_assert(sizeof(FO4SharedDataCB) == 288);
+	static_assert(sizeof(FO4SharedDataCB) == 304);
+	static_assert(offsetof(FO4SharedDataCB, EyeMaterialResponseAbi) == 288);
+	static_assert(offsetof(FO4SharedDataCB, EyeMaterialGlossScale) == 292);
+	static_assert(offsetof(FO4SharedDataCB, EyeMaterialReflectanceScale) == 296);
+	static_assert(offsetof(FO4SharedDataCB, EyeEmissiveFloor) == 300);
 	static_assert(offsetof(FO4SharedDataCB, EyeLightingAbi) == 272);
 	static_assert(offsetof(FO4SharedDataCB, EyeReflectionStrength) == 284);
 	static_assert(offsetof(FO4SharedDataCB, EyeColorAbi) == 240);

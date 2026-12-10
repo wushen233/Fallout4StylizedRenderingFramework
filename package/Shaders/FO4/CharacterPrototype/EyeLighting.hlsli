@@ -39,4 +39,30 @@ float CharacterEyeReflectionEncodedScale(float nativeEncoded, uint abi, float st
 	return nativeEncoded * sqrt(strength);
 }
 
+// Material input attenuation is not a final GGX lobe multiplier.
+// Only call on the existing admitted MSS Eye Prepass permutation.
+// Preserve native values on neutral or invalid inputs, including authored HDR.
+float2 CharacterEyeMaterialInputs(float2 nativeInputs, uint abi, float glossScale, float reflectanceScale)
+{
+	if (abi != 0x454D5231 || !(glossScale >= 0.0 && glossScale <= 1.0) ||
+		!(reflectanceScale >= 0.0 && reflectanceScale <= 1.0))
+		return nativeInputs;
+	float2 result = nativeInputs;
+	if (glossScale != 1.0 && isfinite(nativeInputs.x) && nativeInputs.x >= 0.0)
+		result.x = nativeInputs.x * glossScale;
+	if (reflectanceScale != 1.0 && isfinite(nativeInputs.y) && nativeInputs.y >= 0.0)
+		result.y = nativeInputs.y * reflectanceScale;
+	return result;
+}
+
+// MRT4 RGB is a secondary/emissive contribution, not a final light floor.
+// Do not reduce authored emission or write the alpha/AO lane.
+float3 CharacterEyeEmissiveFloor(float3 nativeEmission, float3 linearAlbedo, uint abi, float floorStrength)
+{
+	if (abi != 0x454D5231 || !(floorStrength > 0.0 && floorStrength <= 1.0) ||
+		!all(isfinite(nativeEmission)) || !all(isfinite(linearAlbedo)) || any(linearAlbedo < 0.0))
+		return nativeEmission;
+	return max(nativeEmission, linearAlbedo * floorStrength);
+}
+
 #endif

@@ -149,6 +149,10 @@ namespace cs::features
 				ui::EditSetting({ "eye-lighting-specular", { .label = "Eye Specular Strength" } }, lighting.specularStrength, 1.0f, settings::Range{ 0.0f, 2.0f });
 				ui::EditSetting({ "eye-lighting-roughness", { .label = "Eye Roughness Multiplier" } }, lighting.roughnessMultiplier, 1.0f, settings::Range{ 0.25f, 4.0f });
 				ui::EditSetting({ "eye-lighting-reflection", { .label = "Eye Environment Reflection Strength (experimental)" } }, lighting.reflectionStrength, 1.0f, settings::Range{ 0.0f, 1.0f });
+				dmui::ui::Text("%s", "Experimental MSS Eye material inputs (not final GGX controls). Enable Eye Lighting to apply.");
+				ui::EditSetting({ "eye-material-gloss", { .label = "Eye Material Gloss Scale" } }, lighting.materialGlossScale, 1.0f, settings::Range{ 0.0f, 1.0f });
+				ui::EditSetting({ "eye-material-reflectance", { .label = "Eye Material Reflectance Scale" } }, lighting.materialReflectanceScale, 1.0f, settings::Range{ 0.0f, 1.0f });
+				ui::EditSetting({ "eye-material-emissive-floor", { .label = "Eye Emissive Floor" } }, lighting.emissiveFloor, 0.0f, settings::Range{ 0.0f, 1.0f });
 				if (dmui::ui::Button("Eye Lighting Neutral"))
 					lighting = { .enabled = true };
 				if (dmui::ui::Button("Reset Eye NPR")) {
@@ -158,7 +162,8 @@ namespace cs::features
 				if (eye != before)
 					render::SetEyeMaterialColorSettings(eye);
 				if (lighting != lightingBefore)
-					std::ignore = render::SetEyeLighting(lighting.enabled, lighting.specularStrength, lighting.roughnessMultiplier, lighting.reflectionStrength);
+					std::ignore = render::SetEyeLighting(lighting.enabled, lighting.specularStrength, lighting.roughnessMultiplier, lighting.reflectionStrength,
+						lighting.materialGlossScale, lighting.materialReflectanceScale, lighting.emissiveFloor);
 			}
 		}
 	}

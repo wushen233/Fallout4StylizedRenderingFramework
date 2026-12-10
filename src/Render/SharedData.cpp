@@ -212,6 +212,12 @@ namespace cs::render
 				a_data.fo4.EyeSpecularStrength = lighting->specularStrength;
 				a_data.fo4.EyeRoughnessMultiplier = lighting->roughnessMultiplier;
 				a_data.fo4.EyeReflectionStrength = lighting->reflectionStrength;
+				if (lighting->HasMaterialResponse()) {
+					a_data.fo4.EyeMaterialResponseAbi = 0x454D5231;
+					a_data.fo4.EyeMaterialGlossScale = lighting->materialGlossScale;
+					a_data.fo4.EyeMaterialReflectanceScale = lighting->materialReflectanceScale;
+					a_data.fo4.EyeEmissiveFloor = lighting->emissiveFloor;
+				}
 			}
 			if (eye && eye->enabled && IsCharacterMaterialColorSupported()) {
 				a_data.fo4.EyeColorAbi = 0x454D4331;
@@ -585,12 +591,17 @@ namespace cs::render
 		return settings ? *settings : EyeLightingSettings{};
 	}
 
-	bool SetEyeLighting(bool a_enabled, float a_specular, float a_roughness, float a_reflection)
+	bool SetEyeLighting(bool a_enabled, float a_specular, float a_roughness, float a_reflection,
+		float a_materialGloss, float a_materialReflectance, float a_emissiveFloor)
 	{
 		if (!IsCharacterMaterialColorSupported() || !(a_specular >= 0.0f && a_specular <= 2.0f) ||
-			!(a_roughness >= 0.25f && a_roughness <= 4.0f) || !(a_reflection >= 0.0f && a_reflection <= 1.0f))
+			!(a_roughness >= 0.25f && a_roughness <= 4.0f) || !(a_reflection >= 0.0f && a_reflection <= 1.0f) ||
+			!(a_materialGloss >= 0.0f && a_materialGloss <= 1.0f) ||
+			!(a_materialReflectance >= 0.0f && a_materialReflectance <= 1.0f) ||
+			!(a_emissiveFloor >= 0.0f && a_emissiveFloor <= 1.0f))
 			return false;
-		g_eyeLighting.store(std::make_shared<const EyeLightingSettings>(EyeLightingSettings{ a_enabled, a_specular, a_roughness, a_reflection }),
+		g_eyeLighting.store(std::make_shared<const EyeLightingSettings>(EyeLightingSettings{
+								a_enabled, a_specular, a_roughness, a_reflection, a_materialGloss, a_materialReflectance, a_emissiveFloor }),
 			std::memory_order_release);
 		return true;
 	}
@@ -598,7 +609,7 @@ namespace cs::render
 	bool IsEyeSemanticDrawRequested() noexcept
 	{
 		const auto lighting = GetEyeLightingSettings();
-		return GetEyeMaterialColorSettings().enabled || (lighting.enabled && lighting.reflectionStrength != 1.0f);
+		return GetEyeMaterialColorSettings().enabled || (lighting.enabled && lighting.reflectionStrength != 1.0f) || lighting.HasMaterialResponse();
 	}
 
 	const char* EyeSemanticBufferRejection(ID3D11DeviceContext* a_context) noexcept
@@ -614,10 +625,14 @@ namespace cs::render
 		const bool reflectionRequested = lighting.enabled && lighting.reflectionStrength != 1.0f;
 		const bool publishedColor = state.fo4.EyeColorAbi == 0x454D4331;
 		const bool publishedReflection = state.fo4.EyeLightingAbi == 0x454C5432 && state.fo4.EyeReflectionStrength != 1.0f;
-		if (!color.enabled && !reflectionRequested)
+		const bool materialRequested = lighting.HasMaterialResponse();
+		const bool publishedMaterial = state.fo4.EyeMaterialResponseAbi == 0x454D5231;
+		if (!color.enabled && !reflectionRequested && !materialRequested)
 			return "EyeRequestDisabled";
-		if (color.enabled != publishedColor || reflectionRequested != publishedReflection ||
-			(reflectionRequested && state.fo4.EyeReflectionStrength != lighting.reflectionStrength))
+		if (color.enabled != publishedColor || reflectionRequested != publishedReflection || materialRequested != publishedMaterial ||
+			(reflectionRequested && state.fo4.EyeReflectionStrength != lighting.reflectionStrength) ||
+			(materialRequested && (state.fo4.EyeMaterialGlossScale != lighting.materialGlossScale ||
+				state.fo4.EyeMaterialReflectanceScale != lighting.materialReflectanceScale || state.fo4.EyeEmissiveFloor != lighting.emissiveFloor)))
 			return "EyeRequestPublicationMismatch";
 		winrt::com_ptr<ID3D11Buffer> bound;
 		a_context->PSGetConstantBuffers(kFO4SharedDataSlot, 1, bound.put());

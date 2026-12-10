@@ -384,3 +384,28 @@ GGX, neutral/zero/double, roughness extremes and all 255 non-marker byte
 codes, invalid certificate/ABI/resource/extent and wrong-class negatives.
 No runtime DFLight change, no SRV reservation, no production authorization.
 CI pending; not a captured-scene replay. Do not weaken full-writer veto.
+
+## R6B-P — independent MSS Eye material response candidate
+
+Reference study: owner-supplied ShaderEngine Custom v1.43 HachiToon package,
+not included in the public engine tree. Observed eye prepass controls alter
+native gloss and reflection channels and mix secondary emission toward albedo.
+No third-party source or assets copied; shader-package licensing not established.
+F4SRF independently exposes three distinct, default-neutral session controls:
+MRT3.x gloss attenuation, MRT3.y reflectance-input attenuation, and MRT4.rgb
+componentwise emissive floor from final linear albedo. The latter preserves
+larger authored emission; it is not a guaranteed final brightness or ambient
+light floor. No native material ID or MRT4 alpha/AO change. These controls
+are not a final GGX lobe multiplier; F0 floor/Fresnel can leave specular.
+Only existing admitted OG MSS opaque/cutout Eye variant reads new parameters.
+No native Eye changes, no new role authorization, no Sclera claim, no new hook
+or SRV, no RT7 consumer authorization. Existing Eye Lighting master enable
+and Reset Eye NPR control session lifetime. Legacy four-argument setter calls
+return new material inputs to neutral (compatibility/reset semantics). b7
+preserves 288-byte prefix and appends 16-byte EMR1 extension. Selector checks
+request vs published response parameters and permits material-only requests.
+WARP helper and actual stock permutation reflection tests added. R6B GGX fixture
+C4456 shadowing repaired (CI #248 failed before GPU execution). No live or
+CI acceptance yet. Next validate material-only selection with Eye Color off,
+neutral reset, one-at-a-time and combined controls, non-eye exclusions, and
+emissive/SSGI/Bloom effects. Keep RT7 diagnostic path and all writer vetoes.

@@ -63,10 +63,16 @@ namespace cs::render
 	{
 		bool enabled{};
 		float specularStrength{ 1 }, roughnessMultiplier{ 1 }, reflectionStrength{ 1 };
+		float materialGlossScale{ 1 }, materialReflectanceScale{ 1 }, emissiveFloor{};
+		[[nodiscard]] bool HasMaterialResponse() const noexcept
+		{
+			return enabled && (materialGlossScale != 1.0f || materialReflectanceScale != 1.0f || emissiveFloor != 0.0f);
+		}
 		bool operator==(const EyeLightingSettings&) const = default;
 	};
 	[[nodiscard]] EyeLightingSettings GetEyeLightingSettings() noexcept;
-	[[nodiscard]] bool SetEyeLighting(bool a_enabled, float a_specular, float a_roughness, float a_reflection = 1.0f);
+	[[nodiscard]] bool SetEyeLighting(bool a_enabled, float a_specular, float a_roughness, float a_reflection = 1.0f,
+		float a_materialGloss = 1.0f, float a_materialReflectance = 1.0f, float a_emissiveFloor = 0.0f);
 	[[nodiscard]] bool IsEyeSemanticDrawRequested() noexcept;
 	void BindSharedData(
 		ID3D11DeviceContext* a_context,

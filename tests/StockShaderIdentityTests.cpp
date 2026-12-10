@@ -259,6 +259,11 @@ namespace
 		check("EyeColorAbi", 240);
 		check("EyeLightingAbi", 272);
 		check("EyeReflectionStrength", 284);
+		const bool materialExpected = std::string_view(a_variant) == "MSS";
+		for (const auto& [name, offset] : { std::pair{ "EyeMaterialResponseAbi", 288U }, std::pair{ "EyeMaterialGlossScale", 292U },
+				 std::pair{ "EyeMaterialReflectanceScale", 296U }, std::pair{ "EyeEmissiveFloor", 300U } })
+			Require(UsesEyeField(a_bytecode, name, offset) == materialExpected,
+				std::string(a_variant) + " Eye material response field " + name);
 	}
 
 	void CheckSemanticEyePrepass(const Table& a_table, const std::filesystem::path& a_root)

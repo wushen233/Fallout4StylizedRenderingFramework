@@ -803,6 +803,22 @@ int main(int a_argc, char** a_argv)
 	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, nativeReflection, std::numeric_limits<float>::quiet_NaN());
 	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, nativeReflection, std::numeric_limits<float>::infinity());
 
+	const auto materialResponseCode = compileDrawStage("EyeMaterialResponseTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> materialResponsePs;
+	assert(SUCCEEDED(device->CreatePixelShader(materialResponseCode->GetBufferPointer(), materialResponseCode->GetBufferSize(), nullptr, materialResponsePs.put())));
+	context->PSSetShader(materialResponsePs.get(), nullptr, 0);
+	constexpr UINT materialResponseAbi = 0x454D5231u;
+	constexpr std::array neutralResponse{ 0.5f, 0.25f, 0.125f, 0.5f };
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, neutralResponse, 1, 1, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 0, neutralResponse, 0, 0, 1);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, std::array{ 0.25f, 0.25f, 0.125f, 0.5f }, 0.5f, 1, 0);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, std::array{ 0.5f, 0.0625f, 0.125f, 0.5f }, 1, 0.25f, 0);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, std::array{ 0.0f, 0.0f, 0.75f, 0.5f }, 0, 0, 1);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, std::array{ 0.5f, 0.25f, 0.375f, 0.5f }, 1, 1, 0.5f);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, neutralResponse, -1, 0, -1);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, neutralResponse, 1, 2, 2);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, neutralResponse, std::numeric_limits<float>::quiet_NaN(), 1, std::numeric_limits<float>::infinity());
+
 	const auto colorCode = compileDrawStage("CharacterColorTestPS", "ps_5_0");
 	winrt::com_ptr<ID3D11PixelShader> colorPs;
 	assert(SUCCEEDED(device->CreatePixelShader(colorCode->GetBufferPointer(), colorCode->GetBufferSize(), nullptr, colorPs.put())));
@@ -1453,7 +1469,7 @@ float4 main(float4 position : SV_Position) : SV_Target0
 		winrt::com_ptr<ID3D11PixelShader> ggxShader;
 		assert(SUCCEEDED(device->CreatePixelShader(ggxCode->GetBufferPointer(), ggxCode->GetBufferSize(), nullptr, ggxShader.put())));
 		D3D11_BUFFER_DESC ggxDesc{};
-		ggxDesc.ByteWidth = 288;
+		ggxDesc.ByteWidth = 304;
 		ggxDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 		winrt::com_ptr<ID3D11Buffer> ggxShared, ggxControls;
 		assert(SUCCEEDED(device->CreateBuffer(&ggxDesc, nullptr, ggxShared.put())));
@@ -1471,7 +1487,7 @@ float4 main(float4 position : SV_Position) : SV_Target0
 								   UINT a_material = 255, UINT a_abi = 0x454C5432u, bool a_hasResource = true, float a_offset = 0.0f) {
 			const float markerValue[4]{ 0, 0, static_cast<float>(a_blue) / 255.0f, 1 };
 			context->ClearRenderTargetView(semanticRtv.get(), markerValue);
-			std::array<UINT, 72> shared{};
+			std::array<UINT, 76> shared{};
 			shared[40] = shared[41] = 1;  // Vanilla PBR and GGX.
 			shared[42] = std::bit_cast<UINT>(1.0f);
 			shared[43] = std::bit_cast<UINT>(0.5f);
@@ -1512,8 +1528,8 @@ float4 main(float4 position : SV_Position) : SV_Target0
 		assert(zeroGGX[2] == 1 && zeroGGX[1] == 0 && nearGGX(neutralGGX[0], zeroGGX[0]));
 		assert(doubleGGX[2] == 1 && nearGGX(neutralGGX[0], doubleGGX[0]) && nearGGX(doubleGGX[1], 2 * doubleGGX[0]));
 		for (const float multiplier : { 0.25f, 4.0f }) {
-			const auto changed = sampleGGX(255, true, 1, multiplier);
-			assert(changed[2] == 1 && nearGGX(neutralGGX[0], changed[0]) && !nearGGX(changed[0], changed[1]));
+			const auto roughnessGGX = sampleGGX(255, true, 1, multiplier);
+			assert(roughnessGGX[2] == 1 && nearGGX(neutralGGX[0], roughnessGGX[0]) && !nearGGX(roughnessGGX[0], roughnessGGX[1]));
 		}
 		// All 254 fractional byte codes plus zero must stay on the Generic baseline.
 		for (unsigned blue = 0; blue < 255; ++blue) {

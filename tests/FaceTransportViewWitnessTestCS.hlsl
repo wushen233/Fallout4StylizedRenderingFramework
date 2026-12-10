@@ -182,6 +182,13 @@ float4 EyeReflectionEncodedTestPS(float4 position : SV_Position) : SV_Target0
 	return float4(encoded, encoded * encoded * 50.0, 0.5, 0.375);
 }
 
+float4 EyeMaterialResponseTestPS(float4 position : SV_Position) : SV_Target0
+{
+	const float2 inputs = CharacterEyeMaterialInputs(float2(0.5, 0.25), TestSsgiEnabled, TestInverseWidth, TestInverseHeight);
+	const float3 emission = CharacterEyeEmissiveFloor(float3(0.125, 0.25, 0.5), float3(0.75, 0.5, 0.25), TestSsgiEnabled, TestPixelOffset);
+	return float4(inputs, emission.x, emission.z);
+}
+
 Texture2D<float4> TestCharacterLut : register(t74);
 SamplerState TestCharacterLutSampler : register(s7);
 

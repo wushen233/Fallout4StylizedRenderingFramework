@@ -1701,6 +1701,12 @@ struct PS_OUTPUT
 		output.material.z = CharacterEyeReflectionEncodedScale(output.material.z, FO4SharedData::EyeLightingAbi,
 			FO4SharedData::EyeReflectionStrength);
 #	endif
+#	if defined(F4SRF_MSS_EYE_COLOR)
+		output.auxA.xy = CharacterEyeMaterialInputs(output.auxA.xy, FO4SharedData::EyeMaterialResponseAbi,
+			FO4SharedData::EyeMaterialGlossScale, FO4SharedData::EyeMaterialReflectanceScale);
+		output.specTint.xyz = CharacterEyeEmissiveFloor(output.specTint.xyz, output.albedo.xyz,
+			FO4SharedData::EyeMaterialResponseAbi, FO4SharedData::EyeEmissiveFloor);
+#	endif
 
 #	if PREPASS_MOTION_VECTOR
 #		if TESSELLATE_DISP_HEIGHT
