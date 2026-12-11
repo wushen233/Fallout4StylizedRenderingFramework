@@ -832,6 +832,22 @@ int main(int a_argc, char** a_argv)
 	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, neutralResponse, 1, 2, 2);
 	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, neutralResponse, std::numeric_limits<float>::quiet_NaN(), 1, std::numeric_limits<float>::infinity());
 
+	const auto environmentDebugCode = compileDrawStage("EnvironmentDebugTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> environmentDebugPs;
+	assert(SUCCEEDED(device->CreatePixelShader(environmentDebugCode->GetBufferPointer(), environmentDebugCode->GetBufferSize(), nullptr, environmentDebugPs.put())));
+	context->PSSetShader(environmentDebugPs.get(), nullptr, 0);
+	constexpr std::array authoredDebug{ 0.0f, 1.0f, 0.0f, 0.375f };
+	constexpr std::array liveDebug{ 0.0f, 0.0f, 1.0f, 0.375f };
+	constexpr std::array noSampleDebug{ 0.0f, 0.0f, 0.0f, 0.375f };
+	ambientDraw(adjusted, nullptr, nullptr, 7, authoredDebug, 1, 1, 0, 254.0f / 255.0f);
+	ambientDraw(adjusted, nullptr, nullptr, 7, std::array{ 0.25f, 0.25f, 0.25f, 0.375f }, 1, 1, 0, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, 7, std::array{ 1.0f, 1.0f, 0.0f, 0.375f }, 1, 1, 0, 253.0f / 255.0f);
+	ambientDraw(adjusted, nullptr, nullptr, 7, liveDebug, 1, 1, 0, skin);
+	ambientDraw(adjusted, nullptr, nullptr, 8, noSampleDebug, 0, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 8, noSampleDebug, 0, 1);
+	ambientDraw(adjusted, nullptr, nullptr, 8, authoredDebug, 1, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 8, liveDebug, 1, 1);
+
 	const auto colorCode = compileDrawStage("CharacterColorTestPS", "ps_5_0");
 	winrt::com_ptr<ID3D11PixelShader> colorPs;
 	assert(SUCCEEDED(device->CreatePixelShader(colorCode->GetBufferPointer(), colorCode->GetBufferSize(), nullptr, colorPs.put())));

@@ -463,3 +463,33 @@ reset behavior. Optional observation, RT7 preview and wrapped capture
 remain diagnostic-only; no new environment variable or TOML key needed.
 UI separates color request, lighting request and material response request;
 GPU applied remains unverified. CI and normal-launch live acceptance pending.
+
+## R6C-03 — authored reflection source and class diagnostics
+
+CI #254 rerun passed at 6020fe1. Normal-launch candidate dev.2315,
+merge checkout a8fb6d16fb76329e9e71f4e4bfacc76f11f018ca, artifact 16464799263.
+Owner R6C-02 A/B/C/D asset testing retained texture artwork but did not
+find a strong moving cube pattern. Owner subsequent same-view Live Off/On
+screenshots show localized differences in iris highlight shapes, not just
+overall brightness. This supports testing authored environment selection,
+not proof of its source or Class 254. D uses original Type 16 NIF with
+diagnostic high reflection BGSM; actual class still unknown.
+Stop procedural highlight and MatCap development. Preserve existing Eye
+Color and Emissive, RT7 diagnostic-only, no forced class change.
+
+Add two existing Vanilla PBR fullscreen debug modes (append 7 and 8;
+preserve 1–6). Mode 7 displays the class sample consumed by Composite
+(254 green, 255 gray, 253 yellow, other blue); this is NOT semantic eye
+identity or a producer witness. Mode 8 displays actual EnvironmentSample
+branch selection (no sample black, authored/fallback green, live blue).
+A sampled but black cube remains marked; selection does not prove a valid
+texture or nonzero final contribution. Six existing debug exit sites use
+their own class value. Both views compiled only in existing debug
+permutations; no production reflection math, slots, ABI or hooks changed.
+WARP palette tests exercise class buckets and all sampled/live combinations.
+Next live: normal launch, D overlay, compare modes 7/8 and existing authored,
+conditioned live and final environment views; then compare normal image
+at Live On/Off and two camera angles. No environment variables required.
+If class 254 is confirmed, test existing Eye Special Handling before
+proposing any new source selector. If Generic, a separate qualified eye
+identity contract remains required before an eye-only Composite override.

@@ -24,7 +24,9 @@ namespace cs::features
 			FeatureDebugView{ "environment", "Final environment (iblColor)", FeatureDebugViewKind::kFullscreen },
 			FeatureDebugView{ "live-lod", "Live LOD (red: raised to the authored blur)", FeatureDebugViewKind::kFullscreen },
 			FeatureDebugView{ "live-light", "Live reflection light (ambient only)", FeatureDebugViewKind::kFullscreen },
-			FeatureDebugView{ "live-occlusion", "Live specular occlusion (SSGI, without native AO)", FeatureDebugViewKind::kFullscreen }
+			FeatureDebugView{ "live-occlusion", "Live specular occlusion (SSGI, without native AO)", FeatureDebugViewKind::kFullscreen },
+			FeatureDebugView{ "material-class", "Composite class (254 green, 255 gray, 253 yellow, other blue)", FeatureDebugViewKind::kFullscreen },
+			FeatureDebugView{ "environment-source", "Environment source (authored green, live blue, no sample black)", FeatureDebugViewKind::kFullscreen }
 		};
 
 	}
