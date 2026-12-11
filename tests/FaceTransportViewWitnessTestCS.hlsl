@@ -194,7 +194,7 @@ float4 EyeMaterialResponseTestPS(float4 position : SV_Position) : SV_Target0
 float4 EnvironmentDebugTestPS(float4 position : SV_Position) : SV_Target0
 {
 	const float3 color = TestSsgiEnabled == 7 ? VanillaPBR::EnvironmentClassDebug(TestMaterial) :
-		VanillaPBR::EnvironmentSourceDebug(TestInverseWidth != 0, TestInverseHeight != 0);
+	                                            VanillaPBR::EnvironmentSourceDebug(TestInverseWidth != 0, TestInverseHeight != 0);
 	return float4(color, 0.375);
 }
 

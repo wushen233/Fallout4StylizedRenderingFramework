@@ -188,16 +188,16 @@ namespace VanillaPBR
 // Sample/source views stay black without an envmap sample. The class view
 // instead shows the class value consumed by this Composite permutation.
 #if defined(VANILLA_PBR) && defined(DYNAMIC_CUBEMAPS) && defined(VANILLA_PBR_FULLSCREEN_DEBUG)
-#	define VANILLA_PBR_IF_ENVIRONMENT_DEBUG(color, materialClass, statement) \
-		[branch] if (VanillaPBR::IsDebugViewActive()) \
-		{ \
-			float3 debugRGB = VanillaPBR::EnvironmentDebug; \
-			if (FO4SharedData::DebugMode == 7) \
-				debugRGB = VanillaPBR::EnvironmentClassDebug(materialClass); \
-			else if (FO4SharedData::DebugMode == 8) \
+#	define VANILLA_PBR_IF_ENVIRONMENT_DEBUG(color, materialClass, statement)                                                   \
+		[branch] if (VanillaPBR::IsDebugViewActive())                                                                           \
+		{                                                                                                                       \
+			float3 debugRGB = VanillaPBR::EnvironmentDebug;                                                                     \
+			if (FO4SharedData::DebugMode == 7)                                                                                  \
+				debugRGB = VanillaPBR::EnvironmentClassDebug(materialClass);                                                    \
+			else if (FO4SharedData::DebugMode == 8)                                                                             \
 				debugRGB = VanillaPBR::EnvironmentSourceDebug(VanillaPBR::EnvironmentSampled, VanillaPBR::LiveEnvironmentUsed); \
-			float4 color = float4(debugRGB, 1.0); \
-			statement; \
+			float4 color = float4(debugRGB, 1.0);                                                                               \
+			statement;                                                                                                          \
 		}
 #else
 #	define VANILLA_PBR_IF_ENVIRONMENT_DEBUG(color, materialClass, statement)
