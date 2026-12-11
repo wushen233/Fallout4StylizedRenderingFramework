@@ -151,6 +151,12 @@
 #		define F4SRF_MSS_EYE_COLOR
 #		include "FO4/CharacterPrototype/CharacterColor.hlsli"
 #	endif
+#	if defined(F4SRF_EYE_MATERIAL_COLOR) || defined(F4SRF_MSS_EYE_COLOR)
+#		include "FO4/CharacterPrototype/EyeLighting.hlsli"
+#	endif
+#	if defined(F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE) && defined(OG) && defined(SUBSURFACE_SCATTERING)
+#		include "FO4/CharacterPrototype/SemanticEyePixel.hlsli"
+#	endif
 #	if defined(FACE_SDF)
 #		include "FO4/FaceSDF/Prepass.hlsli"
 #	endif
@@ -1691,6 +1697,16 @@ struct PS_OUTPUT
 	output.albedo.xyz = CharacterEyeMaterialColor(output.albedo.xyz, FO4SharedData::EyeColorAbi,
 		FO4SharedData::EyeColorBrightness, FO4SharedData::EyeColorSaturation, FO4SharedData::EyeColorTint.rgb);
 #	endif
+#	if defined(F4SRF_EYE_MATERIAL_COLOR) || defined(F4SRF_MSS_EYE_COLOR)
+		output.material.z = CharacterEyeReflectionEncodedScale(output.material.z, FO4SharedData::EyeLightingAbi,
+			FO4SharedData::EyeReflectionStrength);
+#	endif
+#	if defined(F4SRF_MSS_EYE_COLOR)
+		output.auxA.xy = CharacterEyeMaterialInputs(output.auxA.xy, FO4SharedData::EyeMaterialResponseAbi,
+			FO4SharedData::EyeMaterialGlossScale, FO4SharedData::EyeMaterialReflectanceScale);
+		output.specTint.xyz = CharacterEyeEmissiveFloor(output.specTint.xyz, output.albedo.xyz,
+			FO4SharedData::EyeMaterialResponseAbi, FO4SharedData::EyeEmissiveFloor);
+#	endif
 
 #	if PREPASS_MOTION_VECTOR
 #		if TESSELLATE_DISP_HEIGHT
@@ -1764,6 +1780,13 @@ struct PS_OUTPUT
 		output.sssProfile = float4(sssProfile, 0, 0, output.albedo.w);
 #		else
 		output.sssProfile = float4(sssProfile, 0, 0, 1);
+#		endif
+#		if defined(F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE) && defined(OG)
+#			if defined(F4SRF_MSS_EYE_COLOR)
+		output.sssProfile = CharacterPackSemanticEye(output.sssProfile, true);
+#			else
+		output.sssProfile = CharacterPackSemanticEye(output.sssProfile, false);
+#			endif
 #		endif
 #	endif
 #	if defined(FO4_TERRAIN_BLENDING)

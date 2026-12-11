@@ -176,7 +176,7 @@ namespace cs::engine::injection
 	};
 
 	void PrepareSemanticEyeVariant(const PublishedPlan& a_plan, const PublishedTarget& a_target, const NativeVariantKey& a_generic);
-	[[nodiscard]] winrt::com_ptr<ID3D11PixelShader> AcquireReadySemanticEyeVariant(const NativeVariantKey& a_generic, const char*& a_rejection);
+	[[nodiscard]] winrt::com_ptr<ID3D11PixelShader> AcquireReadySemanticEyeVariant(const NativeVariantKey& a_generic, const char*& a_rejection, bool* a_rt7Candidate = nullptr);
 
 	struct NativeReplacementWrapperKey
 	{

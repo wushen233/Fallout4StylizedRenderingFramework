@@ -3,6 +3,7 @@
 #include "FeatureShaderDeclarations.h"
 #include "Log.h"
 #include "ParallelFor.h"
+#include "Render/NativeEyeIdentity.h"
 #include "Render/PrepassTechnique.h"
 #include "Render/ShaderFamilyDescriptor.h"
 #include "Render/ShaderVariantRecipe.h"
@@ -213,6 +214,105 @@ namespace
 		return signature;
 	}
 
+	// FXC reflects namespace-scoped buffers and members with qualified names.
+	// Resolve b7 by its actual binding and enumerate members, as the substrate
+	// ABI checker does. Never treat a missing name lookup as an unused field.
+	bool UsesEyeField(const auto& a_bytecode, const char* a_name, UINT a_offset)
+	{
+		winrt::com_ptr<ID3D11ShaderReflection> reflection;
+		Require(SUCCEEDED(D3DReflect(a_bytecode.data(), a_bytecode.size(), IID_PPV_ARGS(reflection.put()))), "Eye Prepass reflection failed");
+		D3D11_SHADER_DESC shader{};
+		Require(SUCCEEDED(reflection->GetDesc(&shader)), "Eye Prepass shader description failed");
+		for (UINT i = 0; i < shader.BoundResources; ++i) {
+			D3D11_SHADER_INPUT_BIND_DESC binding{};
+			Require(SUCCEEDED(reflection->GetResourceBindingDesc(i, &binding)), "Eye Prepass binding reflection failed");
+			if (binding.Type != D3D_SIT_CBUFFER || binding.BindPoint != 7)
+				continue;
+			auto* buffer = reflection->GetConstantBufferByName(binding.Name);
+			D3D11_SHADER_BUFFER_DESC desc{};
+			Require(SUCCEEDED(buffer->GetDesc(&desc)), "Eye Prepass b7 description failed");
+			for (UINT j = 0; j < desc.Variables; ++j) {
+				D3D11_SHADER_VARIABLE_DESC variable{};
+				Require(SUCCEEDED(buffer->GetVariableByIndex(j)->GetDesc(&variable)), "Eye Prepass b7 member reflection failed");
+				const auto name = std::string_view(variable.Name);
+				if (name != a_name && !name.ends_with(std::string("::") + a_name))
+					continue;
+				Require(variable.StartOffset == a_offset && variable.Size == 4, std::string("Eye Prepass b7 layout mismatch: ") + a_name);
+				return (variable.uFlags & D3D_SVF_USED) != 0;
+			}
+			throw std::runtime_error(std::string("Eye Prepass b7 member missing: ") + a_name);
+		}
+		// A shader with no b7 binding cannot consume any b7 field.
+		return false;
+	}
+
+	void CheckEyeFields(const auto& a_bytecode, bool a_expected, std::uint32_t a_id, const char* a_variant)
+	{
+		const auto check = [&](const char* a_name, UINT a_offset) {
+			const bool used = UsesEyeField(a_bytecode, a_name, a_offset);
+			std::string detail = std::string(a_variant) + " Eye Prepass field " + a_name;
+			detail += " id=" + std::to_string(a_id);
+			detail += " expected=" + std::to_string(a_expected);
+			detail += " used=" + std::to_string(used);
+			Require(used == a_expected, detail);
+		};
+		check("EyeColorAbi", 240);
+		check("EyeLightingAbi", 272);
+		check("EyeReflectionStrength", 284);
+		const bool materialExpected = std::string_view(a_variant) == "MSS";
+		for (const auto& [name, offset] : { std::pair{ "EyeMaterialResponseAbi", 288U }, std::pair{ "EyeMaterialGlossScale", 292U },
+				 std::pair{ "EyeMaterialReflectanceScale", 296U }, std::pair{ "EyeEmissiveFloor", 300U } })
+			Require(UsesEyeField(a_bytecode, name, offset) == materialExpected,
+				std::string(a_variant) + " Eye material response field " + name);
+	}
+
+	void CheckSemanticEyePrepass(const Table& a_table, const std::filesystem::path& a_root)
+	{
+		using namespace cs::engine;
+		if (a_table.runtime != GameRuntime::kOG)
+			return;
+		for (const auto id : { 0x106U, 0x01000006U, 0x01000007U, 0x6U, 0x7U, 0x43U }) {
+			const auto row = std::ranges::find_if(a_table.rows, [id](const Row& a_row) {
+				return a_row.source.target == ShaderInjectionTarget::kDeferredPrepass &&
+				       a_row.source.stage == ShaderStage::kPixel && a_row.source.descriptor == id;
+			});
+			Require(row != a_table.rows.end(), "Missing admitted Eye Prepass corpus row");
+			const auto family = row->source.Family();
+			const auto generic = CompileStage(family, a_root, AllContributions(true), a_table.runtime);
+			const bool native = id == 0x43U;
+			CheckEyeFields(generic.bytecode, native, id, "Generic/native");
+			const ShaderDefineOptions ordinaryOptions{ { "F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE", "1" } };
+			const auto ordinaryPayload = CompileStage(family, a_root, AllContributions(true), a_table.runtime, ordinaryOptions);
+			const auto ordinarySignature = ReflectSignature(ordinaryPayload.bytecode, false);
+			Require(std::ranges::any_of(ordinarySignature, [](const auto& a_parameter) {
+				return std::get<0>(a_parameter) == 7 && std::get<1>(a_parameter) == "SV_Target" && std::get<2>(a_parameter) == 7 && std::get<3>(a_parameter) == 15;
+			}),
+				"Ordinary RT7 prototype output missing");
+			Require(ordinarySignature == ReflectSignature(generic.bytecode, false), "Ordinary RT7 prototype changed graphics outputs");
+			if (native)
+				continue;
+			ShaderDefineOptions options{ { "F4SRF_MSS_EYE_DRAW", "1" } };
+			if (native_eye::UsesAdditionalAlphaMask(id))
+				options.emplace_back("F4SRF_MSS_EYE_ADDITIONAL_ALPHA_MASK", "1");
+			const auto semantic = CompileStage(family, a_root, AllContributions(true), a_table.runtime, options);
+			CheckEyeFields(semantic.bytecode, true, id, "MSS");
+			// Compile the opt-in RT7 B producer against actual admitted permutations.
+			// Runtime registration is opt-in; this is an offline signature gate.
+			options.emplace_back("F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE", "1");
+			const auto payload = CompileStage(family, a_root, AllContributions(true), a_table.runtime, options);
+			const auto payloadSignature = ReflectSignature(payload.bytecode, false);
+			Require(std::ranges::any_of(payloadSignature, [](const auto& a_parameter) {
+				return std::get<0>(a_parameter) == 7 && std::get<1>(a_parameter) == "SV_Target" && std::get<2>(a_parameter) == 7 && std::get<3>(a_parameter) == 15;
+			}),
+				"RT7 prototype output missing");
+			Require(payloadSignature == ReflectSignature(semantic.bytecode, false), "RT7 prototype changed graphics outputs");
+			Require(ReflectSignature(generic.bytecode, true) == ReflectSignature(semantic.bytecode, true) &&
+						ReflectSignature(generic.bytecode, false) == ReflectSignature(semantic.bytecode, false),
+				"MSS Eye changed native graphics signature: " + std::to_string(id));
+		}
+		std::printf("OG Eye Prepass: 5 admitted MSS variants and native 0x43 consumer checked\n");
+	}
+
 	// SHA-1 of the reflection-stripped DXBC, the table's identity.
 	std::string StrippedIdentity(const auto& a_bytecode)
 	{
@@ -374,6 +474,8 @@ int main(int a_argc, char** a_argv)
 			if (!abiError.empty())
 				return 1;
 		}
+		if (featuresOn && !isolated)
+			CheckSemanticEyePrepass(table, shaderRoot);
 		ResolveOwnership(rows, shaderRoot);
 		const auto total = featuresOn ?
 		                       static_cast<std::size_t>(std::ranges::count(rows, true, &Row::contributed)) :

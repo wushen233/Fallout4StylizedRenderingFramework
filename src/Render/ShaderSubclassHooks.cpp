@@ -15,6 +15,7 @@
 #include "Render/PrepassTechnique.h"
 #include "Render/RenderHooks.h"
 #include "Render/ShaderInjection.h"
+#include "Render/SharedData.h"
 #include "Render/SkyReflectionCube.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
@@ -545,11 +546,10 @@ namespace cs::engine
 
 		bool EnableSemanticDynamicEye() noexcept
 		{
-			static const bool enabled = [] {
-				wchar_t value[2]{};
-				return REX::FModule::IsRuntimeOG() && GetEnvironmentVariableW(L"F4SRF_OG_EYE_DYNAMIC", value, 2) == 1 && value[0] == L'1';
-			}();
-			return enabled;
+			// Runtime capability, not a hidden launch opt-in. Actual replacement
+			// still requires a live menu request and every existing draw gate.
+			static const bool supported = render::IsCharacterMaterialColorSupported();
+			return supported;
 		}
 
 		struct SemanticPassWitness
@@ -631,7 +631,7 @@ namespace cs::engine
 				} end{ observe };
 				func(a_self, a_pass);
 				const bool observePass = ObserveSemanticPassLifetime() && g_semanticPassSamples.load(std::memory_order_relaxed) < 24;
-				if (!nested && (observePass || EnableSemanticDynamicEye()) &&
+				if (!nested && (observePass || (EnableSemanticDynamicEye() && render::IsEyeSemanticDrawRequested())) &&
 					request.pixel && native_eye::AuthorizesImmediateColor(request.pixel->id, GetPrepassEyeIdentity(request))) {
 					const auto* geometry = a_pass->GetGeometry();
 					const auto* property = a_pass->GetShaderProperty();
@@ -805,6 +805,7 @@ namespace cs::engine
 						stl::write_vfunc<RE::BSDFPrePassShader, PrepassSetupGeometryHook>();
 						if (ObserveSemanticPassLifetime() || EnableSemanticDynamicEye())
 							stl::write_vfunc<RE::BSDFPrePassShader, PrepassRestoreGeometryHook>();
+						L->info("MSS Eye runtime capability: supported={} activation=menu_request environment_opt_in_required=false", EnableSemanticDynamicEye());
 					});
 			});
 			return g_prepassSetupHookInstalled;

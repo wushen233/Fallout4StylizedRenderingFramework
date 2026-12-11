@@ -517,6 +517,7 @@ target("FaceTransportViewWitnessTests", function()
     set_default(false)
     set_group("unit")
     add_files("tests/FaceTransportViewWitnessTests.cpp")
+    add_deps("ShaderStage")
     add_includedirs("src")
     add_syslinks("d3d11", "d3dcompiler")
     add_tests("FaceTransportViewWitness", {

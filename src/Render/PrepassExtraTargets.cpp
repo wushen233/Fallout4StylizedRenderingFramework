@@ -18,6 +18,8 @@
 #include "Render/RenderExtents.h"
 #include "Render/RenderHooks.h"
 #include "Render/RuntimeCallback.h"
+#include "Render/SemanticEyePixelMetadata.h"
+#include "Render/SemanticEyePublication.h"
 #include "Render/ShaderInjection.h"
 #include "Render/ShaderSubclassHooks.h"
 #include "Render/SharedData.h"
@@ -164,6 +166,16 @@ namespace cs::engine
 
 		thread_local NativeSkinRoute t_nativeSkin;
 
+		struct SemanticEyeWriterStats
+		{
+			unsigned observed{}, sampled{}, candidate{}, rejected{};
+			unsigned ordinaryBudgetUsed{}, eyeBudgetUsed{};
+			unsigned ordinaryZero{}, eyeOne{}, unknown{};
+			unsigned signaturePassed{}, signatureUnknown{}, signatureRejected{};
+			std::uint32_t outputRejectMask{};
+			unsigned eyeOutputRejected{};
+		};
+
 		struct Entry
 		{
 			struct Contributor
@@ -195,6 +207,9 @@ namespace cs::engine
 			bool bindingConfirmed = false;
 			bool srvBindingConfirmed = false;
 			bool skinDecalBoundary = false;
+			bool semanticEyeDecalBoundary = false;
+			semantic_eye::WriterVetoState semanticEyeWriterVeto;
+			std::array<SemanticEyeWriterStats, static_cast<std::size_t>(SemanticEyeWriterRoute::kCount)> semanticEyeWriters{};
 			// Render-thread state of this prepass entry. The UI reads only the mirror.
 			SkinLightingVeto skinLightingVeto = SkinLightingVeto::kProducerUnavailable;
 			bool contextMatches = false;
@@ -235,6 +250,39 @@ namespace cs::engine
 		bool g_lightingLifecycleHooked = false;
 		// Admission filter, not a substitute for render-owner serialization.
 		std::atomic<DWORD> g_exactWriterOwner{};
+		std::atomic_bool g_semanticEyeWriterProbe{};
+		bool g_semanticEyeLightingLifecycle = false;
+		struct SemanticEyeView
+		{
+			face_transport::ResourceIdentity material, depth, payload;
+			face_transport::RasterMapping raster;
+			winrt::com_ptr<ID3D11ShaderResourceView> markers;
+			unsigned directionalSamples{};
+		};
+		thread_local semantic_eye::PublicationLifetime t_eyeLifetime;
+		thread_local SemanticEyeView t_eyeView;
+
+		void RetireSemanticEyePublication() noexcept
+		{
+			t_eyeLifetime.Retire();
+			t_eyeView = {};
+		}
+
+		bool RegisterSemanticEyeLightingLifecycle()
+		{
+			const bool pre = RegisterPreDeferredLightsImpl([] {
+				t_eyeLifetime.EnterLighting();
+				if (t_eyeLifetime.phase != semantic_eye::PublicationPhase::kLighting)
+					t_eyeView = {};
+			},
+				HookPriority::EnclosingPre);
+			const bool post = RegisterPostDeferredLightsImpl([] {
+				t_eyeLifetime.LeaveLighting();
+				t_eyeView = {};
+			},
+				HookPriority::EnclosingPost);
+			return pre && post;
+		}
 		std::uint32_t g_witnessLogSamples = 0;
 		// Separate budgets for ordinary and profile-selected draws on each route.
 		std::array<face_transport::OutputWitnessBudget, 4> g_outputWitnessBudgets{};
@@ -365,9 +413,9 @@ namespace cs::engine
 				a_entry.rgbaFallback = false;
 				++a_entry.resourceGeneration;
 				if (a_entry.target.coveragePreview)
-					L->info("Skin Coverage RT7: requested=RG8_UNORM actual_format={} extent={}x{} generation={} reason={}",
-						static_cast<unsigned>(texture->desc.Format), texture->desc.Width, texture->desc.Height,
-						a_entry.resourceGeneration, useExperiment ? "none" : "base_format_fallback");
+					L->info("Coverage RT7: semantic_eye={} requested_format={} actual_format={} extent={}x{} generation={} reason={}",
+						a_entry.target.semanticEyePreview, static_cast<unsigned>(experimentalFormat), static_cast<unsigned>(texture->desc.Format),
+						texture->desc.Width, texture->desc.Height, a_entry.resourceGeneration, useExperiment ? "none" : "base_format_fallback");
 				a_entry.published = false;
 				a_entry.consumerEligible = false;
 				return true;
@@ -405,11 +453,16 @@ namespace cs::engine
 
 		void BeginPrepass()
 		{
+			g_semanticEyeWriterProbe.store(false, std::memory_order_release);
 			RetireSkinComposite();
 			g_compositeFace.key = {};
 			g_exactWriterOwner.store(0, std::memory_order_release);
 			const auto* graphics = GetGraphicsState();
 			const auto frameSerial = graphics ? graphics->frameCount : 0;
+			if (g_semanticEyeLightingLifecycle) {
+				t_eyeView = {};
+				t_eyeLifetime.Begin(frameSerial, reinterpret_cast<std::uintptr_t>(GetImmediateContext()), reinterpret_cast<std::uintptr_t>(GetDevice()));
+			}
 			if (g_skinLightingLifecycle) {
 				RetirePreviewStatus();
 				t_skinView = { .phase = SkinPhase::kWriting, .frame = frameSerial, .epoch = ++t_skinEpoch, .context = GetImmediateContext(), .device = GetDevice(), .nested = t_skinLightingDepth != 0 || t_skinView.phase == SkinPhase::kWriting };
@@ -440,8 +493,11 @@ namespace cs::engine
 				entry.contextMatches = false;
 				entry.prepassContextIdentity = 0;
 				entry.skinDecalBoundary = false;
+				entry.semanticEyeDecalBoundary = false;
+				entry.semanticEyeWriters = {};
+				entry.semanticEyeWriterVeto = {};
 				entry.skinLightingVeto = SkinLightingVeto::kProducerUnavailable;
-				if (entry.target.coveragePreview)
+				if (entry.target.coveragePreview && !entry.target.semanticEyePreview)
 					g_skinLightingUiVeto.store(SkinLightingVeto::kProducerUnavailable, std::memory_order_release);
 				if (entry.target.coveragePreview)
 					render::RunRenderCallback(entry.owner, "Invalidate experimental coverage", [&] {
@@ -520,6 +576,11 @@ namespace cs::engine
 					entry.veto = PrepassExtraTargetPublication::Veto::kNoActiveProducer;
 			}
 			g_exactWriterOwner.store(GetCurrentThreadId(), std::memory_order_release);
+			g_semanticEyeWriterProbe.store(std::ranges::any_of(g_entries, [](const Entry& a_entry) {
+				return a_entry.target.semanticEyePreview && a_entry.ready && a_entry.writing && a_entry.texture &&
+				       a_entry.texture->desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM;
+			}),
+				std::memory_order_release);
 			PublishDiagnosticSnapshots();
 		}
 
@@ -629,10 +690,13 @@ namespace cs::engine
 				});
 			}
 			for (auto& entry : g_entries) {
+				const bool eye = entry.target.semanticEyePreview;
+				const auto format = eye ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R8G8_UNORM;
+				const auto* producerDefine = eye ? "F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE" : "F4SRF_SKIN_PRODUCER_ISOLATED";
 				if (!entry.target.coveragePreview || !entry.ready || !entry.writing || entry.bindingConfirmed ||
-					entry.texture->desc.Format != DXGI_FORMAT_R8G8_UNORM ||
+					entry.texture->desc.Format != format ||
 					reinterpret_cast<std::uintptr_t>(a_context) != entry.prepassContextIdentity ||
-					!ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kDeferredPrepass, "F4SRF_SKIN_PRODUCER_ISOLATED"))
+					!ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kDeferredPrepass, producerDefine))
 					continue;
 				std::array<ID3D11RenderTargetView*, kMaxRenderTargets> targets{};
 				a_context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), nullptr);
@@ -643,9 +707,20 @@ namespace cs::engine
 				if (blend)
 					blend->GetDesc(&blendDesc);
 				const auto& slot = blendDesc.RenderTarget[blendDesc.IndependentBlendEnable ? entry.target.rtvSlot : 0];
+				const auto writeMask = eye ? D3D11_COLOR_WRITE_ENABLE_BLUE : D3D11_COLOR_WRITE_ENABLE_GREEN;
 				entry.bindingConfirmed = targets[entry.target.rtvSlot] == entry.texture->rtv.get() && (sampleMask & 1) &&
-				                         (!blend || (!slot.BlendEnable && (slot.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_GREEN)));
-				if (entry.bindingConfirmed && g_skinLightingLifecycle && t_skinView.phase == SkinPhase::kWriting &&
+				                         (!blend || (!slot.BlendEnable && (slot.RenderTargetWriteMask & writeMask)));
+				if (eye && entry.bindingConfirmed && g_semanticEyeLightingLifecycle &&
+					t_eyeLifetime.phase == semantic_eye::PublicationPhase::kWriting) {
+					const auto& desc = entry.texture->desc;
+					winrt::com_ptr<ID3D11DepthStencilView> depth;
+					a_context->OMGetRenderTargets(0, nullptr, depth.put());
+					t_eyeView.material = face_transport::RenderTargetIdentity(targets[3], desc.Width, desc.Height);
+					t_eyeView.depth = face_transport::DepthIdentity(depth.get(), desc.Width, desc.Height);
+					t_eyeView.payload = face_transport::RenderTargetIdentity(targets[entry.target.rtvSlot], desc.Width, desc.Height);
+					t_eyeView.raster = face_transport::ReadRasterMapping(a_context);
+				}
+				if (!eye && entry.bindingConfirmed && g_skinLightingLifecycle && t_skinView.phase == SkinPhase::kWriting &&
 					t_skinView.context == a_context) {
 					const auto& desc = entry.texture->desc;
 					t_skinView.producer = face_transport::ReadProducerWitness(a_context, desc.Width, desc.Height, t_skinView.epoch);
@@ -682,6 +757,7 @@ namespace cs::engine
 
 		void PublishTargets()
 		{
+			g_semanticEyeWriterProbe.store(false, std::memory_order_release);
 			g_exactWriterOwner.store(0, std::memory_order_release);
 			// Close before any publication work, including early failure paths.
 			for (auto& entry : g_entries)
@@ -691,6 +767,8 @@ namespace cs::engine
 			auto* context = GetImmediateContext();
 			const auto count = ReadyRenderTargetCount();
 			if (!context || count == 0) {
+				if (g_semanticEyeLightingLifecycle)
+					RetireSemanticEyePublication();
 				for (auto& entry : g_entries) {
 					if (entry.sharedParallax && entry.producerActive)
 						entry.veto = context ? PrepassExtraTargetPublication::Veto::kResourceUnavailable : PrepassExtraTargetPublication::Veto::kContextMismatch;
@@ -730,6 +808,75 @@ namespace cs::engine
 				                     entry.bindingConfirmed && entry.texture && entry.device == GetDevice() &&
 				                     entry.resourceGeneration == entry.beginResourceGeneration &&
 				                     reinterpret_cast<std::uintptr_t>(context) == entry.prepassContextIdentity;
+				if (entry.target.semanticEyePreview) {
+					const bool rawReady = current && entry.texture->desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM;
+					bool diagnosticPublished = false;
+					if (g_semanticEyeLightingLifecycle) {
+						auto key = t_eyeLifetime.key;
+						key.generation = entry.resourceGeneration;
+						key.frame = entry.frameSerial;
+						key.context = reinterpret_cast<std::uintptr_t>(context);
+						key.device = reinterpret_cast<std::uintptr_t>(GetDevice());
+						bool resourceValid = false;
+						if (rawReady) {
+							const auto& desc = entry.texture->desc;
+							const auto identity = face_transport::ShaderResourceIdentity(entry.texture->srv.get(), desc.Width, desc.Height);
+							std::array<ID3D11RenderTargetView*, kMaxRenderTargets> outputs{};
+							context->OMGetRenderTargets(static_cast<UINT>(outputs.size()), outputs.data(), nullptr);
+							bool unbound = true;
+							for (auto* output : outputs) {
+								if (!output)
+									continue;
+								winrt::com_ptr<ID3D11Resource> outputResource;
+								output->GetResource(outputResource.put());
+								const auto outputIdentity = outputResource.try_as<IUnknown>();
+								if (!outputIdentity || (identity && outputIdentity.get() == identity.get()))
+									unbound = false;
+								output->Release();
+							}
+							resourceValid = identity && t_eyeView.payload && identity.get() == t_eyeView.payload.get() && unbound &&
+							                t_eyeView.material && t_eyeView.depth && t_eyeView.raster.valid;
+						}
+						diagnosticPublished = t_eyeLifetime.Publish(key, resourceValid);
+						if (diagnosticPublished)
+							t_eyeView.markers.copy_from(entry.texture->srv.get());
+						else
+							t_eyeView = {};
+					}
+					if (entry.producerActive)
+						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 diagnostic lifetime: frame={} epoch={} generation={} published={} lighting_authorized=false",
+							entry.frameSerial, t_eyeLifetime.epoch, entry.resourceGeneration, diagnosticPublished);
+					const auto& flush = entry.semanticEyeWriters[static_cast<std::size_t>(SemanticEyeWriterRoute::kImmediateFlush)];
+					const auto& record = entry.semanticEyeWriters[static_cast<std::size_t>(SemanticEyeWriterRoute::kCommandBufferDraw)];
+					const auto& com = entry.semanticEyeWriters[static_cast<std::size_t>(SemanticEyeWriterRoute::kImmediateCOMDraw)];
+					if (entry.producerActive)
+						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 writer observations: frame={} generation={} flush={}/{}/{}/{} record={}/{}/{}/{} com={}/{}/{}/{} decal_boundary={} order=observed/sampled/om_candidate/rejected coverage_verified=false",
+							entry.frameSerial, entry.resourceGeneration, flush.observed, flush.sampled, flush.candidate, flush.rejected,
+							record.observed, record.sampled, record.candidate, record.rejected, com.observed, com.sampled, com.candidate, com.rejected, entry.semanticEyeDecalBoundary);
+					if (entry.producerActive)
+						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 writer roles: frame={} flush={}/{}/{} record={}/{}/{} com={}/{}/{} order=zero_candidate/one_candidate/unknown coverage_verified=false",
+							entry.frameSerial, flush.ordinaryZero, flush.eyeOne, flush.unknown, record.ordinaryZero, record.eyeOne, record.unknown,
+							com.ordinaryZero, com.eyeOne, com.unknown);
+					if (entry.producerActive)
+						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 sample budgets: frame={} flush={}/{} record={}/{} com={}/{} order=ordinary_hint/eye_hint",
+							entry.frameSerial, flush.ordinaryBudgetUsed, flush.eyeBudgetUsed, record.ordinaryBudgetUsed, record.eyeBudgetUsed, com.ordinaryBudgetUsed, com.eyeBudgetUsed);
+					if (entry.producerActive)
+						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 signatures: frame={} flush={}/{}/{} record={}/{}/{} com={}/{}/{} order=passed/unknown/rejected writer_veto={:#x} coverage_verified=false",
+							entry.frameSerial, flush.signaturePassed, flush.signatureUnknown, flush.signatureRejected,
+							record.signaturePassed, record.signatureUnknown, record.signatureRejected,
+							com.signaturePassed, com.signatureUnknown, com.signatureRejected, entry.semanticEyeWriterVeto.mask);
+					if (entry.producerActive)
+						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 output rejection detail: frame={} flush_mask={:#x} record_mask={:#x} com_mask={:#x} eye_rejected={}/{}/{}",
+							entry.frameSerial, flush.outputRejectMask, record.outputRejectMask, com.outputRejectMask,
+							flush.eyeOutputRejected, record.eyeOutputRejected, com.eyeOutputRejected);
+					if (entry.producerActive)
+						CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye raw RT7 publication: frame={} generation={} raw_ready={} final_ownership=false lighting_authorized=false",
+							entry.frameSerial, entry.resourceGeneration, rawReady);
+					render::RunRenderCallback(entry.owner, "MSS Eye raw coverage", [&] {
+						entry.target.coveragePreview(rawReady ? entry.texture->srv.get() : nullptr, entry.frameSerial, entry.resourceGeneration);
+					});
+					continue;
+				}
 				if (g_skinLightingLifecycle && current && !t_skinView.nested && t_skinView.phase == SkinPhase::kWriting &&
 					t_skinView.context == context && t_skinView.frame == entry.frameSerial &&
 					entry.texture->desc.Format == DXGI_FORMAT_R8G8_UNORM) {
@@ -850,6 +997,11 @@ namespace cs::engine
 				return std::nullopt;
 			}
 			g_hooked = true;
+		}
+		if (a_target.semanticEyePreview) {
+			g_semanticEyeLightingLifecycle = RegisterSemanticEyeLightingLifecycle();
+			if (!g_semanticEyeLightingLifecycle)
+				L->warn("MSS Eye RT7 diagnostic lighting lifecycle unavailable");
 		}
 		g_entries.push_back({ .owner = &a_owner, .target = std::move(a_target) });
 		return g_entries.size() - 1;
@@ -1531,10 +1683,178 @@ namespace cs::engine
 		return g_skinLightingUiVeto.load(std::memory_order_acquire);
 	}
 
+	void ObserveSemanticEyeDirectionalConsumer(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expected, bool a_record) noexcept
+	{
+		if (!g_semanticEyeLightingLifecycle || t_eyeLifetime.phase != semantic_eye::PublicationPhase::kLighting ||
+			!a_context || a_context != GetImmediateContext() || !a_expected || t_eyeView.directionalSamples >= 4)
+			return;
+		++t_eyeView.directionalSamples;
+		const auto entry = std::ranges::find_if(g_entries, [](const Entry& e) {
+			return e.target.semanticEyePreview && e.ready && e.texture && e.owner->IsEnabled() &&
+			       e.texture->srv.get() == t_eyeView.markers.get();
+		});
+		if (entry == g_entries.end()) {
+			RetireSemanticEyePublication();
+			return;
+		}
+		const semantic_eye::PublicationKey key{ t_eyeLifetime.epoch, entry->resourceGeneration, GetFrameCount(),
+			reinterpret_cast<std::uintptr_t>(a_context), reinterpret_cast<std::uintptr_t>(GetDevice()) };
+		if (!t_eyeLifetime.MatchesLighting(key) || entry->frameSerial != key.frame || entry->device != GetDevice()) {
+			RetireSemanticEyePublication();
+			return;
+		}
+		winrt::com_ptr<ID3D11PixelShader> actual;
+		winrt::com_ptr<ID3D11ClassInstance> instance;
+		UINT classes = 1;
+		a_context->PSGetShader(actual.put(), instance.put(), &classes);
+		const auto& desc = entry->texture->desc;
+		winrt::com_ptr<ID3D11ShaderResourceView> material, depth;
+		a_context->PSGetShaderResources(2, 1, material.put());
+		a_context->PSGetShaderResources(3, 1, depth.put());
+		const auto materialIdentity = face_transport::ShaderResourceIdentity(material.get(), desc.Width, desc.Height);
+		const auto depthIdentity = face_transport::ShaderResourceIdentity(depth.get(), desc.Width, desc.Height);
+		const bool materialMatch = materialIdentity && materialIdentity.get() == t_eyeView.material.get();
+		const bool depthMatch = depthIdentity && depthIdentity.get() == t_eyeView.depth.get();
+		const bool rasterMatch = t_eyeView.raster.Matches(face_transport::ReadRasterMapping(a_context));
+		CS_LOG_EVERY_MS(L, 2000, spdlog::level::info, "MSS Eye RT7 directional candidate: frame={} epoch={} generation={} record_callback={} ps_match={} material_mrt3_match={} depth_match={} raster_match={} writer_veto={:#x} lighting_authorized=false",
+			key.frame, key.epoch, key.generation, a_record, !classes && !instance && actual.get() == a_expected,
+			materialMatch, depthMatch, rasterMatch, entry->semanticEyeWriterVeto.mask);
+	}
+
+	bool SemanticEyeCaptureOutputReady(ID3D11DeviceContext* a_context) noexcept
+	{
+		if (!g_semanticEyeWriterProbe.load(std::memory_order_acquire) ||
+			g_exactWriterOwner.load(std::memory_order_acquire) != GetCurrentThreadId() ||
+			!a_context || a_context != GetImmediateContext())
+			return false;
+		for (const auto& entry : g_entries) {
+			if (!entry.target.semanticEyePreview || !entry.ready || !entry.writing || !entry.texture ||
+				entry.target.rtvSlot != 7 || entry.texture->desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM ||
+				entry.device != GetDevice() || entry.frameSerial != GetFrameCount() ||
+				entry.beginResourceGeneration != entry.resourceGeneration ||
+				entry.prepassContextIdentity != reinterpret_cast<std::uintptr_t>(a_context))
+				continue;
+			std::array<ID3D11RenderTargetView*, kMaxRenderTargets> targets{};
+			a_context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), nullptr);
+			winrt::com_ptr<ID3D11BlendState> blend;
+			UINT sampleMask{};
+			a_context->OMGetBlendState(blend.put(), nullptr, &sampleMask);
+			D3D11_BLEND_DESC desc{};
+			if (blend)
+				blend->GetDesc(&desc);
+			const auto& slot = desc.RenderTarget[desc.IndependentBlendEnable ? 7 : 0];
+			const bool ready = targets[7] == entry.texture->rtv.get() && (sampleMask & 1) &&
+			                   (!blend || (!desc.AlphaToCoverageEnable && !slot.BlendEnable && (slot.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_BLUE)));
+			for (auto* target : targets)
+				if (target)
+					target->Release();
+			return ready;
+		}
+		return false;
+	}
+
+	void ObserveSemanticEyeWriter(ID3D11DeviceContext* a_context, SemanticEyeWriterRoute a_route) noexcept
+	{
+		if (!g_semanticEyeWriterProbe.load(std::memory_order_acquire) ||
+			g_exactWriterOwner.load(std::memory_order_acquire) != GetCurrentThreadId())
+			return;
+		const auto route = static_cast<std::size_t>(a_route);
+		if (route >= static_cast<std::size_t>(SemanticEyeWriterRoute::kCount))
+			return;
+		for (auto& entry : g_entries) {
+			if (!entry.target.semanticEyePreview || !entry.ready || !entry.writing || !entry.texture ||
+				entry.texture->desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM)
+				continue;
+			auto& stats = entry.semanticEyeWriters[route];
+			if (stats.observed != UINT32_MAX)
+				++stats.observed;
+			// Reserve independent samples for late MSS eye draws. Scope is only a
+			// sampling hint, never a substitute for actual PS/OM/signature checks.
+			const bool eyeHint = HasSemanticEyeWriterScope(a_context);
+			auto& used = eyeHint ? stats.eyeBudgetUsed : stats.ordinaryBudgetUsed;
+			const unsigned limit = eyeHint ? 8 : 16;
+			if (used >= limit) {
+				entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kSampleBudget);
+				return;
+			}
+			++used;
+			++stats.sampled;
+			if (!a_context || a_context != GetImmediateContext() ||
+				reinterpret_cast<std::uintptr_t>(a_context) != entry.prepassContextIdentity) {
+				++stats.rejected;
+				entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kContext);
+				return;
+			}
+			std::array<ID3D11RenderTargetView*, kMaxRenderTargets> targets{};
+			a_context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), nullptr);
+			winrt::com_ptr<ID3D11BlendState> blend;
+			UINT sampleMask{};
+			a_context->OMGetBlendState(blend.put(), nullptr, &sampleMask);
+			D3D11_BLEND_DESC blendDesc{};
+			if (blend)
+				blend->GetDesc(&blendDesc);
+			const auto& slot = blendDesc.RenderTarget[blendDesc.IndependentBlendEnable ? entry.target.rtvSlot : 0];
+			winrt::com_ptr<ID3D11PixelShader> actual;
+			winrt::com_ptr<ID3D11ClassInstance> instance;
+			UINT classes = 1;
+			a_context->PSGetShader(actual.put(), instance.put(), &classes);
+			const auto outputReject = semantic_eye::OutputRejectMask(static_cast<bool>(actual), !classes && !instance,
+				targets[entry.target.rtvSlot] == entry.texture->rtv.get(), (sampleMask & 1) != 0,
+				!blend || !blendDesc.AlphaToCoverageEnable, !blend || !slot.BlendEnable,
+				!blend || (slot.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_BLUE));
+			for (auto* target : targets)
+				if (target)
+					target->Release();
+			if (outputReject) {
+				++stats.rejected;
+				stats.outputRejectMask |= outputReject;
+				if (eyeHint)
+					++stats.eyeOutputRejected;
+				entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kOutputState);
+				return;
+			}
+			++stats.candidate;
+			const auto signature = semantic_eye::ReadPixelSignature(actual.get());
+			if (signature != semantic_eye::PixelSignature::kTarget7RGBA) {
+				if (signature == semantic_eye::PixelSignature::kUnknown)
+					++stats.signatureUnknown;
+				else
+					++stats.signatureRejected;
+				entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kSignature);
+				++stats.unknown;
+				return;
+			}
+			++stats.signaturePassed;
+			switch (ClassifySemanticEyeWriter(a_context, actual.get())) {
+			case SemanticEyeWriterRole::kOrdinaryZeroCandidate:
+				++stats.ordinaryZero;
+				break;
+			case SemanticEyeWriterRole::kEyeOneCandidate:
+				++stats.eyeOne;
+				break;
+			default:
+				++stats.unknown;
+				entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kRole);
+				break;
+			}
+			return;
+		}
+	}
+
 	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept
 	{
 		for (auto& entry : g_entries) {
-			if (entry.target.coveragePreview && entry.writing && a_event == face_transport::TerrainEvent::kDecalBoundary) {
+			if (entry.target.semanticEyePreview && g_semanticEyeWriterProbe.load(std::memory_order_acquire) &&
+				g_exactWriterOwner.load(std::memory_order_acquire) == GetCurrentThreadId()) {
+				using Event = face_transport::TerrainEvent;
+				if (a_event == Event::kDecalBoundary) {
+					entry.semanticEyeDecalBoundary = true;
+					entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kDecal);
+				}
+				if (a_event == Event::kHeld || a_event == Event::kReplay || a_event == Event::kExecuted || a_event == Event::kExecutionRejected)
+					entry.semanticEyeWriterVeto.Reject(semantic_eye::WriterVeto::kTerrainReplay);
+			}
+			if (entry.target.coveragePreview && !entry.target.semanticEyePreview && entry.writing && a_event == face_transport::TerrainEvent::kDecalBoundary) {
 				entry.skinDecalBoundary = true;
 				entry.skinLightingVeto = SkinLightingVeto::kDecalBoundaryUnverified;
 				g_skinLightingUiVeto.store(entry.skinLightingVeto, std::memory_order_release);
@@ -2325,6 +2645,19 @@ namespace cs::engine
 				}
 				return profileResponse.c_str();
 			}
+			if (params.contains("eyeLighting")) {
+				const auto& input = params["eyeLighting"];
+				if (params.size() != 1 || !input.is_object() || !input.contains("enabled") || !input["enabled"].is_boolean())
+					return R"({"error":"Expected standalone eyeLighting object with boolean enabled"})";
+				for (const auto& [key, value] : input.items()) {
+					if (key != "enabled" && ((key != "specularStrength" && key != "roughnessMultiplier" && key != "reflectionStrength") || !value.is_number()))
+						return R"({"error":"Invalid eyeLighting parameter"})";
+				}
+				if (!render::SetEyeLighting(input["enabled"].get<bool>(), input.value("specularStrength", 1.0f),
+						input.value("roughnessMultiplier", 1.0f), input.value("reflectionStrength", 1.0f)))
+					return R"({"error":"Eye Lighting settings rejected"})";
+				return R"({"accepted":true,"scope":"native-class-254-ggx","reflectionScope":"opaque-eye-prepass-environment-amplitude-experimental","applied":null})";
+			}
 			const bool eyeRequest = params.contains("eyeMaterial") || params.contains("resetEyeNpr");
 			if (!g_skinLightingLifecycle && !eyeRequest && !params.empty())
 				return R"({"error":"Skin test API is disabled"})";
@@ -2347,6 +2680,7 @@ namespace cs::engine
 					return R"({"error":"Expected standalone resetEyeNpr=true"})";
 				if (!render::SetEyeMaterialColorSettings({}))
 					return R"({"error":"Eye NPR is unsupported on this runtime"})";
+				std::ignore = render::SetEyeLighting(false, 1.0f, 1.0f);
 			}
 			if (params.contains("eyeMaterial") || params.contains("hairMaterial")) {
 				const bool eye = params.contains("eyeMaterial");
@@ -2457,7 +2791,11 @@ namespace cs::engine
 			const auto hair = GetHairPreviewSettings();
 			const auto material = render::GetHairMaterialColorSettings();
 			const auto eye = render::GetEyeMaterialColorSettings();
+			const auto eyeLighting = render::GetEyeLightingSettings();
 			response = Json{
+				{ "eyeLighting", { { "enabled", eyeLighting.enabled }, { "specularStrength", eyeLighting.specularStrength },
+									 { "roughnessMultiplier", eyeLighting.roughnessMultiplier }, { "reflectionStrength", eyeLighting.reflectionStrength },
+									 { "applied", nullptr } } },
 				{ "eyeMaterial", { { "enabled", eye.enabled }, { "requested", eye.enabled },
 									 { "runtimeSupported", render::IsCharacterMaterialColorSupported() }, { "applied", nullptr }, { "brightness", eye.brightness }, { "saturation", eye.saturation }, { "tint", eye.tint } } },
 				{ "hairMaterial", { { "enabled", material.enabled }, { "brightness", material.brightness },

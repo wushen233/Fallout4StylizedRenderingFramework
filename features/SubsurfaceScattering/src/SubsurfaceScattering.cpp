@@ -63,6 +63,11 @@ namespace cs::features
 		const bool optIn = GetEnvironmentVariableW(L"F4SRF_OG_SKIN_COVERAGE", experiment, 2) == 1 && experiment[0] == L'1';
 		const bool runtimeSupported = version[0] == 1 && version[1] == 10 && version[2] == 163 && version[3] == 0;
 		_skinExperiment = runtimeSupported && optIn;
+		wchar_t eyePixel[2]{};
+		const bool eyeRequested = GetEnvironmentVariableW(L"F4SRF_OG_EYE_PIXEL_PREVIEW", eyePixel, 2) == 1 && eyePixel[0] == L'1';
+		_eyePixelExperiment = runtimeSupported && eyeRequested && !_skinExperiment;
+		if (eyeRequested)
+			L->info("MSS Eye pixel preview: enabled={} skin_conflict={} runtime_supported={} lighting_authorized=false", _eyePixelExperiment, _skinExperiment, runtimeSupported);
 		wchar_t receiver[2]{};
 		_skinReceiverOptIn = _skinExperiment &&
 		                     GetEnvironmentVariableW(L"F4SRF_OG_SKIN_NPR", receiver, 2) == 1 && receiver[0] == L'1';
@@ -83,8 +88,9 @@ namespace cs::features
 			.rtvSlot = render::kSssProfileTargetSlot.first,
 			.format = DXGI_FORMAT_R8_UNORM,
 			.active = [this] { return CanRun(); } };
-		if (_skinExperiment) {
-			profile.experimentalFormat = DXGI_FORMAT_R8G8_UNORM;
+		if (_skinExperiment || _eyePixelExperiment) {
+			profile.experimentalFormat = _eyePixelExperiment ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R8G8_UNORM;
+			profile.semanticEyePreview = _eyePixelExperiment;
 			profile.coveragePreview = [this](auto* source, auto frame, auto generation) {
 				PublishSkinCoverage(source, frame, generation);
 			};
@@ -413,6 +419,8 @@ namespace cs::features
 			return { { "F4SRF_SKIN_AMBIENT_REQUEST", "1" } };
 		if (_skinExperiment && a_target == engine::ShaderInjectionTarget::kDeferredPrepass)
 			return { { "F4SRF_SKIN_PRODUCER_ISOLATED", "1" } };
+		if (_eyePixelExperiment && a_target == engine::ShaderInjectionTarget::kDeferredPrepass)
+			return { { "F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE", "1" } };
 		return {};
 	}
 
@@ -441,8 +449,9 @@ namespace cs::features
 		winrt::com_ptr<ID3D11Resource> source;
 		a_source->GetResource(source.put());
 		const auto texture = source.try_as<ID3D11Texture2D>();
+		const auto expectedFormat = _eyePixelExperiment ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R8G8_UNORM;
 		if (!context || !device || !active.IsValid() || !texture ||
-			sourceView.Format != DXGI_FORMAT_R8G8_UNORM || sourceView.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
+			sourceView.Format != expectedFormat || sourceView.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
 			return;
 		D3D11_TEXTURE2D_DESC desc{};
 		texture->GetDesc(&desc);
@@ -459,9 +468,12 @@ namespace cs::features
 
 		if (!_skinPreview || _skinPreviewDevice.get() != device || _skinPreviewExtent != active) {
 			auto preview = std::make_shared<render::RgbaPreview>();
-			preview->Create(device, active.width, active.height, "SubsurfaceScattering/SkinCoverage");
-			_skinPreviewShader = util::RequireComputeShader("SubsurfaceScattering/SkinCoverage",
-				L"Data\\Shaders\\FO4\\FaceSDF\\CoverageDebugCS.hlsl", { { "F4SRF_SKIN_COVERAGE", "1" } });
+			const auto* previewName = _eyePixelExperiment ? "SubsurfaceScattering/RawEyePixel" : "SubsurfaceScattering/SkinCoverage";
+			preview->Create(device, active.width, active.height, previewName);
+			if (_eyePixelExperiment)
+				_skinPreviewShader = util::RequireComputeShader(previewName, L"Data\\Shaders\\FO4\\FaceSDF\\CoverageDebugCS.hlsl");
+			else
+				_skinPreviewShader = util::RequireComputeShader(previewName, L"Data\\Shaders\\FO4\\FaceSDF\\CoverageDebugCS.hlsl", { { "F4SRF_SKIN_COVERAGE", "1" } });
 			_skinPreview = std::move(preview);
 			_skinPreviewDevice.copy_from(device);
 			_skinPreviewExtent = active;
@@ -490,6 +502,14 @@ namespace cs::features
 							 },
 				.sessionOnly = true }
 		};
+		static constexpr auto eyeViews = [] {
+			auto result = views;
+			result.back().id = "mss_eye_raw";
+			result.back().label = "MSS Eye Raw RT7 B (not final ownership)";
+			return result;
+		}();
+		if (_eyePixelExperiment)
+			return eyeViews;
 		return std::span<const FeatureDebugView>{ views }.first(_skinExperiment ? views.size() : views.size() - 1);
 	}
 
@@ -497,7 +517,8 @@ namespace cs::features
 	{
 		if (a_view == Preview::kSkinCoverage) {
 			const auto current = _skinPublication.load();
-			constexpr auto unavailable = "No current RG8 Skin Coverage. Requires active Subsurface Scattering and a matching prepass.";
+			const auto* unavailable = _eyePixelExperiment ? "No current RGBA8 Eye preview. Requires active Subsurface Scattering and observed producer binding." :
+			                                                "No current RG8 Skin Coverage. Requires active Subsurface Scattering and a matching prepass.";
 			if (SelectedPreview() != a_view || !current || !current->generation || current->frame != engine::GetFrameCount())
 				return { .unavailableText = unavailable };
 			auto result = current->preview->GetDebugTexture(unavailable);
@@ -521,7 +542,9 @@ namespace cs::features
 
 	void SubsurfaceScattering::DrawSettings()
 	{
-		if (!_skinExperiment)
+		if (_eyePixelExperiment)
+			dmui::ui::Text("%s", "MSS Eye raw RT7 preview only. Requires active SSS and an admitted Eye Color or Reflection draw. No final lighting authorization.");
+		else if (!_skinExperiment)
 			dmui::ui::Text("%s", "Skin Coverage requires OG 1.10.163 and F4SRF_OG_SKIN_COVERAGE=1 at startup.");
 		else if (!CanRun())
 			dmui::ui::Text("%s", "Skin Coverage requires active Subsurface Scattering.");

@@ -4,6 +4,7 @@
 #include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/EffectDecalShaderMetadata.h"
+#include "Render/SemanticEyePixelMetadata.h"
 #include "Render/ShaderInjection.h"
 #include "Utils/CSUtil.h"
 #include "Utils/ShaderCache/ShaderCache.h"
@@ -137,6 +138,13 @@ namespace cs::engine
 			if (a_request.stage == ShaderStage::kPixel && a_request.familyId == static_cast<std::uint32_t>(ShaderInjectionTarget::kEffect)) {
 				if (const auto pixel = shader.try_as<ID3D11PixelShader>())
 					face_transport::AttachEffectPixelSignature(pixel.get(), outcome.bytecode.data(), outcome.bytecode.size());
+			}
+			if (a_request.stage == ShaderStage::kPixel && a_request.familyId == static_cast<std::uint32_t>(ShaderInjectionTarget::kDeferredPrepass) &&
+				std::ranges::any_of(a_request.defines, [](const auto& a_define) {
+					return a_define.first == "F4SRF_MSS_PIXEL_IDENTITY_PROTOTYPE";
+				})) {
+				if (const auto pixel = shader.try_as<ID3D11PixelShader>())
+					semantic_eye::AttachPixelSignature(pixel.get(), outcome.bytecode.data(), outcome.bytecode.size());
 			}
 			result.samplers = outcome.samplers.value_or(util::ShaderSamplerUse{});
 			result.shader = std::move(shader);

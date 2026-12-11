@@ -145,7 +145,58 @@ SkinProducerTestOutput SkinProducerTestPS()
 
 #include "../package/Shaders/FO4/CharacterPrototype/CharacterColor.hlsli"
 
+#include "../package/Shaders/FO4/CharacterPrototype/EyeLighting.hlsli"
+#include "../package/Shaders/FO4/CharacterPrototype/SemanticEyePixel.hlsli"
 #include "EyeMatCapPrototype.hlsli"
+
+SkinProducerTestOutput SemanticEyePayloadTestPS()
+{
+	if (PrototypeMode == 3)
+		discard;
+	SkinProducerTestOutput output;
+	output.profile = CharacterPackSemanticEye(float4(PrototypeVisibility, PrototypeGeometryWeight, 0, 1), PrototypeProducedToken == 1);
+	output.depth = PrototypeProducerDepth;
+	return output;
+}
+
+Texture2D<float4> SemanticEyeFixturePayload : register(t75);
+
+float4 SemanticEyeReceiverTestPS(float4 position : SV_Position) : SV_Target0
+{
+	const bool eye = CharacterReadSemanticEye(SemanticEyeFixturePayload, position.xy + float2(PrototypeSampleOffset, 0),
+		PrototypeActive, PrototypeAllocation, PrototypeMode == 1 && PrototypeFaceOwner == 0);
+	const float2 controls = CharacterEyeDirectControls(1.0, eye, 0x454C5432, 0.0, 4.0, 0.25);
+	return float4(controls, CharacterEyeScaleDirect(float3(0.125, 0.125, 0.125), controls.x).x, 0.375);
+}
+
+float4 EyeDirectControlsTestPS(float4 position : SV_Position) : SV_Target0
+{
+	const float2 controls = CharacterEyeDirectControls(TestMaterial, TestPixelOffset == 1.0, TestSsgiEnabled, TestInverseWidth, TestInverseHeight, 0.25);
+	const float3 scaled = CharacterEyeScaleDirect(float3(0.125, 0.25, 0.5), controls.x);
+	return float4(controls, scaled.x, 0.375);
+}
+
+float4 EyeReflectionEncodedTestPS(float4 position : SV_Position) : SV_Target0
+{
+	const float encoded = CharacterEyeReflectionEncodedScale(0.25, TestSsgiEnabled, TestInverseWidth);
+	return float4(encoded, encoded * encoded * 50.0, 0.5, 0.375);
+}
+
+float4 EyeMaterialResponseTestPS(float4 position : SV_Position) : SV_Target0
+{
+	const float2 inputs = CharacterEyeMaterialInputs(float2(0.5, 0.25), TestSsgiEnabled, TestInverseWidth, TestInverseHeight);
+	const float3 emission = CharacterEyeEmissiveFloor(float3(0.125, 0.25, 0.5), float3(0.75, 0.5, 0.25), TestSsgiEnabled, TestPixelOffset);
+	return float4(inputs, emission.x, emission.z);
+}
+
+#include "../package/Shaders/FO4/EnvironmentDebug.hlsli"
+
+float4 EnvironmentDebugTestPS(float4 position : SV_Position) : SV_Target0
+{
+	const float3 color = TestSsgiEnabled == 7 ? VanillaPBR::EnvironmentClassDebug(TestMaterial) :
+	                                            VanillaPBR::EnvironmentSourceDebug(TestInverseWidth != 0, TestInverseHeight != 0);
+	return float4(color, 0.375);
+}
 
 Texture2D<float4> TestCharacterLut : register(t74);
 SamplerState TestCharacterLutSampler : register(s7);

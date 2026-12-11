@@ -4,6 +4,7 @@
 #include "Common/BRDF.hlsli"
 #include "Common/Color.hlsli"
 #include "Common/Shading.hlsli"
+#include "FO4/CharacterPrototype/EyeLighting.hlsli"
 #include "FO4/FO4ShaderData.hlsli"
 
 namespace VanillaPBR
@@ -25,7 +26,7 @@ namespace VanillaPBR
 
 	bool IsEye(float materialClass)
 	{
-		return abs(materialClass * 255.0 - 254.0) < 0.25;
+		return CharacterNativeEyeClass(materialClass);
 	}
 
 	bool UseEyeSpecialHandling(float materialClass)
@@ -92,8 +93,8 @@ namespace VanillaPBR
 		return lerp(1.0, probeAverage / luminance, tint);
 	}
 
-	float3 Evaluate(float3 N, float3 V, float3 L, float gloss, float intensity,
-		bool directional, float wetness, float materialClass)
+	float3 EvaluateWithSemanticEye(float3 N, float3 V, float3 L, float gloss, float intensity,
+		bool directional, float wetness, float materialClass, bool verifiedSemanticEye)
 	{
 		float3 halfVector = L + V;
 		halfVector *= rsqrt(max(dot(halfVector, halfVector), 1e-12));
@@ -103,7 +104,13 @@ namespace VanillaPBR
 		float VdotH = saturate(dot(V, halfVector));
 		if (NdotL <= 0.0 || NdotV <= 0.0)
 			return 0.0;
-		float roughness = Roughness(gloss, directional, wetness, materialClass);
+		const float2 eyeControls = CharacterEyeDirectControls(materialClass, verifiedSemanticEye, FO4SharedData::EyeLightingAbi,
+			FO4SharedData::EyeSpecularStrength, FO4SharedData::EyeRoughnessMultiplier,
+			Roughness(gloss, directional, wetness, materialClass));
+		const float eyeStrength = eyeControls.x;
+		const float roughness = eyeControls.y;
+		if (eyeStrength == 0.0)
+			return 0.0;
 		// FO4: ineligible classes keep the intensity-masked lobe at base F0.
 		bool masked = !IsEligible(materialClass);
 		float f0 = UseEyeSpecialHandling(materialClass) ? 0.027 :
@@ -115,7 +122,16 @@ namespace VanillaPBR
 		if (masked)
 			specular *= intensity;
 		// FO4: native specular accumulation is not divided by three.
-		return specular * (NdotL * Math::PI);
+		const float3 nativeLobe = specular * (NdotL * Math::PI);
+		return CharacterEyeScaleDirect(nativeLobe, eyeStrength);
+	}
+
+	// Preserve the production callers until a final-pixel semantic transport is
+	// qualified. In particular, do not reinterpret Generic as native Class 254.
+	float3 Evaluate(float3 N, float3 V, float3 L, float gloss, float intensity,
+		bool directional, float wetness, float materialClass)
+	{
+		return EvaluateWithSemanticEye(N, V, L, gloss, intensity, directional, wetness, materialClass, false);
 	}
 
 #ifdef VANILLA_PBR_FULLSCREEN_DEBUG

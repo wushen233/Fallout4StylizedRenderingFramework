@@ -41,6 +41,7 @@ namespace cs::engine
 		std::optional<std::uint32_t> publishSlot;  // pixel SRV slot bound after the prepass
 		std::function<bool()> active;              // evaluated once per prepass start
 		DXGI_FORMAT experimentalFormat = DXGI_FORMAT_UNKNOWN;
+		bool semanticEyePreview = false;  // Raw RT7 B diagnostic only, never lighting authorization.
 		std::function<void(ID3D11ShaderResourceView*, std::uint32_t, std::uint64_t)> coveragePreview;
 	};
 
@@ -153,6 +154,17 @@ namespace cs::engine
 	[[nodiscard]] std::optional<face_transport::exact_draw::WritingLease> GetExactDrawWritingLease(ID3D11DeviceContext* a_context) noexcept;
 	// Bounded, negative-only diagnostic after feature bindings are complete.
 	void ObserveParallaxFaceTransportOutputState(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, bool a_recordDraw, bool a_matchedFace) noexcept;
+	// Bounded RT7-only observation; never establishes final pixel ownership.
+	enum class SemanticEyeWriterRoute : std::uint8_t
+	{
+		kImmediateFlush,
+		kCommandBufferDraw,
+		kImmediateCOMDraw,
+		kCount
+	};
+	void ObserveSemanticEyeWriter(ID3D11DeviceContext* a_context, SemanticEyeWriterRoute a_route) noexcept;
+	[[nodiscard]] bool SemanticEyeCaptureOutputReady(ID3D11DeviceContext* a_context) noexcept;
+	void ObserveSemanticEyeDirectionalConsumer(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expected, bool a_record) noexcept;
 	void ObserveParallaxFaceTransportTerrainEvent(face_transport::TerrainEvent a_event) noexcept;
 	void ObserveParallaxFaceTransportNonPrepass(ID3D11DeviceContext* a_context, ID3D11PixelShader* a_expectedPS, std::uint8_t a_target, std::uint32_t a_pixelId, bool a_recordDraw) noexcept;
 	void BeginFaceSdfReceiverRoute(bool a_triShape) noexcept;

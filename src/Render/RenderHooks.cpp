@@ -16,6 +16,7 @@
 #include "Render/ImmediateTerrainDraw.h"
 #include "Render/PrepassExtraTargets.h"
 #include "Render/RuntimeCallback.h"
+#include "Render/SemanticEyePixelMetadata.h"
 #include "Render/ShaderInjection.h"
 #include "Render/ShaderSubclassHooks.h"
 #include "Utils/CSUtil.h"
@@ -678,14 +679,43 @@ namespace cs::engine
 			ScopedPixelShaderInjectionBindings _bindings;
 		};
 
-		const char* DynamicEyeTailRejection(std::uintptr_t a_entry, std::uintptr_t a_source, ID3D11DeviceContext* a_context) noexcept
+		bool SemanticEyeCaptureRequested() noexcept
 		{
+			static const bool requested = [] {
+				const auto version = REX::FModule::GetExecutingModule().GetFileVersion();
+				wchar_t capture[2]{}, preview[2]{};
+				return version[0] == 1 && version[1] == 10 && version[2] == 163 && version[3] == 0 &&
+				       GetEnvironmentVariableW(L"F4SRF_OG_EYE_CAPTURE_DIAGNOSTIC", capture, 2) == 1 && capture[0] == L'1' &&
+				       GetEnvironmentVariableW(L"F4SRF_OG_EYE_PIXEL_PREVIEW", preview, 2) == 1 && preview[0] == L'1';
+			}();
+			return requested;
+		}
+
+		const char* DynamicEyeTailRejection(std::uintptr_t a_entry, std::uintptr_t a_source, ID3D11DeviceContext* a_context, bool& a_captureDiagnostic) noexcept
+		{
+			a_captureDiagnostic = false;
 			if (a_source != a_entry + 0x7E)
 				return "WrongFlushSource";
 			if (a_context != GetImmediateContext())
 				return "ContextMismatch";
-			if (GetModuleHandleW(L"renderdoc.dll"))
-				return "RenderDocPresent";
+			const auto renderDoc = GetModuleHandleW(L"renderdoc.dll");
+			if (renderDoc) {
+				if (!SemanticEyeCaptureRequested())
+					return "RenderDocPresent";
+				if (!GetProcAddress(renderDoc, "RENDERDOC_GetAPI"))
+					return "CaptureModuleRejected";
+				const auto color = render::GetEyeMaterialColorSettings();
+				const auto lighting = render::GetEyeLightingSettings();
+				if (!color.enabled || color.brightness != 1.0f || color.saturation != 1.0f ||
+					color.tint[0] != 1.0f || color.tint[1] != 1.0f || color.tint[2] != 1.0f || lighting.enabled)
+					return "CaptureNeutralRequired";
+				if (!a_context || a_context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
+					return "CaptureContextRejected";
+				winrt::com_ptr<ID3D11Device> device;
+				a_context->GetDevice(device.put());
+				if (device.get() != GetDevice())
+					return "CaptureDeviceRejected";
+			}
 			MEMORY_BASIC_INFORMATION code{};
 			const auto* suffix = reinterpret_cast<const std::uint8_t*>(a_entry + 5);
 			constexpr std::size_t suffixBytes = 0x148 - 5;
@@ -699,7 +729,8 @@ namespace cs::engine
 			if (hash != 0xF1C04BD1155ABB6Bull)
 				return "NativeCodeFingerprintMismatch";
 			// The verified tail performs IASetIndexBuffer, IASetVertexBuffers, and DrawIndexed.
-			// Require the unwrapped system implementations for all three.
+			// Default: require unwrapped system implementations. The isolated capture
+			// candidate requires all three targets to belong to the RenderDoc image.
 			const auto module = GetModuleHandleW(L"d3d11.dll");
 			const auto* table = *reinterpret_cast<const void* const* const*>(a_context);
 			if (!module || !table)
@@ -711,10 +742,13 @@ namespace cs::engine
 				return "NativeContextTableRejected";
 			for (const auto index : { 12, 18, 19 }) {
 				MEMORY_BASIC_INFORMATION target{};
-				if (VirtualQuery(table[index], &target, sizeof(target)) != sizeof(target) || target.AllocationBase != module ||
-					target.State != MEM_COMMIT || target.Type != MEM_IMAGE || target.Protect != PAGE_EXECUTE_READ)
-					return index == 12 ? "NativeDrawTargetRejected" : "NativeIATargetRejected";
+				if (VirtualQuery(table[index], &target, sizeof(target)) != sizeof(target) ||
+					target.State != MEM_COMMIT || target.Type != MEM_IMAGE || target.Protect != PAGE_EXECUTE_READ ||
+					!semantic_eye::TailOwnerMatches(renderDoc != nullptr, target.AllocationBase == module, renderDoc && target.AllocationBase == renderDoc))
+					return renderDoc ? "CaptureTailTargetRejected" : index == 12 ? "NativeDrawTargetRejected" :
+					                                                               "NativeIATargetRejected";
 			}
+			a_captureDiagnostic = renderDoc != nullptr;
 			return nullptr;
 		}
 
@@ -722,9 +756,11 @@ namespace cs::engine
 			std::size_t a_slot = 0, unsigned a_ordinal = 0)
 		{
 			const auto settings = render::GetEyeMaterialColorSettings();
+			const auto lighting = render::GetEyeLightingSettings();
 			struct Trace
 			{
 				render::CharacterMaterialColorSettings settings{};
+				render::EyeLightingSettings lighting{};
 				unsigned revision = 0;
 				unsigned remaining = 0;
 				const char* last = nullptr;
@@ -732,8 +768,9 @@ namespace cs::engine
 			thread_local Trace trace;
 			if (!trace.revision || settings.enabled != trace.settings.enabled ||
 				settings.brightness != trace.settings.brightness || settings.saturation != trace.settings.saturation ||
-				settings.tint != trace.settings.tint) {
+				settings.tint != trace.settings.tint || lighting != trace.lighting) {
 				trace.settings = settings;
+				trace.lighting = lighting;
 				++trace.revision;
 				trace.remaining = 12;
 				trace.last = nullptr;
@@ -742,9 +779,10 @@ namespace cs::engine
 				return;
 			--trace.remaining;
 			trace.last = a_result;
-			L->info("Semantic Eye selector: revision={} enabled={} brightness={} saturation={} tint={},{},{} previous_route={} result={} actual_record_witness={} record={} slot={} ordinal={}",
+			L->info("Semantic Eye selector: revision={} enabled={} brightness={} saturation={} tint={},{},{} lighting_enabled={} reflection={} material_gloss={} material_reflectance={} emissive_floor={} previous_route={} result={} actual_record_witness={} record={} slot={} ordinal={}",
 				trace.revision, settings.enabled, settings.brightness, settings.saturation,
-				settings.tint[0], settings.tint[1], settings.tint[2], a_previousRoute, a_result,
+				settings.tint[0], settings.tint[1], settings.tint[2], lighting.enabled, lighting.reflectionStrength,
+				lighting.materialGlossScale, lighting.materialReflectanceScale, lighting.emissiveFloor, a_previousRoute, a_result,
 				a_record != nullptr, a_record, a_slot, a_ordinal);
 		}
 
@@ -754,18 +792,32 @@ namespace cs::engine
 		{
 		public:
 			void Bind(ID3D11DeviceContext* a_context, const void* a_nativePixel, const void* a_record = nullptr,
-				std::size_t a_slot = 0, unsigned a_ordinal = 0) noexcept
+				std::size_t a_slot = 0, unsigned a_ordinal = 0, bool a_captureDiagnostic = false) noexcept
 			{
 				if (_context)
 					return;
-				if (const auto* rejection = AcquireSemanticEyeDrawShaders(a_context, a_nativePixel, _generic, _eye)) {
+				bool rt7Candidate = false;
+				if (const auto* rejection = AcquireSemanticEyeDrawShaders(a_context, a_nativePixel, _generic, _eye, &rt7Candidate)) {
 					TraceSemanticEyeSelector(rejection, t_semanticPreviousRoute, a_record, a_slot, a_ordinal);
+					return;
+				}
+				if (a_captureDiagnostic &&
+					(!rt7Candidate || !SemanticEyeCaptureOutputReady(a_context) ||
+						semantic_eye::ReadPixelSignature(_generic.get()) != semantic_eye::PixelSignature::kTarget7RGBA ||
+						semantic_eye::ReadPixelSignature(_eye.get()) != semantic_eye::PixelSignature::kTarget7RGBA)) {
+					TraceSemanticEyeSelector("CaptureRT7QualificationRejected", t_semanticPreviousRoute, a_record, a_slot, a_ordinal);
 					return;
 				}
 				_context = a_context;
 				_context->PSSetShader(_eye.get(), nullptr, 0);
 				winrt::com_ptr<ID3D11PixelShader> actual;
 				_context->PSGetShader(actual.put(), nullptr, nullptr);
+				if (rt7Candidate && actual.get() == _eye.get()) {
+					SetSemanticEyeWriterScope(_context, _generic.get(), _eye.get());
+					_rt7Scope = true;
+					if (a_captureDiagnostic && !_captureLogged.exchange(true, std::memory_order_relaxed))
+						L->info("MSS Eye capture diagnostic: wrapped_tail=true rt7_qualified=true bound=true lighting_authorized=false");
+				}
 				TraceSemanticEyeSelector(actual.get() == _eye.get() ? "Bound" : "BindFailed", t_semanticPreviousRoute,
 					a_record, a_slot, a_ordinal);
 				if (!_boundLogged.exchange(true, std::memory_order_relaxed))
@@ -774,6 +826,8 @@ namespace cs::engine
 
 			~ScopedSemanticEyeShader()
 			{
+				if (_rt7Scope)
+					SetSemanticEyeWriterScope(nullptr, nullptr, nullptr);
 				if (!_context)
 					return;
 				winrt::com_ptr<ID3D11PixelShader> actual;
@@ -796,6 +850,8 @@ namespace cs::engine
 		private:
 			static inline std::atomic_bool _boundLogged{};
 			static inline std::atomic_bool _restoreLogged{};
+			static inline std::atomic_bool _captureLogged{};
+			bool _rt7Scope = false;
 			ID3D11DeviceContext* _context = nullptr;
 			winrt::com_ptr<ID3D11PixelShader> _generic;
 			winrt::com_ptr<ID3D11PixelShader> _eye;
@@ -877,7 +933,7 @@ namespace cs::engine
 						L->info("Command buffer Eye record: actual_record_witness=true actual_slot_witness=true record={} slot={} ordinal={} fingerprint_matched=true native_pixel={}",
 							a_record, a_slot, actualSlot, mapping->nativePixel);
 					}
-					if (SemanticDynamicEyeEnabled() && render::GetEyeMaterialColorSettings().enabled)
+					if (SemanticDynamicEyeEnabled() && render::IsEyeSemanticDrawRequested())
 						semanticEye.Bind(a_context, mapping->nativePixel, a_record, a_slot, actualSlot);
 					else
 						TraceSemanticEyeSelector(SemanticDynamicEyeEnabled() ? "Disabled" : "DynamicDisabled", static_cast<unsigned>(DrawRoute::kCommandBuffer));
@@ -897,6 +953,7 @@ namespace cs::engine
 				std::optional<skin_lighting::ScopedReceiverBindings> skin;
 				if (t_commandBufferReplayDrawState.active && !invalidation.context)
 					StageSkinLightingDraw(a_context, skin, nullptr, true);
+				ObserveSemanticEyeWriter(a_context, SemanticEyeWriterRoute::kCommandBufferDraw);
 				(a_context->*Draw)(a_args...);
 				if (skin)
 					FinishSkinLightingDraw(skin->Bound());
@@ -986,20 +1043,25 @@ namespace cs::engine
 							L->info("Semantic pass flush: pass={} source={:#x} expected_final={} context={} ps={}",
 								static_cast<const void*>(t_semanticDynamicWitness), source, source == entry + 0x7E,
 								static_cast<void*>(context), static_cast<void*>(shader.get()));
-						if (!SemanticDynamicEyeEnabled() || !render::GetEyeMaterialColorSettings().enabled)
+						if (!SemanticDynamicEyeEnabled() || !render::IsEyeSemanticDrawRequested())
 							TraceSemanticEyeSelector("Disabled", t_semanticPreviousRoute);
 						else if (!t_semanticEyeShader)
 							TraceSemanticEyeSelector(t_semanticPreviousRoute ? "NestedRoute" : "MissingEyeScope", t_semanticPreviousRoute);
-						else if (const auto* rejection = DynamicEyeTailRejection(entry, source, context))
-							TraceSemanticEyeSelector(rejection, t_semanticPreviousRoute);
 						else {
-							const char* passRejection = nullptr;
-							if (const auto* nativePixel = ConsumeSemanticDynamicEye(t_semanticDynamicWitness, context, passRejection))
-								t_semanticEyeShader->Bind(context, nativePixel);
-							else
-								TraceSemanticEyeSelector(passRejection, t_semanticPreviousRoute);
+							bool captureDiagnostic = false;
+							if (const auto* rejection = DynamicEyeTailRejection(entry, source, context, captureDiagnostic))
+								TraceSemanticEyeSelector(rejection, t_semanticPreviousRoute);
+							else {
+								const char* passRejection = nullptr;
+								if (const auto* nativePixel = ConsumeSemanticDynamicEye(t_semanticDynamicWitness, context, passRejection))
+									t_semanticEyeShader->Bind(context, nativePixel, nullptr, 0, 0, captureDiagnostic);
+								else
+									TraceSemanticEyeSelector(passRejection, t_semanticPreviousRoute);
+							}
 						}
 					}
+					if (observeWriter)
+						ObserveSemanticEyeWriter(context, SemanticEyeWriterRoute::kImmediateFlush);
 					if (terrain)
 						terrain->EndFlush();
 				}

@@ -24,7 +24,9 @@ namespace cs::features
 			FeatureDebugView{ "environment", "Final environment (iblColor)", FeatureDebugViewKind::kFullscreen },
 			FeatureDebugView{ "live-lod", "Live LOD (red: raised to the authored blur)", FeatureDebugViewKind::kFullscreen },
 			FeatureDebugView{ "live-light", "Live reflection light (ambient only)", FeatureDebugViewKind::kFullscreen },
-			FeatureDebugView{ "live-occlusion", "Live specular occlusion (SSGI, without native AO)", FeatureDebugViewKind::kFullscreen }
+			FeatureDebugView{ "live-occlusion", "Live specular occlusion (SSGI, without native AO)", FeatureDebugViewKind::kFullscreen },
+			FeatureDebugView{ "material-class", "Composite class (254 green, 255 gray, 253 yellow, other blue)", FeatureDebugViewKind::kFullscreen },
+			FeatureDebugView{ "environment-source", "Environment source (authored green, live blue, no sample black)", FeatureDebugViewKind::kFullscreen }
 		};
 
 	}
@@ -134,18 +136,38 @@ namespace cs::features
 			if (section) {
 				const auto before = render::GetEyeMaterialColorSettings();
 				auto eye = before;
-				dmui::ui::Text("Runtime supported | Requested: %s | Applied: unverified", before.enabled ? "on" : "off");
-				dmui::ui::Text("%s", "Requires the Vanilla PBR Eye Prepass shader contribution.");
+				dmui::ui::Text("OG runtime supported | Eye Color requested: %s | GPU applied: unverified", before.enabled ? "on" : "off");
+				dmui::ui::Text("%s", "Normal launch supported; no environment opt-in. Requires admitted Eye Prepass draws.");
 				ui::EditSetting({ "eye-color-enable", { .label = "Eye Material Color" } }, eye.enabled, false);
 				ui::EditSetting({ "eye-color-brightness", { .label = "Brightness" } }, eye.brightness, 1.0f, settings::Range{ 0.0f, 2.0f });
 				ui::EditSetting({ "eye-color-saturation", { .label = "Saturation" } }, eye.saturation, 1.0f, settings::Range{ 0.0f, 1.0f });
 				ui::EditSetting({ "eye-color-tint", { .label = "Tint (linear RGB)" } }, eye.tint, settings::Float3{ 1, 1, 1 });
 				if (dmui::ui::Button("Eye Neutral"))
 					eye = { .enabled = true };
-				if (dmui::ui::Button("Reset Eye NPR"))
+				const auto lightingBefore = render::GetEyeLightingSettings();
+				auto lighting = lightingBefore;
+				dmui::ui::Text("Eye Lighting requested: %s | MSS material response requested: %s", lightingBefore.enabled ? "on" : "off",
+					lightingBefore.HasMaterialResponse() ? "on" : "off");
+				dmui::ui::Text("%s", "Experimental: direct GGX controls require native Class 254. Reflection attenuation uses admitted opaque Eye Prepass.");
+				ui::EditSetting({ "eye-lighting-enable", { .label = "Eye Lighting" } }, lighting.enabled, false);
+				ui::EditSetting({ "eye-lighting-specular", { .label = "Eye Specular Strength" } }, lighting.specularStrength, 1.0f, settings::Range{ 0.0f, 2.0f });
+				ui::EditSetting({ "eye-lighting-roughness", { .label = "Eye Roughness Multiplier" } }, lighting.roughnessMultiplier, 1.0f, settings::Range{ 0.25f, 4.0f });
+				ui::EditSetting({ "eye-lighting-reflection", { .label = "Eye Environment Reflection Strength (experimental)" } }, lighting.reflectionStrength, 1.0f, settings::Range{ 0.0f, 1.0f });
+				dmui::ui::Text("%s", "Experimental MSS Eye material inputs (not final GGX controls). Enable Eye Lighting to apply.");
+				ui::EditSetting({ "eye-material-gloss", { .label = "Eye Material Gloss Scale" } }, lighting.materialGlossScale, 1.0f, settings::Range{ 0.0f, 1.0f });
+				ui::EditSetting({ "eye-material-reflectance", { .label = "Eye Material Reflectance Scale" } }, lighting.materialReflectanceScale, 1.0f, settings::Range{ 0.0f, 1.0f });
+				ui::EditSetting({ "eye-material-emissive-floor", { .label = "Eye Emissive Floor" } }, lighting.emissiveFloor, 0.0f, settings::Range{ 0.0f, 1.0f });
+				if (dmui::ui::Button("Eye Lighting Neutral"))
+					lighting = { .enabled = true };
+				if (dmui::ui::Button("Reset Eye NPR")) {
 					eye = {};
+					lighting = {};
+				}
 				if (eye != before)
 					render::SetEyeMaterialColorSettings(eye);
+				if (lighting != lightingBefore)
+					std::ignore = render::SetEyeLighting(lighting.enabled, lighting.specularStrength, lighting.roughnessMultiplier, lighting.reflectionStrength,
+						lighting.materialGlossScale, lighting.materialReflectanceScale, lighting.emissiveFloor);
 			}
 		}
 	}

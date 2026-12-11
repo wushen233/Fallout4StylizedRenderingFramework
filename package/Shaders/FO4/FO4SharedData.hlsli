@@ -49,6 +49,14 @@ namespace FO4SharedData
 		float EyeColorSaturation;
 		uint EyeColorReserved;
 		float4 EyeColorTint;
+		uint EyeLightingAbi;
+		float EyeSpecularStrength;
+		float EyeRoughnessMultiplier;
+		float EyeReflectionStrength;
+		uint EyeMaterialResponseAbi;
+		float EyeMaterialGlossScale;
+		float EyeMaterialReflectanceScale;
+		float EyeEmissiveFloor;
 	};
 #if defined(FO4CS_SUBSTRATE) && (defined(TERRAIN_SHADOWS_FULLSCREEN_DEBUG) || defined(WATER_EFFECTS_FULLSCREEN_DEBUG) || defined(SKYLIGHTING_FULLSCREEN_DEBUG))
 	Texture2D<float4> DebugTexture : register(t61);

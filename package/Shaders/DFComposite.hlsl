@@ -23,6 +23,9 @@
 #ifdef DYNAMIC_CUBEMAPS
 #	include "FO4/DynamicCubemaps/Composite.hlsli"
 #endif
+#if defined(VANILLA_PBR) && defined(DYNAMIC_CUBEMAPS) && defined(VANILLA_PBR_FULLSCREEN_DEBUG)
+#	include "FO4/EnvironmentDebug.hlsli"
+#endif
 
 float3 AuthoredEnvironment(TextureCubeArray<float4> probe, SamplerState probeSampler, float3 direction, float lod,
 	float slice, float rain)
@@ -43,6 +46,7 @@ namespace VanillaPBR
 #	ifdef VANILLA_PBR_FULLSCREEN_DEBUG
 	static float3 EnvironmentDebug = 0.0;
 	static float3 LiveLODDebug = 0.0;
+	static bool EnvironmentSampled = false;
 #	endif
 
 	static bool LiveEnvironmentUsed = false;
@@ -162,6 +166,7 @@ namespace VanillaPBR
 		[branch] if (!useLive)
 			result = AuthoredEnvironment(probe, probeSampler, direction, lod, slice, rain);
 #	ifdef VANILLA_PBR_FULLSCREEN_DEBUG
+		EnvironmentSampled = true;
 		const uint mode = FO4SharedData::DebugMode;
 		EnvironmentDebug = mode == 1 ? live :
 		                   mode == 2 ? AuthoredEnvironment(probe, probeSampler, direction, lod, slice, rain) :
@@ -180,16 +185,22 @@ namespace VanillaPBR
 		AuthoredEnvironment(probe, probeSampler, direction, lod, slice, rain)
 #endif
 
-// Environment views replace the output; pixels without an envmap stay black.
+// Sample/source views stay black without an envmap sample. The class view
+// instead shows the class value consumed by this Composite permutation.
 #if defined(VANILLA_PBR) && defined(DYNAMIC_CUBEMAPS) && defined(VANILLA_PBR_FULLSCREEN_DEBUG)
-#	define VANILLA_PBR_IF_ENVIRONMENT_DEBUG(color, statement)        \
-		[branch] if (VanillaPBR::IsDebugViewActive())                 \
-		{                                                             \
-			float4 color = float4(VanillaPBR::EnvironmentDebug, 1.0); \
-			statement;                                                \
+#	define VANILLA_PBR_IF_ENVIRONMENT_DEBUG(color, materialClass, statement)                                                   \
+		[branch] if (VanillaPBR::IsDebugViewActive())                                                                           \
+		{                                                                                                                       \
+			float3 debugRGB = VanillaPBR::EnvironmentDebug;                                                                     \
+			if (FO4SharedData::DebugMode == 7)                                                                                  \
+				debugRGB = VanillaPBR::EnvironmentClassDebug(materialClass);                                                    \
+			else if (FO4SharedData::DebugMode == 8)                                                                             \
+				debugRGB = VanillaPBR::EnvironmentSourceDebug(VanillaPBR::EnvironmentSampled, VanillaPBR::LiveEnvironmentUsed); \
+			float4 color = float4(debugRGB, 1.0);                                                                               \
+			statement;                                                                                                          \
 		}
 #else
-#	define VANILLA_PBR_IF_ENVIRONMENT_DEBUG(color, statement)
+#	define VANILLA_PBR_IF_ENVIRONMENT_DEBUG(color, materialClass, statement)
 #endif
 
 #ifdef BSDFCOMPOSITE_PS_AMBIENT_IBL_CB31_FAMILY
@@ -441,7 +452,7 @@ PS_OUTPUT main(PS_INPUT input)
 	} else {
 		iblColor = float3(0, 0, 0);
 	}
-	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, output.color = environmentDebug; return output);
+	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, shadingData.z, output.color = environmentDebug; return output);
 #	if defined(OG)
 	// OG samples the lit scene and SSAO without the cb2[5].xy clamp.
 	float2 uvClamped = uv;
@@ -782,7 +793,7 @@ PS_OUTPUT main(PS_INPUT input)
 			reflectionWorld, mipLevel, arraySlice, WorldWetnessAndRainTransition.y, positionView, normalView,
 			shadingData.x);
 	}
-	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, output.color = environmentDebug; return output);
+	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, shadingData.z, output.color = environmentDebug; return output);
 
 	float materialId = shadingData.z * 255.0;
 #	if defined(OG)
@@ -1264,7 +1275,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 			environmentCoordinate, mipLevel, arraySlice, WorldWetnessAndRainTransition.y, viewPosition, normal,
 			surface.x);
 	}
-	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, return environmentDebug);
+	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, surface.z, return environmentDebug);
 
 #	if FOGSTACK
 	bool3 materialMatches = abs(surface.z * 255.0 - float3(5.0, 2.0, 3.0)) < 0.25;
@@ -1534,7 +1545,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 		cube = SAMPLE_MATERIAL_ENVIRONMENT(svpos.xy, surf.z, TexCube, SampCube, rw, lod, idx,
 			WorldWetnessAndRainTransition.y, pos.xyz, nn.xyz, surf.x);
 	}
-	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, return environmentDebug);
+	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, surf.z, return environmentDebug);
 
 	float4 result;
 
@@ -2664,7 +2675,7 @@ float4 main(PSInput input) : SV_Target0
 		probeColor = SAMPLE_MATERIAL_ENVIRONMENT(input.position.xy, typeData.z, probeTexture, probeSampler,
 			probeDirection, probeLod, probeSlice, WorldWetnessAndRainTransition.y, worldPosition, normal, typeData.x);
 	}
-	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, return environmentDebug);
+	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, typeData.z, return environmentDebug);
 #	else
 	float2 material;
 	float3 probeColor = 0.0;
@@ -2783,7 +2794,7 @@ float4 main(PSInput input) : SV_Target0
 		probeColor = SAMPLE_MATERIAL_ENVIRONMENT(input.position.xy, typeData.z, probeTexture, probeSampler,
 			probeDirection, probeLod, probeSlice, WorldWetnessAndRainTransition.y, worldPosition, normal, typeData.x);
 	}
-	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, return environmentDebug);
+	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, typeData.z, return environmentDebug);
 #	endif
 		float3 reflectionColor = probeColor;
 #	ifdef SSGI

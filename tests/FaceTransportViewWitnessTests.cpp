@@ -2,6 +2,8 @@
 #include "Render/FaceTransportViewWitness.h"
 #include "Render/NativeEyeIdentity.h"
 #include "Render/SemanticDrawAuthorization.h"
+#include "Render/SemanticEyePixelMetadata.h"
+#include "Render/SemanticEyePublication.h"
 #include "Render/SkinLightingReceiver.h"
 
 #ifdef NDEBUG
@@ -10,11 +12,25 @@
 
 #include <bit>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <filesystem>
 #include <limits>
+
+// Keep failure diagnostics visible on unattended Windows runners, including
+// when the CRT would otherwise route an assert through its report UI.
+#undef assert
+#define assert(a_expression)                                                                         \
+	do {                                                                                             \
+		if (!(a_expression)) {                                                                       \
+			std::fprintf(stderr, "WARP assertion failed at line %d: %s\n", __LINE__, #a_expression); \
+			std::fflush(stderr);                                                                     \
+			std::exit(EXIT_FAILURE);                                                                 \
+		}                                                                                            \
+	} while (false)
 
 namespace
 {
@@ -754,6 +770,84 @@ int main(int a_argc, char** a_argv)
 	ambientDraw(adjusted, nullptr, nullptr, 1, std::array{ 0.0f, 0.0f, 0.0f, 0.375f }, 0.25f, 0, 0, hairClass);
 	context->PSSetShader(ambientPs.get(), nullptr, 0);
 
+	const auto eyeLightingCode = compileDrawStage("EyeDirectControlsTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> eyeLightingPs;
+	assert(SUCCEEDED(device->CreatePixelShader(eyeLightingCode->GetBufferPointer(), eyeLightingCode->GetBufferSize(), nullptr, eyeLightingPs.put())));
+	context->PSSetShader(eyeLightingPs.get(), nullptr, 0);
+	constexpr UINT eyeLightingAbi = 0x454C5432u;
+	constexpr float nativeEyeClass = 254.0f / 255.0f;
+	constexpr std::array neutralEyeLighting{ 1.0f, 0.25f, 0.125f, 0.375f };
+	ambientDraw(adjusted, nullptr, nullptr, 0, neutralEyeLighting, 0, 4, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 1, 1, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 0.0f, 0.25f, 0.0f, 0.375f }, 0, 1, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 2.0f, 1.0f, 0.25f, 0.375f }, 2, 4, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 1.0f, 0.0625f, 0.125f, 0.375f }, 1, 0.25f, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 4, 0, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 4, 0, 253.0f / 255.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 4, 0, skin);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 3, 1, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 0, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, std::numeric_limits<float>::quiet_NaN(), 1, 0, nativeEyeClass);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 1, std::numeric_limits<float>::infinity(), 0, nativeEyeClass);
+
+	// The test-only boolean represents an independently qualified pixel identity.
+	// No production source of this identity is installed.
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 1, 1, 1, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 0.0f, 0.25f, 0.0f, 0.375f }, 0, 1, 1, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 2.0f, 1.0f, 0.25f, 0.375f }, 2, 4, 1, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 1.0f, 0.0625f, 0.125f, 0.375f }, 1, 0.25f, 1, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, 0, neutralEyeLighting, 0, 4, 1, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 4, 1, skin);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 4, 1, 253.0f / 255.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 3, 1, 1, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, neutralEyeLighting, 0, 0, 1, 1.0f);
+
+	const auto eyeReflectionCode = compileDrawStage("EyeReflectionEncodedTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> eyeReflectionPs;
+	assert(SUCCEEDED(device->CreatePixelShader(eyeReflectionCode->GetBufferPointer(), eyeReflectionCode->GetBufferSize(), nullptr, eyeReflectionPs.put())));
+	context->PSSetShader(eyeReflectionPs.get(), nullptr, 0);
+	constexpr std::array nativeReflection{ 0.25f, 3.125f, 0.5f, 0.375f };
+	ambientDraw(adjusted, nullptr, nullptr, 0, nativeReflection, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 0x454C5431u, nativeReflection, 0);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, nativeReflection, 1);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 0.0f, 0.0f, 0.5f, 0.375f }, 0);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, std::array{ 0.125f, 0.78125f, 0.5f, 0.375f }, 0.25f);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, nativeReflection, 2);
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, nativeReflection, std::numeric_limits<float>::quiet_NaN());
+	ambientDraw(adjusted, nullptr, nullptr, eyeLightingAbi, nativeReflection, std::numeric_limits<float>::infinity());
+
+	const auto materialResponseCode = compileDrawStage("EyeMaterialResponseTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> materialResponsePs;
+	assert(SUCCEEDED(device->CreatePixelShader(materialResponseCode->GetBufferPointer(), materialResponseCode->GetBufferSize(), nullptr, materialResponsePs.put())));
+	context->PSSetShader(materialResponsePs.get(), nullptr, 0);
+	constexpr UINT materialResponseAbi = 0x454D5231u;
+	constexpr std::array neutralResponse{ 0.5f, 0.25f, 0.125f, 0.5f };
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, neutralResponse, 1, 1, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 0, neutralResponse, 0, 0, 1);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, std::array{ 0.25f, 0.25f, 0.125f, 0.5f }, 0.5f, 1, 0);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, std::array{ 0.5f, 0.0625f, 0.125f, 0.5f }, 1, 0.25f, 0);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, std::array{ 0.0f, 0.0f, 0.75f, 0.5f }, 0, 0, 1);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, std::array{ 0.5f, 0.25f, 0.375f, 0.5f }, 1, 1, 0.5f);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, neutralResponse, -1, 0, -1);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, neutralResponse, 1, 2, 2);
+	ambientDraw(adjusted, nullptr, nullptr, materialResponseAbi, neutralResponse, std::numeric_limits<float>::quiet_NaN(), 1, std::numeric_limits<float>::infinity());
+
+	const auto environmentDebugCode = compileDrawStage("EnvironmentDebugTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> environmentDebugPs;
+	assert(SUCCEEDED(device->CreatePixelShader(environmentDebugCode->GetBufferPointer(), environmentDebugCode->GetBufferSize(), nullptr, environmentDebugPs.put())));
+	context->PSSetShader(environmentDebugPs.get(), nullptr, 0);
+	constexpr std::array authoredDebug{ 0.0f, 1.0f, 0.0f, 0.375f };
+	constexpr std::array liveDebug{ 0.0f, 0.0f, 1.0f, 0.375f };
+	constexpr std::array noSampleDebug{ 0.0f, 0.0f, 0.0f, 0.375f };
+	ambientDraw(adjusted, nullptr, nullptr, 7, authoredDebug, 1, 1, 0, 254.0f / 255.0f);
+	ambientDraw(adjusted, nullptr, nullptr, 7, std::array{ 0.25f, 0.25f, 0.25f, 0.375f }, 1, 1, 0, 1.0f);
+	ambientDraw(adjusted, nullptr, nullptr, 7, std::array{ 1.0f, 1.0f, 0.0f, 0.375f }, 1, 1, 0, 253.0f / 255.0f);
+	ambientDraw(adjusted, nullptr, nullptr, 7, liveDebug, 1, 1, 0, skin);
+	ambientDraw(adjusted, nullptr, nullptr, 8, noSampleDebug, 0, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 8, noSampleDebug, 0, 1);
+	ambientDraw(adjusted, nullptr, nullptr, 8, authoredDebug, 1, 0);
+	ambientDraw(adjusted, nullptr, nullptr, 8, liveDebug, 1, 1);
+
 	const auto colorCode = compileDrawStage("CharacterColorTestPS", "ps_5_0");
 	winrt::com_ptr<ID3D11PixelShader> colorPs;
 	assert(SUCCEEDED(device->CreatePixelShader(colorCode->GetBufferPointer(), colorCode->GetBufferSize(), nullptr, colorPs.put())));
@@ -1182,6 +1276,324 @@ int main(int a_argc, char** a_argv)
 	drawSkin(24, 0.7f, false, 173, 255);  // Native FACE + EYE flags.
 	drawSkin(26, 0.7f, false, 173, 0);    // Blended FACE + EYE remains excluded.
 	context->OMSetDepthStencilState(nullptr, 0);
+
+	// Isolated RT7 RGBA8 semantic candidate. Read through the actual eye
+	// control helper; a marker alone is insufficient to authorize a pixel.
+	// Object-local reflection metadata: missing, valid, wrong target, malformed.
+	{
+		using namespace cs::engine::semantic_eye;
+		constexpr char source[] = "float4 main() : SV_Target7 { return float4(0, 0, 1, 1); }";
+		winrt::com_ptr<ID3DBlob> signatureCode;
+		assert(SUCCEEDED(D3DCompile(source, sizeof(source) - 1, nullptr, nullptr, nullptr, "main", "ps_5_0", 0, 0, signatureCode.put(), nullptr)));
+		winrt::com_ptr<ID3D11PixelShader> signaturePS;
+		assert(SUCCEEDED(device->CreatePixelShader(signatureCode->GetBufferPointer(), signatureCode->GetBufferSize(), nullptr, signaturePS.put())));
+		assert(ReadPixelSignature(signaturePS.get()) == PixelSignature::kUnknown);
+		assert(AttachPixelSignature(signaturePS.get(), signatureCode->GetBufferPointer(), signatureCode->GetBufferSize()));
+		assert(ReadPixelSignature(signaturePS.get()) == PixelSignature::kTarget7RGBA);
+		assert(HasTarget7RGBA(signatureCode->GetBufferPointer(), signatureCode->GetBufferSize()));
+		assert(!HasTarget7RGBA(psCode->GetBufferPointer(), psCode->GetBufferSize()));
+		assert(!HasTarget7RGBA(nullptr, 0));
+		assert(AttachPixelSignature(ps.get(), psCode->GetBufferPointer(), psCode->GetBufferSize()));
+		assert(ReadPixelSignature(ps.get()) == PixelSignature::kRejected);
+		constexpr std::uint32_t malformed = 99;
+		assert(SUCCEEDED(signaturePS->SetPrivateData(kPixelSignatureKey, sizeof(malformed), &malformed)));
+		assert(ReadPixelSignature(signaturePS.get()) == PixelSignature::kUnknown);
+		assert(ReadPixelSignature(nullptr) == PixelSignature::kUnknown);
+		assert(OutputRejectMask(true, true, true, true, true, true, true) == 0);
+		assert(OutputRejectMask(false, false, false, false, false, false, false) == 0x7Fu);
+		assert(OutputRejectMask(true, true, false, true, true, false, true) == 0x24u);
+		assert(OutputRejectMask(true, true, true, true, true, true, false) == 0x40u);
+		assert(TailOwnerMatches(false, true, false));
+		assert(!TailOwnerMatches(false, false, true));
+		assert(TailOwnerMatches(true, false, true));
+		assert(!TailOwnerMatches(true, true, false));
+		assert(!TailOwnerMatches(true, false, false));
+		assert(!TailOwnerMatches(true, true, true));
+		WriterVetoState veto;
+		assert(veto.Has(WriterVeto::kCoverageUnproven));
+		assert(!veto.Has(WriterVeto::kSignature));
+		veto.Reject(WriterVeto::kSignature);
+		veto.Reject(WriterVeto::kDecal);
+		assert(veto.Has(WriterVeto::kSignature) && veto.Has(WriterVeto::kDecal) && veto.Has(WriterVeto::kCoverageUnproven));
+		veto = {};
+		assert(veto.Has(WriterVeto::kCoverageUnproven) && !veto.Has(WriterVeto::kSignature));
+	}
+
+	{
+		using namespace cs::engine::semantic_eye;
+		PublicationLifetime lifetime;
+		lifetime.Begin(5, 10, 20);
+		auto eyeKey = lifetime.key;
+		eyeKey.generation = 3;
+		assert(lifetime.Publish(eyeKey, true));
+		assert(!lifetime.MatchesLighting(eyeKey));
+		lifetime.EnterLighting();
+		assert(lifetime.MatchesLighting(eyeKey));
+		auto staleEyeKey = eyeKey;
+		++staleEyeKey.generation;
+		assert(!lifetime.MatchesLighting(staleEyeKey));
+		staleEyeKey = eyeKey;
+		++staleEyeKey.frame;
+		assert(!lifetime.MatchesLighting(staleEyeKey));
+		staleEyeKey = eyeKey;
+		++staleEyeKey.context;
+		assert(!lifetime.MatchesLighting(staleEyeKey));
+		lifetime.EnterLighting();
+		assert(!lifetime.MatchesLighting(eyeKey));
+		lifetime.LeaveLighting();
+		lifetime.LeaveLighting();
+		lifetime.Begin(5, 10, 20);
+		assert(lifetime.key.epoch != eyeKey.epoch);
+		assert(!lifetime.Publish(eyeKey, true));
+		lifetime.Begin(6, 10, 20);
+		auto next = lifetime.key;
+		next.generation = 3;
+		assert(!lifetime.Publish(next, false));
+		lifetime.Begin(6, 10, 20);
+		next = lifetime.key;
+		next.generation = 4;
+		assert(lifetime.Publish(next, true));
+		lifetime.EnterLighting();
+		lifetime.LeaveLighting();
+		assert(!lifetime.MatchesLighting(next));
+	}
+
+	const auto semanticProducerCode = compileDrawStage("SemanticEyePayloadTestPS", "ps_5_0");
+	const auto semanticReceiverCode = compileDrawStage("SemanticEyeReceiverTestPS", "ps_5_0");
+	winrt::com_ptr<ID3D11PixelShader> semanticProducer, semanticReceiver;
+	assert(SUCCEEDED(device->CreatePixelShader(semanticProducerCode->GetBufferPointer(), semanticProducerCode->GetBufferSize(), nullptr, semanticProducer.put())));
+	assert(SUCCEEDED(device->CreatePixelShader(semanticReceiverCode->GetBufferPointer(), semanticReceiverCode->GetBufferSize(), nullptr, semanticReceiver.put())));
+	D3D11_TEXTURE2D_DESC semanticDesc{};
+	semanticDesc.Width = 2;
+	semanticDesc.Height = semanticDesc.MipLevels = semanticDesc.ArraySize = semanticDesc.SampleDesc.Count = 1;
+	semanticDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	semanticDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	winrt::com_ptr<ID3D11Texture2D> semanticTarget, semanticReadback;
+	winrt::com_ptr<ID3D11RenderTargetView> semanticRtv;
+	winrt::com_ptr<ID3D11ShaderResourceView> semanticSrv;
+	assert(SUCCEEDED(device->CreateTexture2D(&semanticDesc, nullptr, semanticTarget.put())));
+	assert(SUCCEEDED(device->CreateRenderTargetView(semanticTarget.get(), nullptr, semanticRtv.put())));
+	assert(SUCCEEDED(device->CreateShaderResourceView(semanticTarget.get(), nullptr, semanticSrv.put())));
+	semanticDesc.Usage = D3D11_USAGE_STAGING;
+	semanticDesc.BindFlags = 0;
+	semanticDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	assert(SUCCEEDED(device->CreateTexture2D(&semanticDesc, nullptr, semanticReadback.put())));
+	D3D11_BLEND_DESC missingBlueDesc{};
+	auto& missingBlueTarget = missingBlueDesc.RenderTarget[0];
+	missingBlueTarget.SrcBlend = missingBlueTarget.SrcBlendAlpha = D3D11_BLEND_ONE;
+	missingBlueTarget.DestBlend = missingBlueTarget.DestBlendAlpha = D3D11_BLEND_ZERO;
+	missingBlueTarget.BlendOp = missingBlueTarget.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+	missingBlueTarget.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_ALPHA;
+	winrt::com_ptr<ID3D11BlendState> missingBlue;
+	assert(SUCCEEDED(device->CreateBlendState(&missingBlueDesc, missingBlue.put())));
+	const auto produceSemantic = [&](bool a_eye, float a_depth, bool a_discard, bool a_missingBlue, std::uint8_t a_expectedBlue) {
+		values.mode = a_discard ? 3u : 0u;
+		values.produced = a_eye ? 1u : 0u;
+		values.depth = a_depth;
+		values.visibility = 173.0f / 255.0f;
+		values.geometry = 1.0f;
+		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
+		auto* view = semanticRtv.get();
+		context->OMSetDepthStencilState(equalDepth.get(), 0);
+		context->OMSetBlendState(a_missingBlue ? missingBlue.get() : nullptr, nullptr, 0xFFFFFFFFu);
+		context->OMSetRenderTargets(1, &view, ownershipDsv.get());
+		context->PSSetShader(semanticProducer.get(), nullptr, 0);
+		context->Draw(3, 0);
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+		context->OMSetDepthStencilState(nullptr, 0);
+		context->CopyResource(semanticReadback.get(), semanticTarget.get());
+		D3D11_MAPPED_SUBRESOURCE mapping{};
+		assert(SUCCEEDED(context->Map(semanticReadback.get(), 0, D3D11_MAP_READ, 0, &mapping)));
+		const auto* bytes = static_cast<const std::uint8_t*>(mapping.pData);
+		assert(bytes[0] == 173 && bytes[1] == 255 && bytes[2] == a_expectedBlue && bytes[3] == 255);
+		context->Unmap(semanticReadback.get(), 0);
+	};
+	const std::array<float, 4> semanticNative{ 1.0f, 0.25f, 0.125f, 0.375f };
+	const std::array<float, 4> semanticActive{ 0.0f, 1.0f, 0.0f, 0.375f };
+	const auto consumeSemantic = [&](bool a_certified, const auto& a_expected, float a_offset = 0, bool a_resource = true) {
+		values.mode = a_certified ? 1u : 0u;
+		values.offset = a_offset;
+		values.active = { 1, 1 };
+		values.allocation = { 2, 1 };
+		values.face = 0;
+		context->UpdateSubresource(prototypeCb, 0, nullptr, &values, 0, 0);
+		auto* view = a_resource ? semanticSrv.get() : nullptr;
+		context->PSSetShaderResources(75, 1, &view);
+		context->PSSetShader(semanticReceiver.get(), nullptr, 0);
+		draw(a_expected);
+		view = nullptr;
+		context->PSSetShaderResources(75, 1, &view);
+	};
+	context->ClearRenderTargetView(semanticRtv.get(), clearOwnership);
+	context->ClearDepthStencilView(ownershipDsv.get(), D3D11_CLEAR_DEPTH, 0, 0);
+	consumeSemantic(true, semanticNative);
+	produceSemantic(true, 0.6f, false, false, 255);
+	consumeSemantic(true, semanticActive);
+	consumeSemantic(false, semanticNative);
+	consumeSemantic(true, semanticNative, 1);
+	consumeSemantic(true, semanticNative, 0, false);
+	produceSemantic(false, 0.4f, false, false, 255);
+	consumeSemantic(true, semanticActive);
+	produceSemantic(false, 0.8f, true, false, 255);
+	consumeSemantic(true, semanticActive);
+	produceSemantic(false, 0.6f, false, false, 0);
+	consumeSemantic(true, semanticNative);
+	produceSemantic(true, 0.7f, false, false, 255);
+	produceSemantic(false, 0.8f, false, true, 255);
+	// A winning writer with a masked B lane leaves a stale marker. Only
+	// an independently vetoed publication makes the consumer safe.
+	consumeSemantic(true, semanticActive);
+	consumeSemantic(false, semanticNative);
+	produceSemantic(false, 0.9f, false, false, 0);
+	consumeSemantic(true, semanticNative);
+	const float fractionalSemantic[4]{ 0, 0, 0.5f, 1 };
+	context->ClearRenderTargetView(semanticRtv.get(), fractionalSemantic);
+	consumeSemantic(true, semanticNative);
+	context->ClearDepthStencilView(ownershipDsv.get(), D3D11_CLEAR_DEPTH, 0, 0);
+
+	// Exercise the actual shipped GGX evaluator and exact RT7 reader together.
+	// This is a synthetic WARP fixture, not a replay of a captured light draw.
+	{
+		constexpr char ggxSource[] = R"hlsl(
+#define OG 1
+#define WINPC
+#define DX11
+#define PSHADER 1
+#define FO4CS_SUBSTRATE 1
+#define FRAMEBUFFER_REGISTER b4
+#include "FO4/VanillaPBR.hlsli"
+#include "FO4/CharacterPrototype/SemanticEyePixel.hlsli"
+Texture2D<float4> FixturePayload : register(t75);
+cbuffer FixtureControls : register(b11)
+{
+    uint2 Active;
+    uint2 Allocation;
+    uint Certified;
+    uint MaterialId;
+    float PixelOffset;
+    uint Padding;
+};
+float4 main(float4 position : SV_Position) : SV_Target0
+{
+    bool owns = CharacterReadSemanticEye(FixturePayload, position.xy + float2(PixelOffset, 0),
+        Active, Allocation, Certified != 0);
+    float3 N = float3(0, 0, 1);
+    float3 V = normalize(float3(0.2, 0.1, 1));
+    float3 L = normalize(float3(-0.15, 0.1, 1));
+    float material = float(MaterialId) / 255.0;
+    float3 baseline = VanillaPBR::Evaluate(N, V, L, 0.45, 0.2, true, 0.0, material);
+    float3 result = VanillaPBR::EvaluateWithSemanticEye(N, V, L, 0.45, 0.2, true, 0.0, material, owns);
+    return float4(baseline.x, result.x, owns ? 1.0 : 0.0, 0.375);
+}
+)hlsl";
+		// Use the merged shader tree, including the pinned shared submodule.
+		// All root-relative includes resolve against the same stage as runtime tests.
+		const auto ggxRoot = std::filesystem::absolute(shaderPath.parent_path().parent_path() / "build/ShaderStage/Shaders");
+		assert(std::filesystem::is_regular_file(ggxRoot / "FO4/VanillaPBR.hlsli"));
+		assert(std::filesystem::is_regular_file(ggxRoot / "Common/BRDF.hlsli"));
+		assert(std::filesystem::is_regular_file(ggxRoot / "Common/SharedData.hlsli"));
+		const auto ggxSourceName = (ggxRoot / "SemanticEyeGGXFixture.hlsl").string();
+		const auto previousDirectory = std::filesystem::current_path();
+		std::filesystem::current_path(ggxRoot);
+		winrt::com_ptr<ID3DBlob> ggxCode, ggxErrors;
+		const auto ggxCompile = D3DCompile(ggxSource, sizeof(ggxSource) - 1, ggxSourceName.c_str(), nullptr,
+			D3D_COMPILE_STANDARD_FILE_INCLUDE, "main", "ps_5_0", 0, 0, ggxCode.put(), ggxErrors.put());
+		std::filesystem::current_path(previousDirectory);
+		if (FAILED(ggxCompile)) {
+			std::fprintf(stderr, "Semantic Eye GGX fixture compilation failed: HRESULT=0x%08lX source=%s\n",
+				static_cast<unsigned long>(ggxCompile), ggxSourceName.c_str());
+			if (ggxErrors)
+				std::fprintf(stderr, "%s\n", static_cast<const char*>(ggxErrors->GetBufferPointer()));
+		}
+		assert(SUCCEEDED(ggxCompile));
+		winrt::com_ptr<ID3D11PixelShader> ggxShader;
+		assert(SUCCEEDED(device->CreatePixelShader(ggxCode->GetBufferPointer(), ggxCode->GetBufferSize(), nullptr, ggxShader.put())));
+		D3D11_BUFFER_DESC ggxDesc{};
+		ggxDesc.ByteWidth = 304;
+		ggxDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		winrt::com_ptr<ID3D11Buffer> ggxShared, ggxControls;
+		assert(SUCCEEDED(device->CreateBuffer(&ggxDesc, nullptr, ggxShared.put())));
+		ggxDesc.ByteWidth = 32;
+		assert(SUCCEEDED(device->CreateBuffer(&ggxDesc, nullptr, ggxControls.put())));
+		winrt::com_ptr<ID3D11Buffer> previousB7, previousB11;
+		context->PSGetConstantBuffers(7, 1, previousB7.put());
+		context->PSGetConstantBuffers(11, 1, previousB11.put());
+		auto* ggxB7 = ggxShared.get();
+		auto* ggxB11 = ggxControls.get();
+		context->PSSetConstantBuffers(7, 1, &ggxB7);
+		context->PSSetConstantBuffers(11, 1, &ggxB11);
+		context->PSSetShader(ggxShader.get(), nullptr, 0);
+		const auto sampleGGX = [&](std::uint8_t a_blue, bool a_certified, float a_strength, float a_multiplier,
+								   UINT a_material = 255, UINT a_abi = 0x454C5432u, bool a_hasResource = true, float a_offset = 0.0f) {
+			const float markerValue[4]{ 0, 0, static_cast<float>(a_blue) / 255.0f, 1 };
+			context->ClearRenderTargetView(semanticRtv.get(), markerValue);
+			std::array<UINT, 76> shared{};
+			shared[40] = shared[41] = 1;  // Vanilla PBR and GGX.
+			shared[42] = std::bit_cast<UINT>(1.0f);
+			shared[43] = std::bit_cast<UINT>(0.5f);
+			shared[44] = std::bit_cast<UINT>(1.0f);
+			shared[45] = std::bit_cast<UINT>(0.04f);
+			shared[48] = 1;  // Native Eye special handling must not reclassify Generic.
+			shared[68] = a_abi;
+			shared[69] = std::bit_cast<UINT>(a_strength);
+			shared[70] = std::bit_cast<UINT>(a_multiplier);
+			shared[71] = std::bit_cast<UINT>(1.0f);
+			const std::array<UINT, 8> controls{ 1, 1, 2, 1, a_certified ? 1u : 0u, a_material, std::bit_cast<UINT>(a_offset), 0 };
+			context->UpdateSubresource(ggxB7, 0, nullptr, shared.data(), 0, 0);
+			context->UpdateSubresource(ggxB11, 0, nullptr, controls.data(), 0, 0);
+			auto* input = a_hasResource ? semanticSrv.get() : nullptr;
+			context->PSSetShaderResources(75, 1, &input);
+			auto* output = targetView.get();
+			const float sentinel[4]{ -1, -1, -1, -1 };
+			context->ClearRenderTargetView(output, sentinel);
+			context->OMSetRenderTargets(1, &output, nullptr);
+			context->Draw(3, 0);
+			context->OMSetRenderTargets(0, nullptr, nullptr);
+			input = nullptr;
+			context->PSSetShaderResources(75, 1, &input);
+			context->CopyResource(pixels.get(), target.get());
+			D3D11_MAPPED_SUBRESOURCE ggxMapping{};
+			assert(SUCCEEDED(context->Map(pixels.get(), 0, D3D11_MAP_READ, 0, &ggxMapping)));
+			std::array<float, 4> result{};
+			std::copy_n(static_cast<const float*>(ggxMapping.pData), result.size(), result.begin());
+			context->Unmap(pixels.get(), 0);
+			if (a_blue == 255 || !std::isfinite(result[0]) || result[0] <= 0 || !std::isfinite(result[1]) ||
+				result[3] != 0.375f || (a_blue != 255 && (result[2] != 0 || std::abs(result[0] - result[1]) > 1e-6f * (std::max)(1.0f, std::abs(result[0]))))) {
+				std::fprintf(stderr, "GGX marker=%u certified=%d material=%u abi=%08X resource=%d offset=%g strength=%g roughness=%g baseline=%g result=%g owns=%g alpha=%g\n",
+					static_cast<unsigned>(a_blue), a_certified, a_material, a_abi, a_hasResource, a_offset,
+					a_strength, a_multiplier, result[0], result[1], result[2], result[3]);
+			}
+			assert(std::isfinite(result[0]) && result[0] > 0 && std::isfinite(result[1]) && result[3] == 0.375f);
+			return result;
+		};
+		const auto nearGGX = [](float a, float b) { return std::abs(a - b) <= 1e-6f * (std::max)(1.0f, std::abs(a)); };
+		const auto neutralGGX = sampleGGX(255, true, 1, 1);
+		assert(neutralGGX[2] == 1 && nearGGX(neutralGGX[0], neutralGGX[1]));
+		const auto zeroGGX = sampleGGX(255, true, 0, 1);
+		const auto doubleGGX = sampleGGX(255, true, 2, 1);
+		assert(zeroGGX[2] == 1 && zeroGGX[1] == 0 && nearGGX(neutralGGX[0], zeroGGX[0]));
+		assert(doubleGGX[2] == 1 && nearGGX(neutralGGX[0], doubleGGX[0]) && nearGGX(doubleGGX[1], 2 * doubleGGX[0]));
+		for (const float multiplier : { 0.25f, 4.0f }) {
+			const auto roughnessGGX = sampleGGX(255, true, 1, multiplier);
+			assert(roughnessGGX[2] == 1 && nearGGX(neutralGGX[0], roughnessGGX[0]) && !nearGGX(roughnessGGX[0], roughnessGGX[1]));
+		}
+		// All 254 fractional byte codes plus zero must stay on the Generic baseline.
+		for (unsigned blue = 0; blue < 255; ++blue) {
+			const auto rejected = sampleGGX(static_cast<std::uint8_t>(blue), true, 0, 4);
+			assert(rejected[2] == 0 && nearGGX(rejected[0], rejected[1]));
+		}
+		for (const auto rejected : { sampleGGX(255, false, 0, 4), sampleGGX(255, true, 0, 4, 255, 0x454C5432u, false),
+				 sampleGGX(255, true, 0, 4, 255, 0x454C5432u, true, 1), sampleGGX(255, true, 0, 4, 255, 0),
+				 sampleGGX(255, true, 0, 4, 5), sampleGGX(255, true, 0, 4, 253) })
+			assert(nearGGX(rejected[0], rejected[1]));
+		std::printf("Semantic Eye GGX WARP fixture: neutral=%g zero=%g double=%g; 255 rejected marker codes\\n",
+			neutralGGX[1], zeroGGX[1], doubleGGX[1]);
+		ggxB7 = previousB7.get();
+		ggxB11 = previousB11.get();
+		context->PSSetConstantBuffers(7, 1, &ggxB7);
+		context->PSSetConstantBuffers(11, 1, &ggxB11);
+	}
 
 	// Run the shipped Face Coverage control on an oversized captured-style
 	// source and an independently sized active-region output.
